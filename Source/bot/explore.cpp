@@ -200,4 +200,9 @@ bool WallFollowStep(Player &player)
 	return false;
 }
 
+Point exploreGoal {-1, -1};
+int exploreGoalTries = 0;
+int exploreGoalSince = 0;
+Direction wanderDir = Direction::NoDirection;
+
 } // namespace devilution::bot

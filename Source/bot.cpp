@@ -96,6 +96,11 @@ using bot::IsBarrelBlocker;
 using bot::IsLevelTrigger;
 using bot::FindExplorationTarget;
 using bot::WallFollowStep;
+using bot::exploreGoal;
+using bot::exploreGoalTries;
+using bot::exploreGoalSince;
+using bot::ExploreGoalTriesLimit;
+using bot::wanderDir;
 using bot::BeginStep;
 using bot::StepAway;
 using bot::lastMovedDir;
@@ -405,7 +410,6 @@ int stairIssuedTick = 0;    // tick the walk order was given: hard safety cap
 int stairBestDist = 1 << 20; // closest the hero has been to the stairs since the order
 Point stairGoal {};         // the tile the current stair route leads to
 const char *townReason = "";
-Direction wanderDir = Direction::NoDirection;
 /**
  * @brief The frontier tile the crawl is currently heading for.
  *
@@ -414,11 +418,7 @@ Direction wanderDir = Direction::NoDirection;
  * halfway through a room and crossed ground it had already covered. One goal is
  * held until it is reached, and only then is the next nearest frontier taken.
  */
-Point exploreGoal {-1, -1};
-int exploreGoalTries = 0;
-int exploreGoalSince = 0;
 constexpr int ExploreGoalTicks = 600;   // ticks one frontier may hold the crawl
-constexpr int ExploreGoalTriesLimit = 3;
 Point lastPosition {};
 /** Loot that cannot be reached (behind a wall, under a counter) must not freeze the bot. */
 int pickupTarget = -1;

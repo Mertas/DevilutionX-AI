@@ -42,4 +42,15 @@ extern int wallFollowUntil;
 extern int wallTrailCount;
 extern std::array<uint8_t, MAXDUNX * MAXDUNY> wallTrail;
 
+/** @brief Frontier the crawl is walking to right now. */
+extern Point exploreGoal;
+/** @brief How many goals have been tried from here. */
+extern int exploreGoalTries;
+/** @brief Tick the current goal was taken at. */
+extern int exploreGoalSince;
+/** @brief Goals one tile may offer before the crawl moves on. */
+constexpr int ExploreGoalTriesLimit = 3;
+/** @brief Direction of the current wander step. */
+extern Direction wanderDir;
+
 } // namespace devilution::bot
