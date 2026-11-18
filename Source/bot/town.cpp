@@ -5,6 +5,14 @@
  */
 #include "bot/town.h"
 
+#include "itemdat.h"
+
+#include "items.h"
+
+#include "qol/stash.h"
+
+#include "inv.h"
+
 #include "stores.h"
 
 #include "towners.h"
@@ -92,5 +100,257 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 
 
 
+
+/** @brief Town errands: read books, sip potions, then do business at the real counters.
+ *
+ * Returns true while something worth doing is still left, so the caller keeps the hero
+ * in town instead of walking back down with an empty belt or a pack full of junk.
+ */
+// ===== Town errands =====
+/** @brief A quest item a towner asks for: what it is, who wants it, and the words of his line. */
+struct QuestDelivery {
+	_item_indexes item;
+	int towner;
+	TalkID store;
+	const char *keyword;
+	const char *name;
+};
+
+/** @brief Pack slot of a quest item, or -1 when the hero does not carry it. */
+int FindQuestItem(const Player &player, _item_indexes id)
+{
+	for (int i = 0; i < player._pNumInv; i++) {
+		if (!player.InvList[i].isEmpty() && player.InvList[i].IDidx == id)
+			return i;
+	}
+	return -1;
+}
+
+/** @brief True when the line's words mention the keyword (case-insensitive). */
+bool LineMentions(std::string_view text, std::string_view keyword)
+{
+	auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+	for (size_t i = 0; i + keyword.size() <= text.size(); i++) {
+		bool hit = true;
+		for (size_t j = 0; j < keyword.size(); j++) {
+			if (lower(text[i + j]) != lower(keyword[j])) {
+				hit = false;
+				break;
+			}
+		}
+		if (hit)
+			return true;
+	}
+	return false;
+}
+
+/** @brief Read the first spell book in the pack: UseItem is what teaches the spell. */
+bool ReadBook(Player &player)
+{
+	for (int slot = 0; slot < player._pNumInv; slot++) {
+		Item &item = player.InvList[slot];
+		if (item.isEmpty() || item._iMiscId != IMISC_BOOK)
+			continue;
+		if (!player.CanUseItem(item))
+			continue;
+		const int spell = static_cast<int>(item._iSpell);
+		UseItem(player, item._iMiscId, item._iSpell, slot + INVITEM_INV_FIRST);
+		player.RemoveInvItem(slot);
+		TraceFmt("bot: read a spell book (spell %d, now level %d)", spell, static_cast<int>(player._pSplLvl[spell]));
+		return true;
+	}
+	return false;
+}
+
+/** @brief Every decision that happens in town: errands, healing, the visit clock, the way down. */
+constexpr QuestDelivery QuestDeliveries[] = {
+	{ IDI_ROCK, TOWN_SMITH, TalkID::Smith, "anvil", "the magic rock" },
+	{ IDI_MUSHROOM, TOWN_WITCH, TalkID::Witch, "mushroom", "the black mushroom" },
+	{ IDI_FUNGALTM, TOWN_WITCH, TalkID::Witch, "tome", "the fungal tome" },
+	{ IDI_BRAIN, TOWN_WITCH, TalkID::Witch, "brain", "the demon brain" },
+};
+
+bool QuestErrand(Player &player)
+{
+	static int keyTick = 0;
+	static int enterCount = 0;
+	static _item_indexes lastItem = IDI_NONE;
+	for (const QuestDelivery &delivery : QuestDeliveries) {
+		if (FindQuestItem(player, delivery.item) < 0) {
+			if (lastItem == delivery.item) {
+				lastItem = IDI_NONE;
+				enterCount = 0;
+			}
+			continue;
+		}
+		Point towner {};
+		if (!TownerTile(delivery.towner, towner))
+			continue;
+		if (ActiveStore != delivery.store) {
+			if (player.position.tile.WalkingDistance(towner) > 2) {
+				if (!PathTo(player, towner, true))
+					StepTowards(player, towner);
+				return true;
+			}
+			if (ActiveStore != TalkID::None)
+				StoreESC();
+			StartStore(delivery.store);
+			if (lastItem != delivery.item) {
+				lastItem = delivery.item;
+				enterCount = 0;
+			}
+			TraceFmt("bot: talking to the towner about %s", delivery.name);
+			return true;
+		}
+		if (enterCount >= 3) {
+			TraceFmt("bot: the towner will not take %s, leaving it", delivery.name);
+			StoreESC();
+			enterCount = 0;
+			return true;
+		}
+		if (ticks - keyTick < 20)
+			return true;
+		keyTick = ticks;
+		int targetLine = -1;
+		for (int line = 0; line < 60; line++) {
+			const std::string_view text = GetStoreLineText(line);
+			if (!text.empty() && LineMentions(text, delivery.keyword)) {
+				targetLine = line;
+				break;
+			}
+		}
+		if (targetLine < 0) {
+			if (ticks % 60 == 0)
+				TraceFmt("bot: no line about %s in the towner menu", delivery.keyword);
+			return true;
+		}
+		const int line = StoreBotLine();
+		if (line < targetLine)
+			StoreDown();
+		else if (line > targetLine)
+			StoreUp();
+		else {
+			StoreEnter();
+			enterCount++;
+			if (FindQuestItem(player, delivery.item) < 0) {
+				TraceFmt("bot: handed over %s", delivery.name);
+				StoreESC();
+				enterCount = 0;
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+bool TownErrand(Player &player)
+{
+	if (ticks % 300 == 0)
+		TraceFmt("bot: town errand tick, task %d stop %d, gold %d, cells %d", static_cast<int>(shop.task), static_cast<int>(townStop), player._pGold, FreeInventoryCells(player));
+	for (int i = 0; i < player._pNumInv; i++) {
+		if (player.InvList[i].isEmpty() || player.InvList[i].IDidx != IDI_ROCK)
+			continue;
+		if (InvDropItem(player, i + INVITEM_INV_FIRST))
+			Trace("bot: dropped the magic rock (a quest piece the bot never hands in)");
+		else
+			player.RemoveInvItem(i);
+		return true;
+	}
+	if (QuestErrand(player))
+		return true;
+	if (ReadBook(player))
+		return true;
+	// A warrior never drinks mana: move any mana potion that came in with an old save from the
+	// belt to the pack, where the Adria sell visit can turn it into gold instead of carrying it.
+	if (player._pClass == HeroClass::Warrior) {
+		for (int beltSlot = 0; beltSlot < MaxBeltItems; beltSlot++) {
+			Item &beltItem = player.SpdList[beltSlot];
+			// Item::clear() resets only _itype/_iSeed, so a slot that held a flask keeps its
+			// _iMiscId. Matching on the id alone re-copied that husk into the pack on every
+			// town tick: the grid filled with invisible "items" nothing could sell or drop.
+			if (beltItem.isEmpty())
+				continue;
+			if (beltItem._iMiscId != IMISC_MANA && beltItem._iMiscId != IMISC_FULLMANA)
+				continue;
+			if (AutoPlaceItemInInventory(player, beltItem)) {
+				player.RemoveSpdBarItem(beltSlot);
+				Trace("bot: moved a mana flask from the belt to the pack for sale");
+			}
+		}
+	}
+	// One line per town visit: what the belt holds and what the junk scans make of it, so a
+	// potion that is never offered at a counter is visible in the trace.
+	static int beltReportedTick = -1;
+	if (beltReportedTick != townStartTick) {
+		beltReportedTick = townStartTick;
+		char belt[160] = "";
+		for (const Item &beltItem : player.SpdList) {
+			char one[16];
+			if (beltItem.isEmpty())
+				std::snprintf(one, sizeof(one), " .");
+			else
+				std::snprintf(one, sizeof(one), " %d", static_cast<int>(beltItem._iMiscId));
+			std::strncat(belt, one, sizeof(belt) - std::strlen(belt) - 1);
+		}
+		TraceFmt("bot: belt misc ids:%s | junk=%d miscJunk=%d", belt, FindJunk(player) >= 0 ? 1 : 0, HasMiscJunk(player) ? 1 : 0);
+		for (int i = 0; i < player._pNumInv; i++) {
+			const Item &item = player.InvList[i];
+			if (item.isEmpty())
+				continue;
+			// What the pack actually holds: the full pack that no counter buys is diagnosed
+			// from these lines, not from guesses.
+			TraceFmt("bot: pack %d: type %d misc %d quality %d value %d identified %d junk %d miscJunk %d", i,
+			    static_cast<int>(item._itype), static_cast<int>(item._iMiscId), item._iMagical, item._iIvalue,
+			    item._iIdentified ? 1 : 0, IsJunk(player, item) ? 1 : 0, IsMiscJunk(player, item) ? 1 : 0);
+			if (item._itype != ItemType::Misc && item._itype != ItemType::Staff)
+				continue;
+			TraceFmt("bot: adria item %d: type %d misc %d spell %d value %d usable %d junk %d identified %d", i,
+			    static_cast<int>(item._itype), static_cast<int>(item._iMiscId), static_cast<int>(item._iSpell), item._iIvalue,
+			    player.CanUseItem(item) ? 1 : 0, IsMiscJunk(player, item) ? 1 : 0, item._iIdentified ? 1 : 0);
+		}
+	}
+	// The stash holds the gold this run banked, and the counters are paid from the purse:
+	// take money back out before the errands pick a task, so a visit is not wasted standing
+	// at a counter the purse cannot afford.
+	if (player._pGold < StashWithdrawTarget && Stash.gold > 0)
+		WithdrawGoldFromStash(player, StashWithdrawTarget - player._pGold);
+	// Not a single sip in town: Pepin mends wounds for nothing and the belt is meant for the
+	// dungeon. Drinking here is what sent the hero home with two empty flasks and straight
+	// back down again.
+	//
+	// Choose the next counter job, in the order the player asked for: heal, identify, sell,
+	// mana and scrolls to Adria, five potions, repairs, two town-portal scrolls, potions up
+	// to fifteen, new gear, and finally the stash.
+	//
+	// Identification comes before every purchase, but Cain wants 100 gold up front: while
+	// that fee is missing the shopping waits and the bot sells loot to earn it. Without this
+	// the hero walked to Cain with 99 gold, met "not enough gold", and turned around to ask
+	// again for ever (the trace counted dozens of "shop counter opened for task 5").
+	const bool identifyPending = FindUnidentifiedToIdentify(player) >= 0 || HasUnidentifiedWorn(player);
+	const bool savingForIdentify = identifyPending && player._pGold < IdentifyCost;
+	static int savingReportedTick = -1;
+	if (savingForIdentify && savingReportedTick != townStartTick) {
+		savingReportedTick = townStartTick;
+		TraceFmt("bot: saving for Cain: purse %d of the %d gold one identification costs", player._pGold, IdentifyCost);
+	}
+	if (shop.task == ShopTask::None) {
+		shop.goalSet = false;           // a new errand means a new counter to walk to
+		shop.badGoals = 0;              // a new errand may try every side again
+		// Not gated on townIdentifyDone: a worn magic piece the last visit could not pay
+		// for must be shown to Cain again instead of being carried into the dungeon.
+		PickTownTask(player, identifyPending, savingForIdentify);
+		if (shop.task == ShopTask::None && townStop == TownStop::None) {
+			// The whole route is done: standing in town proves nothing, take the way down.
+			Trace("bot: the town route is done, taking the way down");
+			Descend(player);
+			return true;
+		}
+	}
+	if (shop.task != ShopTask::None) {
+		ShopStep(player);
+		return true;
+	}
+	return false;
+}
 
 } // namespace devilution::bot

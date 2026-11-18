@@ -28,4 +28,13 @@ extern TownStop townStop;
 /** @brief First errand the current stop still has work for; advances the stop when done. */
 void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify);
 
+/** @brief Hand a quest item to the towner who asks for it. */
+bool QuestErrand(Player &player);
+
+/** @brief Everything the town loop does before the walk down. */
+bool TownErrand(Player &player);
+
+/** @brief Read a spell book the hero can use from the pack. */
+bool ReadBook(Player &player);
+
 } // namespace devilution::bot
