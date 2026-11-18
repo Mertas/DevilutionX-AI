@@ -98,10 +98,12 @@ using bot::IsBarrelBlocker;
 using bot::IsLevelTrigger;
 using bot::FindExplorationTarget;
 using bot::WallFollowStep;
+using bot::WanderStep;
 using bot::exploreGoal;
 using bot::exploreGoalTries;
 using bot::exploreGoalSince;
 using bot::ExploreGoalTriesLimit;
+using bot::ExploreGoalTicks;
 using bot::wanderDir;
 using bot::BeginStep;
 using bot::StepAway;
@@ -417,7 +419,6 @@ const char *townReason = "";
  * halfway through a room and crossed ground it had already covered. One goal is
  * held until it is reached, and only then is the next nearest frontier taken.
  */
-constexpr int ExploreGoalTicks = 600;   // ticks one frontier may hold the crawl
 Point lastPosition {};
 /** Loot that cannot be reached (behind a wall, under a counter) must not freeze the bot. */
 int pickupTarget = -1;
@@ -981,83 +982,6 @@ bool RouteTo(Player &player, Point goal)
 
 
 
-/** @brief Pick the next exploration step: one frontier at a time, held until reached. */
-bool WanderStep(Player &player)
-{
-	const Point from = player.position.tile;
-	if (leveltype == DTYPE_TOWN) {
-		// Dungeon exploration has no meaning in town: no monster, no door, and the "frontier"
-		// can be a tile inside the cow pen the hero walks into for ever. Town movement belongs
-		// to the errand code; this crawl just declines to move.
-		return true;
-	}
-
-	// Drop a goal that is already behind us or has held the crawl too long.
-	if (exploreGoal.x >= 0 && (IsVisited(exploreGoal) || from.WalkingDistance(exploreGoal) <= 1 || ticks - exploreGoalSince > ExploreGoalTicks))
-		exploreGoal = { -1, -1 };
-	if (exploreGoal.x < 0)
-		exploreGoalTries = 0;
-
-	// A shut door is a bottleneck into ground the frontier search cannot see: opening it is
-	// worth more than nibbling the next local frontier, and the minimap door the player sees
-	// is exactly this one. Try the door before the frontier crawl.
-	Point door {};
-	Point standOn {};
-	if (FindClosedDoor(player, door, standOn)) {
-		if (from.WalkingDistance(door) <= 1) {
-			int doorIndex = -1;
-			if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex))
-				return true;
-		} else if (PathTo(player, standOn, false)) {
-			TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
-			wanderDir = Direction::NoDirection;
-			return true;
-		} else {
-			TraceFmt("bot: door at (%d,%d) cannot be reached, leaving it", door.x, door.y);
-			MarkBlocked(door);
-			doorIgnored = door;
-			doorIgnoreUntil = ticks + 1800;
-		}
-	}
-
-	// Keep walking the committed frontier. MarkVisited() is deliberately not called
-	// here: PathTo() only hands out a waypoint a few steps ahead, so calling the
-	// target explored on dispatch erased regions the hero never entered and left the
-	// crawl jumping between rooms.
-	if (exploreGoal.x >= 0) {
-		if (PathTo(player, exploreGoal, true)) {
-			wanderDir = Direction::NoDirection;
-			return true;
-		}
-		if (++exploreGoalTries >= ExploreGoalTriesLimit) {
-			TraceFmt("bot: frontier (%d,%d) has no route, dropping it", exploreGoal.x, exploreGoal.y);
-			MarkBlockedRegion(exploreGoal);
-			exploreGoal = { -1, -1 };
-			exploreGoalTries = 0;
-		}
-	}
-
-	Point target { -1, -1 };
-	if (FindExplorationTarget(player, from, target)) {
-		exploreGoal = target;
-		exploreGoalSince = ticks;
-		exploreGoalTries = 0;
-		if (PathTo(player, target, true)) {
-			wanderDir = Direction::NoDirection;
-			return true;
-		}
-	}
-
-	// Nothing new in reach and no shut door worth opening: crawl along the wall. The
-	// left-hand rule is the classic maze solver and replaces the old greedy "any unvisited
-	// neighbour" step, which paced in front of doorways and corners and endlessly retried
-	// the same two tiles.
-	if (WallFollowStep(player)) {
-		wanderDir = Direction::NoDirection;
-		return true;
-	}
-	return false;
-}
 
 /** @brief Run for it: walk to the reachable tile that is furthest from the nearest monster.
  *  Used when the hero is badly hurt with nothing left in the belt

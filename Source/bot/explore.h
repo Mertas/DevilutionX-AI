@@ -50,7 +50,12 @@ extern int exploreGoalTries;
 extern int exploreGoalSince;
 /** @brief Goals one tile may offer before the crawl moves on. */
 constexpr int ExploreGoalTriesLimit = 3;
+/** @brief How long one frontier may hold the crawl before another is picked. */
+constexpr int ExploreGoalTicks = 600;   // ticks one frontier may hold the crawl
 /** @brief Direction of the current wander step. */
 extern Direction wanderDir;
+
+/** @brief Pick the next exploration step: one frontier at a time, held until reached. */
+bool WanderStep(Player &player);
 
 } // namespace devilution::bot

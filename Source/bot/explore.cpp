@@ -14,6 +14,9 @@
 #include "player.h"
 #include "levels/trigs.h"
 #include "bot/move.h"
+#include "bot/nav.h"
+#include "bot/trace.h"
+#include "bot/doors.h"
 
 namespace devilution::bot {
 
@@ -204,5 +207,83 @@ Point exploreGoal {-1, -1};
 int exploreGoalTries = 0;
 int exploreGoalSince = 0;
 Direction wanderDir = Direction::NoDirection;
+
+/** @brief Pick the next exploration step: one frontier at a time, held until reached. */
+bool WanderStep(Player &player)
+{
+	const Point from = player.position.tile;
+	if (leveltype == DTYPE_TOWN) {
+		// Dungeon exploration has no meaning in town: no monster, no door, and the "frontier"
+		// can be a tile inside the cow pen the hero walks into for ever. Town movement belongs
+		// to the errand code; this crawl just declines to move.
+		return true;
+	}
+
+	// Drop a goal that is already behind us or has held the crawl too long.
+	if (exploreGoal.x >= 0 && (IsVisited(exploreGoal) || from.WalkingDistance(exploreGoal) <= 1 || ticks - exploreGoalSince > ExploreGoalTicks))
+		exploreGoal = { -1, -1 };
+	if (exploreGoal.x < 0)
+		exploreGoalTries = 0;
+
+	// A shut door is a bottleneck into ground the frontier search cannot see: opening it is
+	// worth more than nibbling the next local frontier, and the minimap door the player sees
+	// is exactly this one. Try the door before the frontier crawl.
+	Point door {};
+	Point standOn {};
+	if (FindClosedDoor(player, door, standOn)) {
+		if (from.WalkingDistance(door) <= 1) {
+			int doorIndex = -1;
+			if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex))
+				return true;
+		} else if (PathTo(player, standOn, false)) {
+			TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
+			wanderDir = Direction::NoDirection;
+			return true;
+		} else {
+			TraceFmt("bot: door at (%d,%d) cannot be reached, leaving it", door.x, door.y);
+			MarkBlocked(door);
+			doorIgnored = door;
+			doorIgnoreUntil = ticks + 1800;
+		}
+	}
+
+	// Keep walking the committed frontier. MarkVisited() is deliberately not called
+	// here: PathTo() only hands out a waypoint a few steps ahead, so calling the
+	// target explored on dispatch erased regions the hero never entered and left the
+	// crawl jumping between rooms.
+	if (exploreGoal.x >= 0) {
+		if (PathTo(player, exploreGoal, true)) {
+			wanderDir = Direction::NoDirection;
+			return true;
+		}
+		if (++exploreGoalTries >= ExploreGoalTriesLimit) {
+			TraceFmt("bot: frontier (%d,%d) has no route, dropping it", exploreGoal.x, exploreGoal.y);
+			MarkBlockedRegion(exploreGoal);
+			exploreGoal = { -1, -1 };
+			exploreGoalTries = 0;
+		}
+	}
+
+	Point target { -1, -1 };
+	if (FindExplorationTarget(player, from, target)) {
+		exploreGoal = target;
+		exploreGoalSince = ticks;
+		exploreGoalTries = 0;
+		if (PathTo(player, target, true)) {
+			wanderDir = Direction::NoDirection;
+			return true;
+		}
+	}
+
+	// Nothing new in reach and no shut door worth opening: crawl along the wall. The
+	// left-hand rule is the classic maze solver and replaces the old greedy "any unvisited
+	// neighbour" step, which paced in front of doorways and corners and endlessly retried
+	// the same two tiles.
+	if (WallFollowStep(player)) {
+		wanderDir = Direction::NoDirection;
+		return true;
+	}
+	return false;
+}
 
 } // namespace devilution::bot
