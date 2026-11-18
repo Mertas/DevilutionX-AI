@@ -42,4 +42,10 @@ void BeginStep(Player &player, Direction dir, Point goal = Point { -1, -1 });
 /** @brief Take one step away from a threat; false when boxed in. */
 bool StepAway(Player &player, Point threat);
 
+/** @brief Direction -> walkpath code. */
+constexpr std::array<int8_t, 8> WalkCode { WALK_S, WALK_SW, WALK_W, WALK_NW, WALK_N, WALK_NE, WALK_E, WALK_SE };
+
+/** @brief Inverse of WalkCode: which direction a walkpath entry steps in. */
+Direction DirectionForWalkCode(int8_t code);
+
 } // namespace devilution::bot

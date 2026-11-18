@@ -83,4 +83,14 @@ bool StepAway(Player &player, Point threat)
 	return true;
 }
 
+/** @brief Inverse of WalkCode: which direction a walkpath entry steps in. */
+Direction DirectionForWalkCode(int8_t code)
+{
+	for (size_t i = 0; i < WalkCode.size(); i++) {
+		if (WalkCode[i] == code)
+			return AllDirections[i];
+	}
+	return Direction::NoDirection;
+}
+
 } // namespace devilution::bot

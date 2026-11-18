@@ -103,6 +103,8 @@ using bot::ExploreGoalTriesLimit;
 using bot::wanderDir;
 using bot::BeginStep;
 using bot::StepAway;
+using bot::DirectionForWalkCode;
+using bot::WalkCode;
 using bot::lastMovedDir;
 using bot::WallFollowRunTicks;
 using bot::WallFollowSteps;
@@ -262,7 +264,6 @@ constexpr int ExplorePercent = 20;
  * Player::walkpath stores the WALK_* codes from player.h, which are ordered
  * differently from Direction, so the two cannot be cast into each other.
  */
-constexpr std::array<int8_t, 8> WalkCode { WALK_S, WALK_SW, WALK_W, WALK_NW, WALK_N, WALK_NE, WALK_E, WALK_SE };
 
 
 int quietTicks = 0;
@@ -902,15 +903,6 @@ bool HasWorkLeft(const Player &player)
 	return FindBarrelToSmash(player, 200, barrel);
 }
 
-/** @brief Inverse of WalkCode: which direction a walkpath entry steps in. */
-Direction DirectionForWalkCode(int8_t code)
-{
-	for (size_t i = 0; i < WalkCode.size(); i++) {
-		if (WalkCode[i] == code)
-			return AllDirections[i];
-	}
-	return Direction::NoDirection;
-}
 
 /**
  * @brief Reject a route that steps on a staircase the bot has not ordered.
