@@ -37,4 +37,9 @@ bool TownErrand(Player &player);
 /** @brief Read a spell book the hero can use from the pack. */
 bool ReadBook(Player &player);
 
+/** @brief Every decision that happens in town: errands, the visit clock, the way down. */
+bool ServeTown(Player *player);
+
+constexpr int TownStayMax = 6000;
+
 } // namespace devilution::bot

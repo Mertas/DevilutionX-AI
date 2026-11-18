@@ -173,6 +173,8 @@ using bot::TownStop;
 using bot::townStop;
 using bot::PickTownTask;
 using bot::TownErrand;
+using bot::ServeTown;
+using bot::NormalMode;
 using bot::ReadBook;
 using bot::QuestErrand;
 using bot::wantTown;
@@ -198,6 +200,11 @@ using bot::ShopUpgradeRackStep;
 using bot::TownerTile;
 using bot::ShopVisitLimit;
 using bot::ShopRetryDelay;
+using bot::TownStayMax;
+using bot::StairHardLimit;
+using bot::goalReached;
+using bot::TargetDungeonLevel;
+using bot::stairIssuedTick;
 using bot::ShopKeyDelay;
 using bot::IdentifyCost;
 using bot::GoldReserve;
@@ -272,9 +279,7 @@ constexpr int LevelLimit = 12000;
 
 /** @brief Deepest Diablo level; below it the bot keeps going down, at it the dungeon wraps. */
 /** @brief Depth this run is aiming for: normal mode stops here, goes home and idles. */
-constexpr int TargetDungeonLevel = 10;
 /** @brief Set once the target depth has been reached, so the bot does not dive past it. */
-bool goalReached = false;
 
 /** @brief Ticks in one learning epoch: the strategy picked for the epoch is scored at its end. */
 
@@ -410,7 +415,6 @@ constexpr int CircleBreakTicks = 300;
  * Tick() walks the hero to the staircase and the engine fires its own trigger.
  */
 int stairOrderTick = 0;     // last tick the hero got closer to the stairs
-int stairIssuedTick = 0;    // tick the walk order was given: hard safety cap
 int stairBestDist = 1 << 20; // closest the hero has been to the stairs since the order
 Point stairGoal {};         // the tile the current stair route leads to
 const char *townReason = "";
@@ -1214,7 +1218,6 @@ void FinishDemo(const char *reason)
 // ===== Normal mode: a real game with saves, town trips and shops =====
 
 /** @brief Longest town visit; a shop with nothing to offer releases the bot even if it stayed quiet. */
-constexpr int TownStayMax = 6000;
 /** @brief Scrolls of town portal the bot keeps in stock for the trip home. */
 /** @brief Gold the bot refuses to spend, so a bad run cannot leave it broke. */
 /** @brief Purse level the bot tops back up from the stash before it starts shopping. */
@@ -1274,15 +1277,6 @@ int noProgressCount = 0;
 /** @brief Tick the current town visit started on. */
 /** @brief Tick of the last autosave. */
 int lastSaveTick = 0;
-/** @brief True when DEVX_BOT asks for a real game (hero, saves, town trips) instead of the demo. */
-bool NormalMode()
-{
-	static const bool normal = []() {
-		const char *mode = std::getenv("DEVX_BOT");
-		return mode != nullptr && std::strncmp(mode, "normal", 6) == 0;
-	}();
-	return normal;
-}
 
 /** @brief Drink the first healing potion from the belt; the engine does the rest.
  *
@@ -2129,7 +2123,6 @@ constexpr int DescentHoldLimit = 900;
 constexpr int StairGiveUpTicks = 1200;
 
 /** @brief Absolute cap on one walk order, even while progress keeps refreshing the clock. */
-constexpr int StairHardLimit = 9000;
 
 /**
  * @brief Carry out a pending floor change on foot.
@@ -2331,6 +2324,17 @@ void TraceState(const Player &player, int monsterIndex)
 } // namespace
 
 namespace bot {
+
+/** @brief True when DEVX_BOT asks for a real game (hero, saves, town trips) instead of the demo. */
+bool NormalMode()
+{
+	static const bool normal = []() {
+		const char *mode = std::getenv("DEVX_BOT");
+		return mode != nullptr && std::strncmp(mode, "normal", 6) == 0;
+	}();
+	return normal;
+}
+
 
 /**
  * @brief True when the engine itself considers the monster dead.
@@ -4306,106 +4310,6 @@ void NormalModeUpkeep(Player *player)
 
 
 
-bool ServeTown(Player *player)
-{
-	if (NormalMode() && currlevel == 0) {
-		// The way down is ordered when the town route is done (Descend sets it), never on
-		// arrival: ordering it here sent the hero back into the dungeon with the loot unsold
-		// and unnamed.
-		// A mend the hero still owes outranks a pending trip down. With the descent checked
-		// first, a hurt hero who had walked up from the dungeon marched past Pepin's house
-		// and straight back to the stairs, which is the town/dungeon ping-pong.
-		if (!townHealDone && player->_pHitPoints * 10 < player->_pMaxHP * 7 && TownErrand(*player))
-			return true;
-		// Town: errands first, then back down to the deepest floor reached.
-		const bool errands = TownErrand(*player);
-		// A counter errand outranks a pending walk down. Servicing the stair order first made
-		// the two walk orders overwrite each other on every tick: ShopStep laid a route to
-		// the smith, StairErrand laid one to the cathedral, and the hero random-walked across
-		// Tristram until the shop errand hit its hard cap. The stairs are walked once
-		// nothing is left to buy, sell or mend.
-		if (!errands && ticks < shopRetryTick)
-			return true;    // the counters are on cooldown: stay and wait, do not run off
-		if (!errands && wantDescend && StairErrand(*player))
-			return true;
-		// The visit clock is a cap on idling in town, not on serving a counter. It used to cut
-		// the visit short in the very tick the counter opened: Pepin healed the hero, the clock
-		// expired, Descend() took over and the store window stayed on screen while the bot
-		// walked away - the stale heal task then timed out on a later visit. A visit in the
-		// middle of a transaction is left alone; ShopStep ends it on its own limit.
-		if (ticks - townStartTick > TownStayMax && shop.task == ShopTask::None) {
-			// Whatever is left, the hero cannot live in town: close anything stray that is
-			// still on screen and go back down.
-			if (ActiveStore != TalkID::None) {
-				StoreESC();
-				shopRetryTick = ticks + ShopRetryDelay;
-			}
-			if (wantDescend && !IsBusy(*player)) {
-				Trace("bot: the town visit is over, taking the way down");
-				ForceDescend(*player);
-				return true;
-			}
-			if (IsBusy(*player))
-				player->Stop();
-			Descend(*player);
-			return true;
-		}
-		// Half-dead with the mend still owed: walking down here is exactly what caused the
-		// town/dungeon ping-pong (down, hurt, back up, no mend, down again). Keep the hero
-		// in town until the counter is served or the visit clock runs out.
-		if (!errands && !townHealDone && player->_pHitPoints * 2 < player->_pMaxHP) {
-			wantDescend = false;
-			if (!IsBusy(*player))
-				WanderStep(*player);
-			return true;
-		}
-		// Nothing left to buy, sell or mend: standing about town is not progress. The hero
-		// used to pace in circles by Pepin's corner waiting out the clock
-		// stairs the moment the errands are over.
-		if (!errands) {
-			// The run's goal depth is behind us: town is the end of the line. Idle here
-			// instead of diving to level 6 and beyond.
-			if (goalReached) {
-				if (ticks % 600 == 0)
-					TraceFmt("bot: goal reached (level %d done), idling in town", TargetDungeonLevel);
-				if (!IsBusy(*player))
-					WanderStep(*player);
-				return true;
-			}
-			if (wantDescend) {
-				// The order is already pending and StairErrand could not move us this tick:
-				// returning here without a step is what froze the hero by the healer's house
-				// for two thousand ticks, staring at the cathedral from across the square.
-				// A walk out of town that never ends is worse: after the hard cap the engine
-				// takes the hero down instead of leaving her pacing the square for ever.
-				if (ticks - stairIssuedTick > StairHardLimit) {
-					Trace("bot: the way down out of town never came, forcing the trip");
-					ForceDescend(*player);
-					return true;
-				}
-				if (!IsBusy(*player))
-					WanderStep(*player);
-				return true;
-			}
-			if (ActiveStore != TalkID::None) {
-				// A counter left on screen must not ride along into the dungeon.
-				StoreESC();
-				shopRetryTick = ticks + ShopRetryDelay;
-			}
-			if (IsBusy(*player))
-				player->Stop();
-			Descend(*player);
-			return true;
-		}
-		// A counter errand drives its own walking. Wandering here overwrote the route it had
-		// just laid down whenever the hero was standing, which is why she never arrived.
-		if (shop.task == ShopTask::None && !IsBusy(*player))
-			WanderStep(*player);
-		return true;
-	}
-
-	return false;
-}
 
 /** @brief Decide whether the pack, the wounds or the sweep earn a walk to town, and start it. */
 bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)

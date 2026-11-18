@@ -52,4 +52,7 @@ bool IsMonsterDead(const Monster &monster);
 
 bool WalkReachable(const Player &player, Point target);
 
+/** @brief True when the bot plays a real game (town, shops, saves). */
+bool NormalMode();
+
 } // namespace devilution::bot

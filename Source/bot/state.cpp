@@ -15,6 +15,10 @@ int savedLevel = 1;
 
 int usefulActions = 0;
 
+bool goalReached = false;
+
+int stairIssuedTick = 0;    // tick the walk order was given: hard safety cap
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;

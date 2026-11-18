@@ -57,6 +57,14 @@ extern int savedLevel;
 /** @brief Orders that actually did something; the stuck watchdogs read it. */
 extern int usefulActions;
 
+constexpr int TargetDungeonLevel = 10;
+
+extern bool goalReached;
+
+constexpr int StairHardLimit = 9000;
+
+extern int stairIssuedTick;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

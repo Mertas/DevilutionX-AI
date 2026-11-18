@@ -5,6 +5,12 @@
  */
 #include "bot/town.h"
 
+#include "gamemenu.h"
+
+#include "diablo.h"
+
+#include "bot/explore.h"
+
 #include "itemdat.h"
 
 #include "items.h"
@@ -350,6 +356,107 @@ bool TownErrand(Player &player)
 		ShopStep(player);
 		return true;
 	}
+	return false;
+}
+
+bool ServeTown(Player *player)
+{
+	if (NormalMode() && currlevel == 0) {
+		// The way down is ordered when the town route is done (Descend sets it), never on
+		// arrival: ordering it here sent the hero back into the dungeon with the loot unsold
+		// and unnamed.
+		// A mend the hero still owes outranks a pending trip down. With the descent checked
+		// first, a hurt hero who had walked up from the dungeon marched past Pepin's house
+		// and straight back to the stairs, which is the town/dungeon ping-pong.
+		if (!townHealDone && player->_pHitPoints * 10 < player->_pMaxHP * 7 && TownErrand(*player))
+			return true;
+		// Town: errands first, then back down to the deepest floor reached.
+		const bool errands = TownErrand(*player);
+		// A counter errand outranks a pending walk down. Servicing the stair order first made
+		// the two walk orders overwrite each other on every tick: ShopStep laid a route to
+		// the smith, StairErrand laid one to the cathedral, and the hero random-walked across
+		// Tristram until the shop errand hit its hard cap. The stairs are walked once
+		// nothing is left to buy, sell or mend.
+		if (!errands && ticks < shopRetryTick)
+			return true;    // the counters are on cooldown: stay and wait, do not run off
+		if (!errands && wantDescend && StairErrand(*player))
+			return true;
+		// The visit clock is a cap on idling in town, not on serving a counter. It used to cut
+		// the visit short in the very tick the counter opened: Pepin healed the hero, the clock
+		// expired, Descend() took over and the store window stayed on screen while the bot
+		// walked away - the stale heal task then timed out on a later visit. A visit in the
+		// middle of a transaction is left alone; ShopStep ends it on its own limit.
+		if (ticks - townStartTick > TownStayMax && shop.task == ShopTask::None) {
+			// Whatever is left, the hero cannot live in town: close anything stray that is
+			// still on screen and go back down.
+			if (ActiveStore != TalkID::None) {
+				StoreESC();
+				shopRetryTick = ticks + ShopRetryDelay;
+			}
+			if (wantDescend && !IsBusy(*player)) {
+				Trace("bot: the town visit is over, taking the way down");
+				ForceDescend(*player);
+				return true;
+			}
+			if (IsBusy(*player))
+				player->Stop();
+			Descend(*player);
+			return true;
+		}
+		// Half-dead with the mend still owed: walking down here is exactly what caused the
+		// town/dungeon ping-pong (down, hurt, back up, no mend, down again). Keep the hero
+		// in town until the counter is served or the visit clock runs out.
+		if (!errands && !townHealDone && player->_pHitPoints * 2 < player->_pMaxHP) {
+			wantDescend = false;
+			if (!IsBusy(*player))
+				WanderStep(*player);
+			return true;
+		}
+		// Nothing left to buy, sell or mend: standing about town is not progress. The hero
+		// used to pace in circles by Pepin's corner waiting out the clock
+		// stairs the moment the errands are over.
+		if (!errands) {
+			// The run's goal depth is behind us: town is the end of the line. Idle here
+			// instead of diving to level 6 and beyond.
+			if (goalReached) {
+				if (ticks % 600 == 0)
+					TraceFmt("bot: goal reached (level %d done), idling in town", TargetDungeonLevel);
+				if (!IsBusy(*player))
+					WanderStep(*player);
+				return true;
+			}
+			if (wantDescend) {
+				// The order is already pending and StairErrand could not move us this tick:
+				// returning here without a step is what froze the hero by the healer's house
+				// for two thousand ticks, staring at the cathedral from across the square.
+				// A walk out of town that never ends is worse: after the hard cap the engine
+				// takes the hero down instead of leaving her pacing the square for ever.
+				if (ticks - stairIssuedTick > StairHardLimit) {
+					Trace("bot: the way down out of town never came, forcing the trip");
+					ForceDescend(*player);
+					return true;
+				}
+				if (!IsBusy(*player))
+					WanderStep(*player);
+				return true;
+			}
+			if (ActiveStore != TalkID::None) {
+				// A counter left on screen must not ride along into the dungeon.
+				StoreESC();
+				shopRetryTick = ticks + ShopRetryDelay;
+			}
+			if (IsBusy(*player))
+				player->Stop();
+			Descend(*player);
+			return true;
+		}
+		// A counter errand drives its own walking. Wandering here overwrote the route it had
+		// just laid down whenever the hero was standing, which is why she never arrived.
+		if (shop.task == ShopTask::None && !IsBusy(*player))
+			WanderStep(*player);
+		return true;
+	}
+
 	return false;
 }
 
