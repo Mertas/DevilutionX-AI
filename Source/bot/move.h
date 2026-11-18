@@ -26,4 +26,14 @@ void ForceDescend(Player &player);
 /** @brief Order the walk down to the next dungeon level. */
 void Descend(Player &player);
 
+bool CanStep(const Player &player, Direction dir);
+
+bool IsUnwantedStair(Point position);
+
+/** @brief True when a barrel sits on this tile and blocks the walk. */
+bool IsBarrelBlocker(Point position);
+
+/** @brief True for tiles that change the dungeon level (stairs, portals). */
+bool IsLevelTrigger(Point position);
+
 } // namespace devilution::bot

@@ -10,6 +10,10 @@
 
 #include "engine/path.h"
 #include "levels/gendung.h"
+#include "bot/state.h"
+#include "player.h"
+#include "levels/trigs.h"
+#include "bot/move.h"
 
 namespace devilution::bot {
 
@@ -87,6 +91,48 @@ int VisitedTiles()
 	for (const uint8_t tile : visitedMap)
 		count += tile != 0 ? 1 : 0;
 	return count;
+}
+
+bool FindExplorationTarget(const Player &player, Point from, Point &target)
+{
+	static std::array<int32_t, MAXDUNX * MAXDUNY> seen {};
+	static std::array<Point, MAXDUNX * MAXDUNY> queue {};
+	static int32_t searchId = 0;
+	searchId++;
+
+	const auto index = [](Point p) { return static_cast<size_t>(p.x + p.y * MAXDUNX); };
+	seen[index(from)] = searchId;
+	size_t head = 0;
+	size_t tail = 0;
+	queue[tail++] = from;
+
+	while (head < tail) {
+		const Point tile = queue[head++];
+		for (const Direction dir : AllDirections) {
+			const Point next = tile + dir;
+			if (!InDungeonBounds(next) || seen[index(next)] == searchId)
+				continue;
+			if (!PosOkPlayer(player, next))
+				continue;
+			if (IsLevelTrigger(next))
+				continue;
+			// Same corner rule as the route: a diagonal step between two wall corners is
+			// one the engine will refuse, so it must not count as explored ground.
+			if (!devilution::CanStep(tile, next))
+				continue;
+			seen[index(next)] = searchId;
+			// A solid breakable (barrel/urn/pod) is not a frontier: the hero cannot stand on
+			// it. It is still queued below so ground behind it is explored, and it is smashed
+			// when it lands on the route to that ground.
+			if (!IsVisited(next) && !IsBlocked(next) && !IsBarrelBlocker(next)) {
+				target = next;
+				return true;
+			}
+			if (tail < queue.size())
+				queue[tail++] = next;
+		}
+	}
+	return false;
 }
 
 } // namespace devilution::bot

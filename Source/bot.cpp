@@ -90,6 +90,11 @@ using bot::IsBlocked;
 using bot::MarkBlocked;
 using bot::MarkBlockedRegion;
 using bot::VisitedTiles;
+using bot::CanStep;
+using bot::IsUnwantedStair;
+using bot::IsBarrelBlocker;
+using bot::IsLevelTrigger;
+using bot::FindExplorationTarget;
 using bot::MaxDungeonLevel;
 using bot::ArmCount;
 using bot::EpochTicks;
@@ -204,7 +209,6 @@ using bot::HasUnidentifiedWorn;
 using bot::SmithWouldBuy;
 
 /** @brief Defined below; declared early so the exploration search can skip stairs. */
-bool IsLevelTrigger(Point position);
 
 /** @brief How far the bot is willing to walk to reach a monster. */
 constexpr int AttackRadius = 40;
@@ -534,49 +538,7 @@ void MarkSeenTiles()
  * whole route in one go instead of one hand-checked step per tick.
  */
 /** @brief True when the tile may be entered only after a barrel/urn/pod is smashed. */
-bool IsBarrelBlocker(Point position);
 
-bool FindExplorationTarget(const Player &player, Point from, Point &target)
-{
-	static std::array<int32_t, MAXDUNX * MAXDUNY> seen {};
-	static std::array<Point, MAXDUNX * MAXDUNY> queue {};
-	static int32_t searchId = 0;
-	searchId++;
-
-	const auto index = [](Point p) { return static_cast<size_t>(p.x + p.y * MAXDUNX); };
-	seen[index(from)] = searchId;
-	size_t head = 0;
-	size_t tail = 0;
-	queue[tail++] = from;
-
-	while (head < tail) {
-		const Point tile = queue[head++];
-		for (const Direction dir : AllDirections) {
-			const Point next = tile + dir;
-			if (!InDungeonBounds(next) || seen[index(next)] == searchId)
-				continue;
-			if (!PosOkPlayer(player, next))
-				continue;
-			if (IsLevelTrigger(next))
-				continue;
-			// Same corner rule as the route: a diagonal step between two wall corners is
-			// one the engine will refuse, so it must not count as explored ground.
-			if (!devilution::CanStep(tile, next))
-				continue;
-			seen[index(next)] = searchId;
-			// A solid breakable (barrel/urn/pod) is not a frontier: the hero cannot stand on
-			// it. It is still queued below so ground behind it is explored, and it is smashed
-			// when it lands on the route to that ground.
-			if (!IsVisited(next) && !IsBlocked(next) && !IsBarrelBlocker(next)) {
-				target = next;
-				return true;
-			}
-			if (tail < queue.size())
-				queue[tail++] = next;
-		}
-	}
-	return false;
-}
 
 // ===== Signals and tracing =====
 /**
@@ -605,76 +567,8 @@ void NoteOrder(const char *kind, Point at = { -1, -1 })
 }
 
 // ===== Movement =====
-/**
- * @brief True for tiles that change the dungeon level (stairs, portals).
- *
- * The engine fires these triggers the moment a standing player is on the tile,
- * so a bot that wanders over them bounces between two floors. Descending is
- * done explicitly with StartNewLvl(), never by walking onto a trigger.
- */
-bool IsLevelTrigger(Point position)
-{
-	if (IsTownPortalTile(position))
-		return true;
-	for (int i = 0; i < numtrigs; i++) {
-		if (trigs[i].position != position)
-			continue;
-		if (trigs[i]._tmsg == WM_DIABNEXTLVL || trigs[i]._tmsg == WM_DIABPREVLVL || trigs[i]._tmsg == WM_DIABRTNLVL)
-			return true;
-	}
-	return false;
-}
 
-/**
- * @brief A staircase the current order did not ask for.
- *
- * The engine fires a level trigger the instant the hero stands on it, so a route that
- * merely crosses a staircase drops the hero on another floor in the middle of an errand.
- * That is how the hero climbed 2 -> 1 while it was still looking for the way down, and
- * then walked straight back: a loop that never fights a thing.
- */
-bool IsUnwantedStair(Point position)
-{
-	if (IsTownPortalTile(position))
-		return !wantTown;       // the fast way home when the trip home is wanted
-	for (int i = 0; i < numtrigs; i++) {
-		if (trigs[i].position != position)
-			continue;
-		const int message = trigs[i]._tmsg;
-		if (message != WM_DIABNEXTLVL && message != WM_DIABPREVLVL && message != WM_DIABRTNLVL)
-			continue;
-		if (message == WM_DIABNEXTLVL && wantDescend)
-			return false;
-		if (message != WM_DIABNEXTLVL && wantTown)
-			return false;
-		return true;
-	}
-	return false;
-}
 
-/**
- * @brief Mirrors PlrDirOK() from player.cpp, which gates every walk step.
- *
- * PosOkPlayer() rejects walls, other players and live monsters, so the bot never
- * steps into a monster - it stops next to it and attacks instead.
- */
-bool CanStep(const Player &player, Direction dir)
-{
-	const Point from = player.position.tile;
-	const Point next = from + dir;
-	if (!InDungeonBounds(next))
-		return false;
-	if (IsLevelTrigger(next) && !(wantTown && IsTownPortalTile(next)))
-		return false;
-	if (!PosOkPlayer(player, next))
-		return false;
-	// An east/west step is diagonal in the isometric projection: its corner must be free too.
-	if (dir == Direction::East && IsTileSolid(from + Direction::SouthEast))
-		return false;
-	if (dir == Direction::West && IsTileSolid(from + Direction::SouthWest))
-		return false;
-	return true;
-}
 
 /**
  * @brief True when a melee blow from the hero can actually land on @p target.
@@ -733,12 +627,6 @@ bool GetBarrelIndex(Point position, int &objectIndex)
 	return objectIndex >= 0 && objectIndex < MAXOBJECTS;
 }
 
-/** @brief True when the tile may be entered only after its barrel is smashed. */
-bool IsBarrelBlocker(Point position)
-{
-	int index = -1;
-	return GetBarrelIndex(position, index);
-}
 
 /** @brief Order the hero to smash the barrel on @p position (the engine attacks it). */
 bool SmashBarrel(Player &player, Point position, int objectIndex)
@@ -2925,6 +2813,87 @@ void TraceState(const Player &player, int monsterIndex)
 } // namespace
 
 namespace bot {
+
+/**
+ * @brief True for tiles that change the dungeon level (stairs, portals).
+ *
+ * The engine fires these triggers the moment a standing player is on the tile,
+ * so a bot that wanders over them bounces between two floors. Descending is
+ * done explicitly with StartNewLvl(), never by walking onto a trigger.
+ */
+bool IsLevelTrigger(Point position)
+{
+	if (IsTownPortalTile(position))
+		return true;
+	for (int i = 0; i < numtrigs; i++) {
+		if (trigs[i].position != position)
+			continue;
+		if (trigs[i]._tmsg == WM_DIABNEXTLVL || trigs[i]._tmsg == WM_DIABPREVLVL || trigs[i]._tmsg == WM_DIABRTNLVL)
+			return true;
+	}
+	return false;
+}
+
+
+/** @brief True when the tile may be entered only after its barrel is smashed. */
+bool IsBarrelBlocker(Point position)
+{
+	int index = -1;
+	return GetBarrelIndex(position, index);
+}
+
+
+/**
+ * @brief Mirrors PlrDirOK() from player.cpp, which gates every walk step.
+ *
+ * PosOkPlayer() rejects walls, other players and live monsters, so the bot never
+ * steps into a monster - it stops next to it and attacks instead.
+ */
+bool CanStep(const Player &player, Direction dir)
+{
+	const Point from = player.position.tile;
+	const Point next = from + dir;
+	if (!InDungeonBounds(next))
+		return false;
+	if (IsLevelTrigger(next) && !(wantTown && IsTownPortalTile(next)))
+		return false;
+	if (!PosOkPlayer(player, next))
+		return false;
+	// An east/west step is diagonal in the isometric projection: its corner must be free too.
+	if (dir == Direction::East && IsTileSolid(from + Direction::SouthEast))
+		return false;
+	if (dir == Direction::West && IsTileSolid(from + Direction::SouthWest))
+		return false;
+	return true;
+}
+
+/**
+ * @brief A staircase the current order did not ask for.
+ *
+ * The engine fires a level trigger the instant the hero stands on it, so a route that
+ * merely crosses a staircase drops the hero on another floor in the middle of an errand.
+ * That is how the hero climbed 2 -> 1 while it was still looking for the way down, and
+ * then walked straight back: a loop that never fights a thing.
+ */
+bool IsUnwantedStair(Point position)
+{
+	if (IsTownPortalTile(position))
+		return !wantTown;       // the fast way home when the trip home is wanted
+	for (int i = 0; i < numtrigs; i++) {
+		if (trigs[i].position != position)
+			continue;
+		const int message = trigs[i]._tmsg;
+		if (message != WM_DIABNEXTLVL && message != WM_DIABPREVLVL && message != WM_DIABRTNLVL)
+			continue;
+		if (message == WM_DIABNEXTLVL && wantDescend)
+			return false;
+		if (message != WM_DIABNEXTLVL && wantTown)
+			return false;
+		return true;
+	}
+	return false;
+}
+
 
 /** @brief Take one step that gets closer to @p target, opening doors and smashing barrels. */
 bool StepTowards(Player &player, Point target)

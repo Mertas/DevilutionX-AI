@@ -11,6 +11,7 @@
 
 #include "engine/point.hpp"
 #include "levels/gendung.h"
+#include "player.h"
 
 namespace devilution::bot {
 
@@ -23,5 +24,8 @@ bool IsBlocked(Point position);
 void MarkBlocked(Point position);
 void MarkBlockedRegion(Point seed);
 int VisitedTiles();
+
+/** @brief Next tile worth walking to, false when the floor has none left. */
+bool FindExplorationTarget(const Player &player, Point from, Point &target);
 
 } // namespace devilution::bot
