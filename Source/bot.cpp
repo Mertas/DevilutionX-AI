@@ -1,6 +1,7 @@
 #include "bot.h"
 #include "bot/trace.h"
 #include "bot/loot.h"
+#include "bot/combat.h"
 #include "bot/explore.h"
 #include "bot/monsters.h"
 #include "bot/move.h"
@@ -103,6 +104,11 @@ using bot::ExploreGoalTriesLimit;
 using bot::wanderDir;
 using bot::BeginStep;
 using bot::StepAway;
+using bot::LiveMonsterCount;
+using bot::NearbyMonsters;
+using bot::ThreatWithin;
+using bot::IsMonsterDead;
+using bot::WalkReachable;
 using bot::DirectionForWalkCode;
 using bot::WalkCode;
 using bot::lastMovedDir;
@@ -277,22 +283,6 @@ int sweptTripLevel = -1;
 int lastPlayerLevel = -1;
 /** @brief Hero level last seen, so a level-up is noticed and reported. */
 
-/**
- * @brief True when the engine itself considers the monster dead.
- *
- * Monster hit points are fixed point with 6 fractional bits: the engine's own attack code
- * stops when `hitPoints >> 6 <= 0`, so a monster with 1..63 points is already dead for it.
- * The bot used `hitPoints <= 0` and kept targeting those corpses - the "swings at empty
- * floor with no monsters nearby" (the game no longer draws them, the bot still counts them).
- */
-bool IsMonsterDead(const Monster &monster)
-{
-	if (monster.isInvalid)
-		return true;
-	if ((monster.hitPoints >> 6) <= 0)
-		return true;
-	return monster.mode == MonsterMode::Death;
-}
 
 /** @brief The Butcher and Leoric (Skeleton King) are off-limits until the hero is level 10. */
 bool IsForbiddenUnique(const Monster &monster)
@@ -1293,112 +1283,9 @@ bool OperateNearbyObject(Player &player)
 }
 
 /** @brief Monsters that are a threat right now: awake and hunting, or close enough to bite. */
-/** @brief True when the hero can walk from where she stands to @p target.
- *
- * Reads like the frontier search: the same walk rules, the same blocked book, so a sleeper
- * shut inside a pocket is not counted as a chase any more than it is counted as unexplored.
- */
-bool WalkReachable(const Player &player, Point target)
-{
-	static std::array<int32_t, MAXDUNX * MAXDUNY> seen {};
-	static std::array<Point, MAXDUNX * MAXDUNY> queue {};
-	static int32_t stamp = 0;
-	stamp++;
-	const auto index = [](Point p) { return static_cast<size_t>(p.x + p.y * MAXDUNX); };
-	const Point start = player.position.tile;
-	if (start == target)
-		return true;
-	seen[index(start)] = stamp;
-	size_t head = 0;
-	size_t tail = 0;
-	queue[tail++] = start;
-	while (head < tail) {
-		const Point tile = queue[head++];
-		for (const Direction dir : AllDirections) {
-			const Point next = tile + dir;
-			if (!InDungeonBounds(next) || seen[index(next)] == stamp)
-				continue;
-			// The goal tile itself is usually occupied (the monster stands on it), so it can
-			// never pass PosOkPlayer: reaching it still means the hero can bite.
-			if (next == target)
-				return true;
-			// A shut door can be opened and a barrel can be smashed, so neither seals the
-			// ground behind it.
-			int doorIndex = -1;
-			const bool door = GetDoorIndex(next, doorIndex);
-			if (!door && !IsBarrelBlocker(next) && !PosOkPlayer(player, next))
-				continue;
-			if (!devilution::CanStep(tile, next))
-				continue;
-			// Standing next to the goal is enough: a monster is attacked from an adjacent
-			// tile, a chest is opened from one.
-			if (next.WalkingDistance(target) <= 1)
-				return true;
-			seen[index(next)] = stamp;
-			if (tail < queue.size())
-				queue[tail++] = next;
-		}
-	}
-	return false;
-}
 
 // ===== Combat helpers =====
-int NearbyMonsters(const Player &player, int radius)
-{
-	int count = 0;
-	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-		const Monster &monster = Monsters[i];
-		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
-			continue;
-		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
-		// A monster the pathfinder cannot reach
-		// reason to stay on the floor: the hero already stopped chasing it for a while.
-		if (IsMonsterIgnored(i) && distance > 2)
-			continue;
-		// A neighbour dozing behind the next wall is not a chase: only a monster that has
-		// the hero as its target counts, plus anything near enough to bite regardless.
-		const bool hunting = monster.goal == MonsterGoal::Attack && monster.enemy == MyPlayerId;
-		// Hunting or not, a monster the hero cannot walk to is not a chase. These used to sit
-		// behind a wall inside the radius, hold the descent for the whole timer and then trip
-		// the "never made contact" escape, which cut the sweep short on floor after floor.
-		if (distance <= 2) {
-			count++;
-		} else if (hunting && distance <= radius && WalkReachable(player, monster.position.tile)) {
-			count++;
-		}
-	}
-	return count;
-}
 
-/**
- * @brief Closest living monster within @p radius tiles, or -1.
- *
- * Used to break a walk: a hero who keeps strolling while something is charging her ends
- * up with a knife in the back and a route she never finishes. "Do not walk past monsters"
- * is a rule of the crawl, not a preference of one strategy.
- */
-int ThreatWithin(const Player &player, int radius)
-{
-	int best = -1;
-	int bestDistance = radius + 1;
-	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-		const Monster &monster = Monsters[i];
-		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
-			continue;
-		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
-		// Sleeping neighbours behind a wall are the exploration code's business, not a
-		// reason to abort a route: only a monster that has the hero as its target, or one
-		// near enough to bite regardless, is worth breaking step for.
-		const bool hunting = monster.goal == MonsterGoal::Attack && monster.enemy == MyPlayerId;
-		if (!hunting && distance > 4)
-			continue;
-		if (distance < bestDistance) {
-			bestDistance = distance;
-			best = i;
-		}
-	}
-	return best;
-}
 
 
 /**
@@ -2415,16 +2302,6 @@ bool LineMentions(std::string_view text, std::string_view keyword)
 
 
 
-/** @brief Monsters still alive and hittable on this floor (the farm test). */
-int LiveMonsterCount()
-{
-	int count = 0;
-	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-		if (activeMonsterFlag[i] && !IsMonsterDead(Monsters[i]) && !CanTalkToMonst(Monsters[i]))
-			count++;
-	}
-	return count;
-}
 
 
 /**
@@ -2702,6 +2579,73 @@ void TraceState(const Player &player, int monsterIndex)
 } // namespace
 
 namespace bot {
+
+/**
+ * @brief True when the engine itself considers the monster dead.
+ *
+ * Monster hit points are fixed point with 6 fractional bits: the engine's own attack code
+ * stops when `hitPoints >> 6 <= 0`, so a monster with 1..63 points is already dead for it.
+ * The bot used `hitPoints <= 0` and kept targeting those corpses - the "swings at empty
+ * floor with no monsters nearby" (the game no longer draws them, the bot still counts them).
+ */
+bool IsMonsterDead(const Monster &monster)
+{
+	if (monster.isInvalid)
+		return true;
+	if ((monster.hitPoints >> 6) <= 0)
+		return true;
+	return monster.mode == MonsterMode::Death;
+}
+
+/** @brief True when the hero can walk from where she stands to @p target.
+ *
+ * Reads like the frontier search: the same walk rules, the same blocked book, so a sleeper
+ * shut inside a pocket is not counted as a chase any more than it is counted as unexplored.
+ */
+bool WalkReachable(const Player &player, Point target)
+{
+	static std::array<int32_t, MAXDUNX * MAXDUNY> seen {};
+	static std::array<Point, MAXDUNX * MAXDUNY> queue {};
+	static int32_t stamp = 0;
+	stamp++;
+	const auto index = [](Point p) { return static_cast<size_t>(p.x + p.y * MAXDUNX); };
+	const Point start = player.position.tile;
+	if (start == target)
+		return true;
+	seen[index(start)] = stamp;
+	size_t head = 0;
+	size_t tail = 0;
+	queue[tail++] = start;
+	while (head < tail) {
+		const Point tile = queue[head++];
+		for (const Direction dir : AllDirections) {
+			const Point next = tile + dir;
+			if (!InDungeonBounds(next) || seen[index(next)] == stamp)
+				continue;
+			// The goal tile itself is usually occupied (the monster stands on it), so it can
+			// never pass PosOkPlayer: reaching it still means the hero can bite.
+			if (next == target)
+				return true;
+			// A shut door can be opened and a barrel can be smashed, so neither seals the
+			// ground behind it.
+			int doorIndex = -1;
+			const bool door = GetDoorIndex(next, doorIndex);
+			if (!door && !IsBarrelBlocker(next) && !PosOkPlayer(player, next))
+				continue;
+			if (!devilution::CanStep(tile, next))
+				continue;
+			// Standing next to the goal is enough: a monster is attacked from an adjacent
+			// tile, a chest is opened from one.
+			if (next.WalkingDistance(target) <= 1)
+				return true;
+			seen[index(next)] = stamp;
+			if (tail < queue.size())
+				queue[tail++] = next;
+		}
+	}
+	return false;
+}
+
 
 /** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
 void BeginStep(Player &player, Direction dir, Point goal)

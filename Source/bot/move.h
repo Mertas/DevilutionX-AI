@@ -48,4 +48,8 @@ constexpr std::array<int8_t, 8> WalkCode { WALK_S, WALK_SW, WALK_W, WALK_NW, WAL
 /** @brief Inverse of WalkCode: which direction a walkpath entry steps in. */
 Direction DirectionForWalkCode(int8_t code);
 
+bool IsMonsterDead(const Monster &monster);
+
+bool WalkReachable(const Player &player, Point target);
+
 } // namespace devilution::bot
