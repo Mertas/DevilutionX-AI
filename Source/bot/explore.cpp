@@ -135,4 +135,69 @@ bool FindExplorationTarget(const Player &player, Point from, Point &target)
 	return false;
 }
 
+Direction lastMovedDir = Direction::NoDirection;
+Direction wallHeading = Direction::NoDirection;
+int wallFollowUntil = 0;
+int wallTrailCount = 0;
+std::array<uint8_t, MAXDUNX * MAXDUNY> wallTrail {};
+
+/**
+ * @brief One step of a hand-on-the-wall maze crawl (the classic left-hand rule).
+ *
+ * When the route search cannot produce anything useful - a doorway dance, a body in a
+ * corridor, an errand that is unreachable on paper - the hero follows the wall instead of
+ * pacing between two tiles: try the tile to the left, then straight, then to the right,
+ * then back, and take the first one the hero may enter. The tiles of the current run are
+ * remembered so the crawl cannot walk the same tile twice; when the trail is exhausted the
+ * run is reset and the rule starts over from the current tile.
+ * @return true when a step was ordered.
+ */
+bool WallFollowStep(Player &player)
+{
+	if (ticks > wallFollowUntil || wallTrailCount > WallFollowSteps) {
+		wallTrail.fill(0);
+		wallTrailCount = 0;
+		wallHeading = Direction::NoDirection;
+		wallFollowUntil = ticks + WallFollowRunTicks;
+	}
+	const Point from = player.position.tile;
+	if (wallHeading == Direction::NoDirection)
+		wallHeading = lastMovedDir != Direction::NoDirection ? lastMovedDir : player._pdir;
+	const std::array<Direction, 8> candidates {
+		Left(Left(wallHeading)),           // left
+		Left(wallHeading),                 // half-left
+		wallHeading,                       // straight on
+		Right(wallHeading),                // half-right
+		Right(Right(wallHeading)),         // right
+		Right(Opposite(wallHeading)),      // back-right
+		Left(Opposite(wallHeading)),       // back-left
+		Opposite(wallHeading),             // back
+	};
+	for (const Direction dir : candidates) {
+		if (!CanStep(player, dir))
+			continue;
+		const Point next = from + dir;
+		const size_t spot = static_cast<size_t>(next.x + next.y * MAXDUNX);
+		if (wallTrail[spot] != 0)
+			continue;                   // this run has already been there
+		wallTrail[spot] = 1;
+		wallTrailCount++;
+		wallHeading = dir;
+		BeginStep(player, dir);
+		return true;
+	}
+	// Every neighbour was walked in this run: the crawl is boxed in for now. Reset the trail
+	// and take any step, so the hero keeps moving instead of freezing.
+	wallTrail.fill(0);
+	wallTrailCount = 0;
+	for (const Direction dir : candidates) {
+		if (!CanStep(player, dir))
+			continue;
+		wallHeading = dir;
+		BeginStep(player, dir);
+		return true;
+	}
+	return false;
+}
+
 } // namespace devilution::bot

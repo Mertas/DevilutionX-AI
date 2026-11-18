@@ -28,4 +28,18 @@ int VisitedTiles();
 /** @brief Next tile worth walking to, false when the floor has none left. */
 bool FindExplorationTarget(const Player &player, Point from, Point &target);
 
+/** @brief Step along the wall of an obstacle instead of standing still. */
+bool WallFollowStep(Player &player);
+
+/** @brief Last direction the hero actually moved in. */
+extern Direction lastMovedDir;
+/** @brief How long one wall-following run lasts, in ticks. */
+constexpr int WallFollowRunTicks = 900;
+/** @brief Directions one wall-following run has already tried. */
+constexpr int WallFollowSteps = 400;
+extern Direction wallHeading;
+extern int wallFollowUntil;
+extern int wallTrailCount;
+extern std::array<uint8_t, MAXDUNX * MAXDUNY> wallTrail;
+
 } // namespace devilution::bot

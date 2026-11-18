@@ -95,6 +95,15 @@ using bot::IsUnwantedStair;
 using bot::IsBarrelBlocker;
 using bot::IsLevelTrigger;
 using bot::FindExplorationTarget;
+using bot::WallFollowStep;
+using bot::BeginStep;
+using bot::lastMovedDir;
+using bot::WallFollowRunTicks;
+using bot::WallFollowSteps;
+using bot::wallHeading;
+using bot::wallFollowUntil;
+using bot::wallTrailCount;
+using bot::wallTrail;
 using bot::MaxDungeonLevel;
 using bot::ArmCount;
 using bot::EpochTicks;
@@ -322,7 +331,6 @@ int airWatchTick = 0;
  * the hero paces between two tiles in front of a door while every progress counter says
  * she is walking. Re-issuing the step she already took breaks that loop.
  */
-Direction lastMovedDir = Direction::NoDirection;
 int chaseTarget = -1;
 /**
  * @brief Last few tiles the hero entered, and how often that was a two-tile ping-pong.
@@ -337,14 +345,8 @@ int bounceTrailCount = 0;
 int bounceHits = 0;
 
 /** @brief How long one wall-follow run lasts before the trail is forgotten. */
-constexpr int WallFollowRunTicks = 900;
 /** @brief Tiles one wall-follow run remembers before it starts over. */
-constexpr int WallFollowSteps = 400;
 /** @brief Heading of the current wall-follow crawl, the tiles it walked, and when to reset. */
-Direction wallHeading = Direction::NoDirection;
-int wallFollowUntil = 0;
-int wallTrailCount = 0;
-std::array<uint8_t, MAXDUNX * MAXDUNY> wallTrail {};
 /** @brief What the bot last ordered, so a trace slice shows the goal, not just the walk. */
 const char *orderKind = "idle";
 Point orderAt = { -1, -1 };
@@ -640,33 +642,6 @@ bool SmashBarrel(Player &player, Point position, int objectIndex)
 	return true;
 }
 
-/** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
-void BeginStep(Player &player, Direction dir, Point goal = Point { -1, -1 })
-{
-	// One tile per order makes the hero stand for a frame between tiles: the walk
-	// animation starts over from its first frame and the sprite visibly jerks on every
-	// step. Hand the engine a short run of straight steps instead
-	// continuous walk, exactly like a click down a corridor.
-	size_t length = 0;
-	player.walkpath[length++] = WalkCode[static_cast<size_t>(dir)];
-	Point tile = player.position.tile + dir;
-	int distance = (goal.x < 0) ? 0 : tile.WalkingDistance(goal);
-	while (goal.x >= 0 && length < 4) {
-		const Point next = tile + dir;
-		if (!InDungeonBounds(next) || IsUnwantedStair(next) || !PosOkPlayer(player, next))
-			break;
-		const int nextDistance = next.WalkingDistance(goal);
-		if (nextDistance >= distance)
-			break;              // a straight run must keep closing on the goal
-		player.walkpath[length++] = WalkCode[static_cast<size_t>(dir)];
-		tile = next;
-		distance = nextDistance;
-	}
-	player.walkpath[length] = WALK_NONE;
-	player.destAction = ACTION_NONE;
-	wantsMove = true;
-	stepsTaken += static_cast<int>(length);
-}
 
 /** @brief Start a fresh wall-follow run: forget the old heading and trail. */
 void BeginWallFollow()
@@ -677,64 +652,6 @@ void BeginWallFollow()
 	wallFollowUntil = ticks + WallFollowRunTicks;
 }
 
-/**
- * @brief One step of a hand-on-the-wall maze crawl (the classic left-hand rule).
- *
- * When the route search cannot produce anything useful - a doorway dance, a body in a
- * corridor, an errand that is unreachable on paper - the hero follows the wall instead of
- * pacing between two tiles: try the tile to the left, then straight, then to the right,
- * then back, and take the first one the hero may enter. The tiles of the current run are
- * remembered so the crawl cannot walk the same tile twice; when the trail is exhausted the
- * run is reset and the rule starts over from the current tile.
- * @return true when a step was ordered.
- */
-bool WallFollowStep(Player &player)
-{
-	if (ticks > wallFollowUntil || wallTrailCount > WallFollowSteps) {
-		wallTrail.fill(0);
-		wallTrailCount = 0;
-		wallHeading = Direction::NoDirection;
-		wallFollowUntil = ticks + WallFollowRunTicks;
-	}
-	const Point from = player.position.tile;
-	if (wallHeading == Direction::NoDirection)
-		wallHeading = lastMovedDir != Direction::NoDirection ? lastMovedDir : player._pdir;
-	const std::array<Direction, 8> candidates {
-		Left(Left(wallHeading)),           // left
-		Left(wallHeading),                 // half-left
-		wallHeading,                       // straight on
-		Right(wallHeading),                // half-right
-		Right(Right(wallHeading)),         // right
-		Right(Opposite(wallHeading)),      // back-right
-		Left(Opposite(wallHeading)),       // back-left
-		Opposite(wallHeading),             // back
-	};
-	for (const Direction dir : candidates) {
-		if (!CanStep(player, dir))
-			continue;
-		const Point next = from + dir;
-		const size_t spot = static_cast<size_t>(next.x + next.y * MAXDUNX);
-		if (wallTrail[spot] != 0)
-			continue;                   // this run has already been there
-		wallTrail[spot] = 1;
-		wallTrailCount++;
-		wallHeading = dir;
-		BeginStep(player, dir);
-		return true;
-	}
-	// Every neighbour was walked in this run: the crawl is boxed in for now. Reset the trail
-	// and take any step, so the hero keeps moving instead of freezing.
-	wallTrail.fill(0);
-	wallTrailCount = 0;
-	for (const Direction dir : candidates) {
-		if (!CanStep(player, dir))
-			continue;
-		wallHeading = dir;
-		BeginStep(player, dir);
-		return true;
-	}
-	return false;
-}
 
 /** @brief Door operated a moment ago: operating it again would close it. */
 /** @brief Tile of that door: the hero walks into it instead of re-planning around it. */
@@ -2813,6 +2730,35 @@ void TraceState(const Player &player, int monsterIndex)
 } // namespace
 
 namespace bot {
+
+/** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
+void BeginStep(Player &player, Direction dir, Point goal)
+{
+	// One tile per order makes the hero stand for a frame between tiles: the walk
+	// animation starts over from its first frame and the sprite visibly jerks on every
+	// step. Hand the engine a short run of straight steps instead
+	// continuous walk, exactly like a click down a corridor.
+	size_t length = 0;
+	player.walkpath[length++] = WalkCode[static_cast<size_t>(dir)];
+	Point tile = player.position.tile + dir;
+	int distance = (goal.x < 0) ? 0 : tile.WalkingDistance(goal);
+	while (goal.x >= 0 && length < 4) {
+		const Point next = tile + dir;
+		if (!InDungeonBounds(next) || IsUnwantedStair(next) || !PosOkPlayer(player, next))
+			break;
+		const int nextDistance = next.WalkingDistance(goal);
+		if (nextDistance >= distance)
+			break;              // a straight run must keep closing on the goal
+		player.walkpath[length++] = WalkCode[static_cast<size_t>(dir)];
+		tile = next;
+		distance = nextDistance;
+	}
+	player.walkpath[length] = WALK_NONE;
+	player.destAction = ACTION_NONE;
+	wantsMove = true;
+	stepsTaken += static_cast<int>(length);
+}
+
 
 /**
  * @brief True for tiles that change the dungeon level (stairs, portals).
