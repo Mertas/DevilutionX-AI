@@ -13,6 +13,8 @@ bool wantDescend = false;
 int townStartTick = 0;
 int savedLevel = 1;
 
+int usefulActions = 0;
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;

@@ -54,6 +54,9 @@ extern int townStartTick;
 /** @brief Deepest floor reached this run: the town trip returns here. */
 extern int savedLevel;
 
+/** @brief Orders that actually did something; the stuck watchdogs read it. */
+extern int usefulActions;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */
