@@ -39,4 +39,7 @@ bool IsLevelTrigger(Point position);
 /** @brief Take one step in @p dir towards @p goal, recording the order. */
 void BeginStep(Player &player, Direction dir, Point goal = Point { -1, -1 });
 
+/** @brief Take one step away from a threat; false when boxed in. */
+bool StepAway(Player &player, Point threat);
+
 } // namespace devilution::bot

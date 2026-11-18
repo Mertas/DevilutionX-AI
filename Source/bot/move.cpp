@@ -5,6 +5,8 @@
  */
 #include "bot/move.h"
 
+#include "bot/state.h"
+
 #include "engine/point.hpp"
 #include "levels/trigs.h"
 #include "portal.h"
@@ -58,5 +60,27 @@ Point TownPortalOnThisFloor()
 	return { -1, -1 };
 }
 
+
+/** @brief Take one step away from @p threat (used when badly hurt). */
+bool StepAway(Player &player, Point threat)
+{
+	const Point from = player.position.tile;
+	Direction best = Direction::NoDirection;
+	int bestDistance = from.WalkingDistance(threat);
+
+	for (const Direction dir : AllDirections) {
+		if (!CanStep(player, dir))
+			continue;
+		const int distance = (from + dir).WalkingDistance(threat);
+		if (distance > bestDistance) {
+			best = dir;
+			bestDistance = distance;
+		}
+	}
+	if (best == Direction::NoDirection)
+		return false;
+	BeginStep(player, best);
+	return true;
+}
 
 } // namespace devilution::bot

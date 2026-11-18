@@ -97,6 +97,7 @@ using bot::IsLevelTrigger;
 using bot::FindExplorationTarget;
 using bot::WallFollowStep;
 using bot::BeginStep;
+using bot::StepAway;
 using bot::lastMovedDir;
 using bot::WallFollowRunTicks;
 using bot::WallFollowSteps;
@@ -1108,27 +1109,6 @@ bool RouteTo(Player &player, Point goal)
 // ===== Routing and path finding =====
 
 
-/** @brief Take one step away from @p threat (used when badly hurt). */
-bool StepAway(Player &player, Point threat)
-{
-	const Point from = player.position.tile;
-	Direction best = Direction::NoDirection;
-	int bestDistance = from.WalkingDistance(threat);
-
-	for (const Direction dir : AllDirections) {
-		if (!CanStep(player, dir))
-			continue;
-		const int distance = (from + dir).WalkingDistance(threat);
-		if (distance > bestDistance) {
-			best = dir;
-			bestDistance = distance;
-		}
-	}
-	if (best == Direction::NoDirection)
-		return false;
-	BeginStep(player, best);
-	return true;
-}
 
 
 /** @brief Pick the next exploration step: one frontier at a time, held until reached. */
