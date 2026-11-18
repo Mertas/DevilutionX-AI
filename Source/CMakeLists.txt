@@ -153,7 +153,17 @@ set(libdevilutionx_SRCS
   utils/sdl_thread.cpp
   utils/surface_to_clx.cpp
   utils/timer.cpp
-  utils/mapping.cpp)
+  utils/mapping.cpp
+  bot.cpp
+  bot/town.cpp
+  bot/trace.cpp
+  bot/loot.cpp
+  bot/monsters.cpp
+  bot/move.cpp
+  bot/shops.cpp
+  bot/stash.cpp
+  bot/state.cpp
+  bot/strategy.cpp)
 
 # These files are responsible for most of the runtime in Debug mode.
 # Apply some optimizations to them even in Debug mode to get reasonable performance.
@@ -758,3 +768,4 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_link_libraries(libdevilutionx PUBLIC c++fs)
   endif()
 endif()
+

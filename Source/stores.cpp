@@ -2774,4 +2774,30 @@ void ReleaseStoreBtn()
 	CountdownScrollDown = -1;
 }
 
+std::string_view GetStoreLineText(int line)
+{
+	if (line < 0 || line >= STORE_LINES)
+		return {};
+	return TextLine[line].text;
+}
+
+int StoreBotLine()
+{
+	return CurrentTextLine;
+}
+
+int StoreBotCursorIndex()
+{
+	if (CurrentTextLine < 0)
+		return -1;
+	// Item rows start at PreviousScrollPos and are four lines apart. The list's "Back"
+	// button sits below them and used to read as one more stock index (ScrollPos + 4):
+	// the bot pressed Enter on "Back" and recorded a purchase or a sale that never
+	// happened. Anything that is not an item row has no stock index.
+	const int row = CurrentTextLine - PreviousScrollPos;
+	if (row < 0 || row > 12 || row % 4 != 0)
+		return -1;
+	return ScrollPos + row / 4;
+}
+
 } // namespace devilution

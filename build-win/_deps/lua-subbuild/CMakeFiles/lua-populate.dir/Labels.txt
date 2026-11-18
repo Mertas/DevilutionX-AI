@@ -1,0 +1,14 @@
+# Target labels
+ lua-populate
+# Source files and their labels
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/CMakeFiles/lua-populate
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/CMakeFiles/lua-populate.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/CMakeFiles/lua-populate-complete.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-build.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-configure.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-download.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-install.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-mkdir.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-patch.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-test.rule
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/lua-populate-prefix/src/lua-populate-stamp/lua-populate-update.rule

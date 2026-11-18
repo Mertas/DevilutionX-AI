@@ -1,0 +1,14 @@
+# Target labels
+ sol2-populate
+# Source files and their labels
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/CMakeFiles/sol2-populate
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/CMakeFiles/sol2-populate.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/CMakeFiles/sol2-populate-complete.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-build.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-configure.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-download.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-install.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-mkdir.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-patch.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-test.rule
+F:/My/DevilutionX-AI/build-win/_deps/sol2-subbuild/sol2-populate-prefix/src/sol2-populate-stamp/sol2-populate-update.rule

@@ -1,6 +1,8 @@
 #include "storm/storm_net.hpp"
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 #ifndef NONET
@@ -124,13 +126,28 @@ bool SNetLeaveGame(int type)
  * @param gameData The game data
  * @param skipMenu start default hero class if is @true
  */
+namespace {
+void NetTrace2(const char *what)
+{
+	const char *tracePath = std::getenv("DEVX_BOT_TRACE");
+	if (tracePath == nullptr)
+		return;
+	if (FILE *traceFile = std::fopen(tracePath, "a")) {
+		std::fprintf(traceFile, "storm: %s\n", what);
+		std::fclose(traceFile);
+	}
+}
+} // namespace
+
 bool SNetInitializeProvider(uint32_t provider, struct GameData *gameData,
 							bool skipMenu)
 {
 #ifndef NONET
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
+	NetTrace2("MakeNet...");
 	dvlnet_inst = net::abstract_net::MakeNet(provider);
+	NetTrace2("MakeNet done");
 	if (skipMenu || (HeadlessMode && !demo::IsRunning())) {
 		devilution::_uidefaultstats defaults;
 		devilution::_uiheroinfo heroInfo;
@@ -146,7 +163,9 @@ bool SNetInitializeProvider(uint32_t provider, struct GameData *gameData,
 		heroInfo.vitality = defaults.vitality;
 		strcpy(heroInfo.name, "AI Agent");
 		heroInfo.saveNumber = 0;
+		NetTrace2("save_create...");
 		pfile_ui_save_create(&heroInfo);
+		NetTrace2("save_create done");
 
 		gSaveNumber = heroInfo.saveNumber;
 		gameData->nDifficulty = DIFF_NORMAL;

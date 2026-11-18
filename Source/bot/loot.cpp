@@ -1,0 +1,408 @@
+/**
+ * @file bot/items.cpp
+ *
+ * Prices and buying rules: the small, pure half of the loot logic. Everything that needs the
+ * hero's own state (junk, upgrades, the worn comparison) stays with the bot's state.
+ */
+#include "bot/loot.h"
+
+#include "bot/state.h"
+#include "bot/trace.h"
+
+#include <algorithm>
+
+#include "diablo.h"
+#include "itemdat.h"
+#include "inv.h"
+#include "spells.h"
+
+namespace devilution::bot {
+
+int SellPrice(const Item &item)
+{
+	// StartSmithSell() builds its list copies from `_ivalue` (which is `_iIvalue` only for
+	// identified magical items) and offers max(_ivalue / 4, 1).
+	const int base = (item._iMagical != ITEM_QUALITY_NORMAL && item._iIdentified) ? item._iIvalue : item._ivalue;
+	return std::max(base / 4, 1);
+}
+
+bool SmithWouldBuy(const Item &item)
+{
+	// Mirrors SmithSellOk() in stores.cpp: misc items and gold are not bought, staves are
+	// bought only by Hellfire, and the Horadric staff never.
+	if (item._itype == ItemType::Misc || item._itype == ItemType::Gold)
+		return false;
+	if (item._itype == ItemType::Staff && (!gbIsHellfire || IsValidSpell(item._iSpell)))
+		return false;
+	if (item.IDidx == IDI_LAZSTAFF)
+		return false;
+	return true;
+}
+
+/** @brief Empty cells in the pack grid: the real measure of "the pack is nearly full". */
+int FreeInventoryCells(const Player &player)
+{
+	int free = 0;
+	for (const int8_t cell : player.InvGrid) {
+		if (cell == 0)
+			free++;
+	}
+	return free;
+}
+
+/** @brief Healing potions sitting in the pack (the belt is their real home). */
+int PackPotionCount(const Player &player)
+{
+	int count = 0;
+	for (int i = 0; i < player._pNumInv; i++) {
+		const Item &item = player.InvList[i];
+		if (!item.isEmpty() && (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL))
+			count++;
+	}
+	return count;
+}
+
+/** @brief Healing (and full-healing) potions currently carried, belt and pack together. */
+int CountHealingPotions(const Player &player)
+{
+	int count = 0;
+	for (int i = 0; i < player._pNumInv; i++) {
+		const Item &item = player.InvList[i];
+		if (!item.isEmpty() && (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL))
+			count++;
+	}
+	for (int i = 0; i <= INVITEM_BELT_LAST - INVITEM_BELT_FIRST; i++) {
+		const Item &item = player.SpdList[i];
+		if (!item.isEmpty() && (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL))
+			count++;
+	}
+	return count;
+}
+
+/** @brief Identify scrolls carried in the pack. */
+int CountIdentifyScrolls(const Player &player)
+{
+	int count = 0;
+	for (int i = 0; i < player._pNumInv; i++) {
+		const Item &item = player.InvList[i];
+		if (!item.isEmpty() && item._iMiscId == IMISC_SCROLL && item.isScrollOf(SpellID::Identify))
+			count++;
+	}
+	return count;
+}
+
+/**
+ * @brief Pick the next unidentified item worth paying Cain to identify.
+ *
+ * Cain charges the item's full value, and the smith pays a quarter of it, so identifying
+ * only pays off for items the hero might actually wear or stash: uniques and pieces whose
+ * requirements the hero meets. Cheap unknown trinkets are sold as they are.
+ * @return pack slot, or -1 (the identify list order is not needed, the bot only asks).
+ */
+int FindUnidentifiedToIdentify(const Player &player)
+{
+	for (int i = 0; i < player._pNumInv; i++) {
+		const Item &item = player.InvList[i];
+		if (item.isEmpty() || item._iMagical == ITEM_QUALITY_NORMAL || item._iIdentified)
+			continue;
+		// Every unidentified magic item is worth Cain's fee before it is sold: unknown gear
+		// sells for its unidentified value, and the hero cannot tell an upgrade from junk.
+		return i;
+	}
+	return -1;
+}
+
+/** @brief True when a worn piece is magic and has not been identified yet. */
+bool HasUnidentifiedWorn(const Player &player)
+{
+	for (const Item &item : player.InvBody) {
+		if (!item.isEmpty() && item._iMagical != ITEM_QUALITY_NORMAL && !item._iIdentified)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * @brief Body slot a pack item would go to, and which worn piece it would replace.
+ *
+ * The engine's own auto-equip only fills EMPTY body slots (CanEquip() refuses an occupied
+ * location), so a better sword found or bought while one was already worn never went on:
+ * it sat in the pack, the bot kept comparing against the old weapon and kept buying the
+ * same "upgrade". A human shift-clicks the item onto the doll and the weaker piece drops
+ * into the pack; this picks the slot that shift-click would use.
+ * @return NUM_INVLOC when the item has no slot it could take right now.
+ */
+inv_body_loc TargetSlotFor(const Player &player, const Item &item)
+{
+	switch (player.GetItemLocation(item)) {
+	case ILOC_ARMOR:
+		return INVLOC_CHEST;
+	case ILOC_HELM:
+		return INVLOC_HEAD;
+	case ILOC_AMULET:
+		return INVLOC_AMULET;
+	case ILOC_RING: {
+		const Item &left = player.InvBody[INVLOC_RING_LEFT];
+		const Item &right = player.InvBody[INVLOC_RING_RIGHT];
+		const int leftValue = (left.isEmpty() || !left.isJewelry()) ? -1 : left._iIvalue;
+		const int rightValue = (right.isEmpty() || !right.isJewelry()) ? -1 : right._iIvalue;
+		if (leftValue < 0)
+			return INVLOC_RING_LEFT;
+		if (rightValue < 0)
+			return INVLOC_RING_RIGHT;
+		return leftValue <= rightValue ? INVLOC_RING_LEFT : INVLOC_RING_RIGHT;
+	}
+	case ILOC_ONEHAND: {
+		const Item &left = player.InvBody[INVLOC_HAND_LEFT];
+		const Item &right = player.InvBody[INVLOC_HAND_RIGHT];
+		// Nothing one-handed may share a hand pair with a two-handed weapon.
+		if (player.GetItemLocation(left) == ILOC_TWOHAND || player.GetItemLocation(right) == ILOC_TWOHAND)
+			return NUM_INVLOC;
+		// A shield competes only with a shield, a weapon only with a weapon; anything else
+		// in a hand is not something this item may replace.
+		const auto fits = [&item](const Item &worn) {
+			if (worn.isEmpty())
+				return 0;                       // free hand
+			if (item.isShield())
+				return worn.isShield() ? 1 : -1;
+			return worn.isWeapon() ? 1 : -1;
+		};
+		const int leftFit = fits(left);
+		const int rightFit = fits(right);
+		if (leftFit == 0)
+			return INVLOC_HAND_LEFT;
+		if (rightFit == 0)
+			return INVLOC_HAND_RIGHT;
+		if (leftFit > 0 && rightFit > 0)
+			return left._iIvalue <= right._iIvalue ? INVLOC_HAND_LEFT : INVLOC_HAND_RIGHT;
+		if (leftFit > 0)
+			return INVLOC_HAND_LEFT;
+		if (rightFit > 0)
+			return INVLOC_HAND_RIGHT;
+		return NUM_INVLOC;
+	}
+	case ILOC_TWOHAND:
+		// Both hands have to be free for a two-handed weapon. Emptying two occupied hands
+		// is not a swap the bot can do safely, so such an item waits for a free pair.
+		if (player.InvBody[INVLOC_HAND_LEFT].isEmpty() && player.InvBody[INVLOC_HAND_RIGHT].isEmpty())
+			return INVLOC_HAND_LEFT;
+		return NUM_INVLOC;
+	default:
+		return NUM_INVLOC;
+	}
+}
+
+/**
+ * @brief How good a piece of equipment is for this hero, in one number.
+ *
+ * The item's stat fields already carry every prefix and suffix the roll produced, so the score
+ * needs no affix table: it weighs what a warrior needs (damage, AC, resistances, vitality)
+ * against what he does not (magic). An unidentified piece scores nothing: its affixes are
+ * hidden until Cain names it, and guessing would put a cursed blade in his hand.
+ */
+int GearScore(const Player &player, const Item &item)
+{
+	if (item.isEmpty())
+		return 0;
+	if (!item._iIdentified && item._iMagical != ITEM_QUALITY_NORMAL)
+		return 0;
+	const bool weapon = item._itype == ItemType::Sword || item._itype == ItemType::Axe
+	    || item._itype == ItemType::Mace || item._itype == ItemType::Staff
+	    || item._itype == ItemType::Bow;
+	int score = 0;
+	if (weapon) {
+		const int averageDamage = (item._iMinDam + item._iMaxDam) / 2;
+		score += averageDamage * 60;
+		score += item._iPLDam * 3;
+		score += item._iPLToHit * 2;
+		score += item._iFMinDam + item._iFMaxDam + item._iLMinDam + item._iLMaxDam;
+	} else {
+		score += item._iAC * 12;
+		score += item._iPLAC * 12;
+	}
+	score += (item._iPLFR + item._iPLLR + item._iPLMR) * 10;
+	score += item._iPLStr * 12 + item._iPLDex * 8 + item._iPLVit * 10;
+	score += item._iPLMag;
+	score += item._iPLHP * 3 + item._iPLMana;
+	score += item._iPLDamMod * 2;
+	score += item._iPLGetHit * 2;
+	if (item._iMagical == ITEM_QUALITY_UNIQUE)
+		score += 400;
+	else if (item._iMagical == ITEM_QUALITY_MAGIC)
+		score += 150;
+	return score;
+}
+
+/** @brief Score of the piece worn in the slot this candidate would occupy, 0 when empty. */
+int WornScoreFor(const Player &player, const Item &candidate)
+{
+	const inv_body_loc loc = TargetSlotFor(player, candidate);
+	if (loc == NUM_INVLOC)
+		return 0;
+	const Item &worn = player.InvBody[loc];
+	if (worn.isEmpty())
+		return 0;
+	if (worn._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
+		return 0;                       // a bow in a warrior's hands is not equipment
+	return GearScore(player, worn);
+}
+
+int WornValueFor(const Player &player, const Item &candidate)
+{
+	const inv_body_loc loc = TargetSlotFor(player, candidate);
+	if (loc == NUM_INVLOC)
+		return -1;
+	const Item &worn = player.InvBody[loc];
+	return worn.isEmpty() ? 0 : worn._iIvalue;
+}
+
+/** @brief Scrolls of town portal in the pack or on the belt. */
+int CountPortalScrolls(const Player &player)
+{
+	int count = 0;
+	for (int i = 0; i < player._pNumInv; i++) {
+		const Item &item = player.InvList[i];
+		if (!item.isEmpty() && item.isScrollOf(SpellID::TownPortal))
+			count++;
+	}
+	for (int i = 0; i <= INVITEM_BELT_LAST - INVITEM_BELT_FIRST; i++) {
+		const Item &item = player.SpdList[i];
+		if (!item.isEmpty() && item.isScrollOf(SpellID::TownPortal))
+			count++;
+	}
+	return count;
+}
+
+bool IsJunk(const Player &player, const Item &item)
+{
+	if (item.isEmpty() || item.isGold())
+		return false;                       // empty slots and loose coins are not loot
+	if (item._iClass == ICLASS_QUEST)
+		return false;                       // quest pieces stay with the hero
+	if (item._iMagical == ITEM_QUALITY_UNIQUE)
+		return false;                       // uniques belong in the stash, not at the smith
+	if (item._iMagical != ITEM_QUALITY_NORMAL && !item._iIdentified) {
+		// Unknown magic: Cain charges the item's full value to name it, so a hero whose purse
+		// is short of that fee would carry the unknown piece for ever - and a pack full of
+		// those deadlocks the town loop (nothing to sell, nothing to identify). Such a piece
+		// is sold as it stands; one the purse can cover is named first, because a known item
+		// fetches more.
+		if (player._pGold >= item._iIvalue)
+			return false;
+		return SmithWouldBuy(item) && SellPrice(item) > 0;
+	}
+	if (!SmithWouldBuy(item))
+		return false;                       // the smith would not take it anyway
+	if (SellPrice(item) <= 0)
+		return false;                       // nothing pays for it
+	if (item._iIdentified && item.isEquipment() && item._iMagical != ITEM_QUALITY_UNIQUE) {
+		const int score = GearScore(player, item);
+		const int wornScore = WornScoreFor(player, item);
+		if (wornScore > 0 && score * 2 < wornScore)
+			return true;                // half the hero's current piece: not worth a cell
+	}
+	if (item._iMagical == ITEM_QUALITY_NORMAL && FreeInventoryCells(player) <= 6)
+		return true;                        // a crowded pack keeps magic, not ordinary spares
+	if (!player.CanUseItem(item))
+		return true;                        // the hero can never use it: it is luggage
+	const int worn = WornValueFor(player, item);
+	if (worn < 0)
+		return true;                        // there is no slot it could even go into
+	return item._iIvalue <= worn;           // a spare if it does not beat the worn piece
+}
+
+bool IsMiscJunk(const Player &player, const Item &item)
+{
+	if (item.isEmpty() || item._iClass == ICLASS_QUEST)
+		return false;
+	// Staves sell at Adria (WitchSellOk), never at the smith: SmithWouldBuy() refuses them.
+	// A warrior fights with steel, so a staff is gold whatever the engine thinks of its
+	// requirements; anyone else only sells one they cannot use.
+	if (item._itype == ItemType::Staff)
+		return item.IDidx != IDI_LAZSTAFF && (player._pClass == HeroClass::Warrior || !player.CanUseItem(item));
+	if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
+		return player._pClass == HeroClass::Warrior;
+	if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL) {
+		// The belt is full of them and the pack keeps a reserve: the rest is sold, not dropped.
+		return PackPotionCount(player) > 3 && CountHealingPotions(player) > 8;
+	}
+	if (item._iMiscId == IMISC_SCROLL || item._iMiscId == IMISC_SCROLLT) {
+		// The trip home keeps two town portals; extras are gold.
+		if (item.isScrollOf(SpellID::TownPortal))
+			return CountPortalScrolls(player) > PortalScrollsWanted;
+		// An identify scroll is worth keeping while something still needs a name (Cain charges
+		// gold for the same job); once nothing does, it is dead weight like the rest.
+		if (item.isScrollOf(SpellID::Identify))
+			return CountIdentifyScrolls(player) > 1 || (FindUnidentifiedToIdentify(player) < 0 && !HasUnidentifiedWorn(player));
+		return true;
+	}
+	return false;
+}
+
+/** @brief True when the pack holds anything for the Adria sell visit. */
+bool HasMiscJunk(const Player &player)
+{
+	for (int i = 0; i < player._pNumInv; i++) {
+		if (IsMiscJunk(player, player.InvList[i]))
+			return true;
+	}
+	// Mana flasks and spare scrolls also sit on the belt; Adria's sell list includes them.
+	for (const Item &item : player.SpdList) {
+		if (!item.isEmpty() && IsMiscJunk(player, item))
+			return true;
+	}
+	return false;
+}
+
+/**
+ * @brief True when a pile on the floor is worth walking over.
+ *
+ * Gold, quest pieces, consumables and anything the smith pays for are always worth it.
+ * Of the gear, only a real upgrade is: an item that cannot be worn and cannot be sold
+ * (a staff the smith refuses, an item with no free body slot) is pure luggage, and the
+ * pack that holds it eventually refuses loot that does have value.
+ */
+bool WantsLootItem(const Player &player, const Item &item)
+{
+	if (item.isEmpty())
+		return false;
+	if (item.isGold() || item._iClass == ICLASS_QUEST)
+		return true;
+	if (item._itype == ItemType::Misc) {
+		// A warrior has no spells worth drinking for: mana potions are dead weight. Do not
+		// pick them up, do not stock them on the belt, do not buy them.
+		if ((item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA) && player._pClass == HeroClass::Warrior)
+			return false;
+		if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL) {
+			// The belt holds the flasks the hero drinks from; the pack keeps a small reserve
+			// and Adria buys the rest. Taking every flask on the floor filled the pack with
+			// potions and left the town trip with nothing to sell.
+			return PackPotionCount(player) < 3;
+		}
+		return true;                        // potions, scrolls and books are consumed
+	}
+	// A staff is Adria's business: SmithWouldBuy() refuses them, so IsJunk() says "not junk"
+	// and the piece stayed on the floor although the witch pays for it. A staff this hero
+	// cannot use is luggage that turns into gold.
+	if (item._itype == ItemType::Staff && item._iClass != ICLASS_QUEST && item.IDidx != IDI_LAZSTAFF
+	    && (player._pClass == HeroClass::Warrior || !player.CanUseItem(item)))
+		return true;
+	// Blue drops are the reason to sweep a floor: the piece may be an upgrade, Cain can name
+	// it, and an unidentified unique belongs in the stash. IsJunk() deliberately refuses to
+	// judge an unidentified item, so without this line every blue drop was walked past.
+	if (item._iMagical == ITEM_QUALITY_UNIQUE) {
+		TraceFmt("bot: a unique is on the floor: %s (type %d, value %d)", item._iIName, static_cast<int>(item._itype), item._iIvalue);
+		return true;                        // a unique is never left behind, named or not
+	}
+	if (item._iMagical != ITEM_QUALITY_NORMAL && !item._iIdentified)
+		return item.isEquipment() || item._iIvalue >= 300;
+	if (item.isEquipment() && item._iIdentified && GearScore(player, item) > WornScoreFor(player, item))
+		return true;                        // a real upgrade, whatever its price tag says
+	if (IsJunk(player, item))
+		return item._iIvalue >= 100;        // cheap junk only clogs the pack on a deep dive
+	const int worn = WornValueFor(player, item);
+	return worn >= 0 && item._iIvalue > worn;
+}
+
+} // namespace devilution::bot
+

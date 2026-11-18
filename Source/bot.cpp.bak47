@@ -1,0 +1,615 @@
+#include "bot.h"
+
+#include "diablo.h"
+
+#include <SDL.h>
+
+#include <array>
+#include <limits>
+#include <cstdio>
+#include <cstdlib>
+
+#include "engine/direction.hpp"
+#include "engine/path.h"
+#include "engine/point.hpp"
+#include "levels/gendung.h"
+#include "levels/trigs.h"
+#include "monster.h"
+#include "objects.h"
+#include "player.h"
+#include "utils/log.hpp"
+
+namespace devilution {
+
+namespace {
+
+/** @brief Defined below; declared early so the exploration search can skip stairs. */
+bool IsLevelTrigger(Point position);
+
+/** @brief How far the bot is willing to walk to reach a monster. */
+constexpr int AttackRadius = 40;
+
+/** @brief Ticks without movement before the current target is considered blocked. */
+constexpr int StallLimit = 40;
+
+/** @brief No monster engaged for this long means the level is treated as clear. */
+constexpr int QuietLimit = 900;
+
+/** @brief Fallback: leave a level the bot has been unable to finish for this long. */
+constexpr int LevelLimit = 7200;
+
+/** @brief Deepest Diablo level; below it the bot keeps going down, at it the dungeon wraps. */
+constexpr int MaxDungeonLevel = 16;
+
+/**
+ * @brief Direction -> walkpath code.
+ *
+ * Player::walkpath stores the WALK_* codes from player.h, which are ordered
+ * differently from Direction, so the two cannot be cast into each other.
+ */
+constexpr std::array<int8_t, 8> WalkCode { WALK_S, WALK_SW, WALK_W, WALK_NW, WALK_N, WALK_NE, WALK_E, WALK_SE };
+
+constexpr std::array<Direction, 8> AllDirections { Direction::South, Direction::SouthWest, Direction::West, Direction::NorthWest,
+	Direction::North, Direction::NorthEast, Direction::East, Direction::SouthEast };
+
+int ticks = 0;
+int quietTicks = 0;
+int levelTicks = 0;
+int stallTicks = 0;
+int lastLevel = -1;
+int ignoredMonster = -1;
+int ignoreUntilTick = 0;
+int attackedMonster = -1;
+int stepsTaken = 0;
+int stepsRefused = 0;
+int attacksMade = 0;
+int descents = 0;
+Direction wanderDir = Direction::NoDirection;
+Point lastPosition {};
+bool wantsMove = false;
+bool deathLogged = false;
+/** @brief Deaths survived in this run (the endless bot gets back up and keeps going). */
+int deaths = 0;
+/** @brief Full descents from level 16 back to level 1. */
+int laps = 0;
+/** @brief Set once the demo summary is written; the bot stops touching the player. */
+bool demoFinished = false;
+int heartbeat = 0;
+int levelStartTick = 0;
+int lastCombatTick = 0;
+int stairsGuard = 0;
+/** Number of ticks a pending action has stayed unresolved without moving the player. */
+int actionGuardTicks = 0;
+Point actionGuardPosition;
+
+/** @brief Tiles the bot has already walked over on the current level. */
+std::array<uint8_t, MAXDUNX * MAXDUNY> visitedMap {};
+
+bool IsVisited(Point position)
+{
+	if (!InDungeonBounds(position))
+		return true;
+	return visitedMap[static_cast<size_t>(position.x + position.y * MAXDUNX)] != 0;
+}
+
+void MarkVisited(Point position)
+{
+	if (!InDungeonBounds(position))
+		return;
+	visitedMap[static_cast<size_t>(position.x + position.y * MAXDUNX)] = 1;
+}
+
+/**
+ * @brief First step towards the nearest tile the bot has never walked on.
+ *
+ * "Prefer an unvisited neighbour" alone got stuck pacing between two tiles once
+ * every neighbour had been marked. A breadth-first search over walkable tiles
+ * always heads for the closest frontier, so exploration cannot loop in place.
+ */
+Direction FindExplorationStep(const Player &player, Point from)
+{
+	static std::array<int32_t, MAXDUNX * MAXDUNY> seen {};
+	static std::array<Direction, MAXDUNX * MAXDUNY> firstDir {};
+	static std::array<Point, MAXDUNX * MAXDUNY> queue {};
+	static int32_t searchId = 0;
+	searchId++;
+
+	const auto index = [](Point p) { return static_cast<size_t>(p.x + p.y * MAXDUNX); };
+	seen[index(from)] = searchId;
+	size_t head = 0;
+	size_t tail = 0;
+	queue[tail++] = from;
+
+	while (head < tail) {
+		const Point tile = queue[head++];
+		for (const Direction dir : AllDirections) {
+			const Point next = tile + dir;
+			if (!InDungeonBounds(next) || seen[index(next)] == searchId)
+				continue;
+			if (!PosOkPlayer(player, next))
+				continue;
+			if (IsLevelTrigger(next))
+				continue;
+			seen[index(next)] = searchId;
+			firstDir[index(next)] = (tile == from) ? dir : firstDir[index(tile)];
+			if (!IsVisited(next))
+				return firstDir[index(next)];
+			if (tail < queue.size())
+				queue[tail++] = next;
+		}
+	}
+	return Direction::NoDirection;
+}
+
+/** @brief Bot is opt-in: launched with DEVX_BOT in the environment. */
+bool IsEnabled()
+{
+	static const bool enabled = std::getenv("DEVX_BOT") != nullptr;
+	return enabled;
+}
+
+/** @brief Append a line to the trace file (the GUI subsystem has no console). */
+void Trace(const char *message)
+{
+	static const char *path = std::getenv("DEVX_BOT_TRACE");
+	if (path == nullptr)
+		return;
+	if (FILE *file = std::fopen(path, "a")) {
+		std::fprintf(file, "%s\n", message);
+		std::fclose(file);
+	}
+}
+
+/** @brief True while the player is busy with an animation or a pending action. */
+bool IsBusy(const Player &player)
+{
+	return player._pmode != PM_STAND || player.destAction != ACTION_NONE;
+}
+
+/**
+ * @brief True for tiles that change the dungeon level (stairs, portals).
+ *
+ * The engine fires these triggers the moment a standing player is on the tile,
+ * so a bot that wanders over them bounces between two floors. Descending is
+ * done explicitly with StartNewLvl(), never by walking onto a trigger.
+ */
+bool IsLevelTrigger(Point position)
+{
+	for (int i = 0; i < numtrigs; i++) {
+		if (trigs[i].position != position)
+			continue;
+		if (trigs[i]._tmsg == WM_DIABNEXTLVL || trigs[i]._tmsg == WM_DIABPREVLVL || trigs[i]._tmsg == WM_DIABRTNLVL)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * @brief Mirrors PlrDirOK() from player.cpp, which gates every walk step.
+ *
+ * PosOkPlayer() rejects walls, other players and live monsters, so the bot never
+ * steps into a monster - it stops next to it and attacks instead.
+ */
+bool CanStep(const Player &player, Direction dir)
+{
+	const Point from = player.position.tile;
+	const Point next = from + dir;
+	if (!InDungeonBounds(next))
+		return false;
+	if (IsLevelTrigger(next))
+		return false;
+	if (!PosOkPlayer(player, next))
+		return false;
+	// An east/west step is diagonal in the isometric projection: its corner must be free too.
+	if (dir == Direction::East && IsTileSolid(from + Direction::SouthEast))
+		return false;
+	if (dir == Direction::West && IsTileSolid(from + Direction::SouthWest))
+		return false;
+	return true;
+}
+
+/** @brief A closed door blocks its tile but can be operated from next to it. */
+bool GetDoorIndex(Point position, int &objectIndex)
+{
+	const Object *object = FindObjectAtPosition(position);
+	if (object == nullptr || !object->isDoor())
+		return false;
+	objectIndex = static_cast<int>(object - Objects);
+	return objectIndex >= 0 && objectIndex < MAXOBJECTS;
+}
+
+/** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
+void BeginStep(Player &player, Direction dir)
+{
+	player.walkpath[0] = WalkCode[static_cast<size_t>(dir)];
+	player.walkpath[1] = WALK_NONE;
+	player.destAction = ACTION_NONE;
+	wantsMove = true;
+	stepsTaken++;
+}
+
+bool OperateDoor(Player &player, Point position, int objectIndex)
+{
+	player.walkpath[0] = WALK_NONE;
+	player.destAction = ACTION_OPERATE;
+	player.destParam1 = objectIndex;
+	player.destParam2 = 0;
+	Log("bot: opening door at ({}, {})", position.x, position.y);
+	return true;
+}
+
+/** @brief Take one step that gets closer to @p target, opening doors on the way. */
+bool StepTowards(Player &player, Point target)
+{
+	const Point from = player.position.tile;
+	int bestDistance = from.WalkingDistance(target);
+	Direction best = Direction::NoDirection;
+	int doorIndex = -1;
+
+	for (const Direction dir : AllDirections) {
+		const Point next = from + dir;
+		if (!InDungeonBounds(next))
+			continue;
+		const int distance = next.WalkingDistance(target);
+		if (distance >= bestDistance)
+			continue;
+		if (CanStep(player, dir)) {
+			best = dir;
+			bestDistance = distance;
+			doorIndex = -1;
+			continue;
+		}
+		int objectIndex = -1;
+		// Only a closed door is worth a detour: an open door is a walkable tile.
+		if (!GetDoorIndex(next, objectIndex))
+			continue;
+		best = dir;
+		bestDistance = distance;
+		doorIndex = objectIndex;
+	}
+
+	if (best == Direction::NoDirection) {
+		stepsRefused++;
+		return false;
+	}
+	if (doorIndex >= 0)
+		return OperateDoor(player, from + best, doorIndex);
+	BeginStep(player, best);
+	return true;
+}
+
+/** @brief Take one step away from @p threat (used when badly hurt). */
+bool StepAway(Player &player, Point threat)
+{
+	const Point from = player.position.tile;
+	Direction best = Direction::NoDirection;
+	int bestDistance = from.WalkingDistance(threat);
+
+	for (const Direction dir : AllDirections) {
+		if (!CanStep(player, dir))
+			continue;
+		const int distance = (from + dir).WalkingDistance(threat);
+		if (distance > bestDistance) {
+			best = dir;
+			bestDistance = distance;
+		}
+	}
+	if (best == Direction::NoDirection)
+		return false;
+	BeginStep(player, best);
+	return true;
+}
+
+/** @brief Pick the next exploration step: nearest unvisited tile, never turn back. */
+bool WanderStep(Player &player)
+{
+	const Point from = player.position.tile;
+
+	const Direction frontier = FindExplorationStep(player, from);
+	if (frontier != Direction::NoDirection && CanStep(player, frontier)) {
+		wanderDir = frontier;
+		MarkVisited(from + frontier);
+		BeginStep(player, frontier);
+		return true;
+	}
+
+	Direction best = Direction::NoDirection;
+	int bestScore = std::numeric_limits<int>::min();
+	for (const Direction dir : AllDirections) {
+		const Point next = from + dir;
+		if (!InDungeonBounds(next) || !CanStep(player, dir))
+			continue;
+		int score = IsVisited(next) ? 0 : 20;
+		if (wanderDir != Direction::NoDirection) {
+			if (dir == wanderDir)
+				score += 8;
+			else if (dir == static_cast<Direction>((static_cast<int>(wanderDir) + 4) % 8))
+				score -= 30; // do not undo the previous step: it caused endless pacing
+		}
+		if (score > bestScore) {
+			bestScore = score;
+			best = dir;
+		}
+	}
+	if (best == Direction::NoDirection)
+		return false;
+	wanderDir = best;
+	MarkVisited(from + best);
+	BeginStep(player, best);
+	return true;
+}
+
+/** @brief Heartbeat: proves Tick() still runs and shows why the bot may look idle. */
+void TraceHeartbeat(const Player &player)
+{
+	if (heartbeat % 200 != 0)
+		return;
+	char line[384];
+	std::snprintf(line, sizeof(line),
+	    "bot: hb=%d tick=%d self=(%d,%d) level=%d plrlevel=%d active=%d pmode=%d act=%d walk0=%d frame=%d/%d tc=%d hp=%d steps=%d refused=%d attacks=%d descents=%d lvlT=%d quiet=%d",
+	    heartbeat, ticks, player.position.tile.x, player.position.tile.y, currlevel, player.plrlevel,
+	    player.isOnActiveLevel() ? 1 : 0, static_cast<int>(player._pmode), static_cast<int>(player.destAction),
+	    static_cast<int>(player.walkpath[0]), player.AnimInfo.currentFrame, player.AnimInfo.numberOfFrames,
+	    player.AnimInfo.tickCounterOfCurrentFrame, player._pHitPoints, stepsTaken, stepsRefused, attacksMade, descents,
+	    levelTicks, quietTicks);
+	Trace(line);
+}
+
+/** @brief Write the final demo summary and ask the game loop to quit. */
+void FinishDemo(const char *reason)
+{
+	char line[256];
+	std::snprintf(line, sizeof(line),
+	    "bot: demo finished (%s): level=%d descents=%d steps=%d refused=%d attacks=%d ticks=%d",
+	    reason, currlevel, descents, stepsTaken, stepsRefused, attacksMade, ticks);
+	Trace(line);
+	demoFinished = true;
+	// This MinGW build segfaults in the CRT static destructors on the way out
+	// (free inside _initterm_e, exit code 139), so leave the process directly:
+	// the summary is on disk and nothing in the demo needs the teardown.
+	std::fflush(nullptr);
+	std::_Exit(0);
+}
+
+/** @brief Walk down to the next dungeon level (the same call the engine uses for the stairs). */
+void Descend(Player &player)
+{
+	// Endless mode: keep going down; past the last level the dungeon starts over.
+	int maxLevel = MaxDungeonLevel;
+	if (const char *maxEnv = std::getenv("DEVX_BOT_MAXLVL"); maxEnv != nullptr && std::atoi(maxEnv) > 0)
+		maxLevel = std::atoi(maxEnv);
+	int nextLevel = currlevel + 1;
+	if (nextLevel > maxLevel) {
+		nextLevel = 1;
+		laps++;
+	}
+	char line[128];
+	std::snprintf(line, sizeof(line), "bot: descend call from level %d to %d (lap %d)", currlevel, nextLevel, laps);
+	Trace(line);
+	descents++;
+	Trace("bot: descending");
+	StartNewLvl(player, WM_DIABNEXTLVL, nextLevel);
+	levelStartTick = ticks;
+	lastCombatTick = ticks;
+	quietTicks = 0;
+	levelTicks = 0;
+	stairsGuard = 90;
+}
+
+void TraceState(const Player &player, int monsterIndex)
+{
+	char line[280];
+	const Point self = player.position.tile;
+	const Point foe = monsterIndex >= 0 ? Point(Monsters[monsterIndex].position.future) : Point { 0, 0 };
+	std::snprintf(line, sizeof(line),
+	    "bot: tick=%d level=%d hp=%d/%d self=(%d,%d) fut=(%d,%d) pmode=%d walk0=%d act=%d dir=%d monster=%d at (%d,%d) dist=%d steps=%d refused=%d attacks=%d descents=%d quiet=%d",
+	    ticks, currlevel, player._pHitPoints, player._pMaxHP, self.x, self.y, player.position.future.x, player.position.future.y,
+	    static_cast<int>(player._pmode), static_cast<int>(player.walkpath[0]), static_cast<int>(player.destAction),
+	    static_cast<int>(wanderDir), monsterIndex, foe.x, foe.y, monsterIndex >= 0 ? self.WalkingDistance(foe) : -1,
+	    stepsTaken, stepsRefused, attacksMade, descents, quietTicks);
+	Trace(line);
+}
+
+} // namespace
+
+namespace bot {
+
+void Tick()
+{
+	if (!IsEnabled())
+		return;
+	if (demoFinished)
+		return;
+
+	Player *player = MyPlayer;
+	if (player == nullptr)
+		return;
+	heartbeat++;
+	TraceHeartbeat(*player);
+	// A pending action that never resolves would freeze the bot forever.
+	if (player->destAction != ACTION_NONE && player->_pmode == PM_STAND) {
+		player->destAction = ACTION_NONE;
+		player->Stop();
+	}
+	if (const char *quickLimit = std::getenv("DEVX_BOT_QUICK"); quickLimit != nullptr && ticks >= std::atoi(quickLimit))
+		FinishDemo("quick run");
+	// Test hook: force a death at a given tick to exercise the endless respawn path.
+	static bool testDeathFired = false;
+	if (const char *killAt = std::getenv("DEVX_BOT_TESTDEATH"); killAt != nullptr && !testDeathFired && ticks == std::atoi(killAt) && player->_pmode != PM_DEATH) {
+		testDeathFired = true;
+		StartPlayerKill(*player, DeathReason::MonsterOrTrap);
+	}
+
+	if (player->_pmode == PM_DEATH) {
+		// Endless mode: instead of a single-player game over, put the hero back on their
+		// feet. Reacting on the first death frame keeps DoDeath from ever reaching
+		// MyPlayerIsDead/gamemenu_on(), which would pause the whole game.
+		deaths++;
+		SetPlayerHitPoints(*player, player->_pMaxHP);
+		player->_pMana = player->_pMaxMana;
+		player->_pInvincible = false;
+		player->_pBlockFlag = true;
+		player->_pmode = PM_STAND;
+		MyPlayerIsDead = false;
+		NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
+		player->Stop();
+		player->destAction = ACTION_NONE;
+		deathLogged = false;
+		char deathLine[128];
+		std::snprintf(deathLine, sizeof(deathLine), "bot: died on level %d, resurrecting (deaths=%d, ticks=%d)", currlevel, deaths, ticks);
+		Trace(deathLine);
+		return;
+	}
+	deathLogged = false;
+	if (!player->isOnActiveLevel())
+		return;
+
+	ticks++;
+	if (ticks == 1)
+		Trace("bot: first tick, player is ready");
+
+	// Notice when the player stops making progress (blocked step, unreachable monster).
+	const Point self = player->position.tile;
+	if (self != lastPosition) {
+		lastPosition = self;
+		stallTicks = 0;
+	} else if (wantsMove) {
+		stallTicks++;
+	}
+	wantsMove = false;
+	if (stallTicks >= StallLimit) {
+		stallTicks = 0;
+		wanderDir = Direction::NoDirection;
+		if (attackedMonster >= 0) {
+			ignoredMonster = attackedMonster;
+			ignoreUntilTick = ticks + 600;
+			attackedMonster = -1;
+		}
+		player->Stop();
+		Trace("bot: stalled, ignoring current monster");
+	}
+
+	// A pending action the engine never resolves keeps IsBusy() true forever, so the
+	// bot stops thinking altogether. Clear it once it stops producing movement.
+	if (player->destAction != ACTION_NONE) {
+		if (self != actionGuardPosition) {
+			actionGuardPosition = self;
+			actionGuardTicks = 0;
+		} else if (++actionGuardTicks > 60) {
+			actionGuardTicks = 0;
+			player->Stop();
+			Trace("bot: stale action cleared");
+		}
+	} else {
+		actionGuardTicks = 0;
+		actionGuardPosition = self;
+	}
+
+	// Level bookkeeping must run even while a step animates: the old counters only
+	// advanced on idle frames, so the level timer never expired and the bot never
+	// took the stairs down.
+	if (currlevel != lastLevel) {
+		char line[96];
+		std::snprintf(line, sizeof(line), "bot: level %d -> %d, bot state reset", lastLevel, currlevel);
+		Trace(line);
+		lastLevel = currlevel;
+		stallTicks = 0;
+		attackedMonster = -1;
+		ignoredMonster = -1;
+		wanderDir = Direction::NoDirection;
+		lastPosition = self;
+		levelStartTick = ticks;
+		lastCombatTick = ticks;
+		visitedMap.fill(0);
+		stairsGuard = 90;
+	}
+	MarkVisited(self);
+	levelTicks = ticks - levelStartTick;
+	quietTicks = ticks - lastCombatTick;
+
+	// Get off the stair tile immediately: standing on it re-arms the level trigger,
+	// so the engine ping-pongs the player between two floors.
+	if (stairsGuard > 0) {
+		stairsGuard--;
+		if (!IsBusy(*player))
+			WanderStep(*player);
+		return;
+	}
+
+	// Endless clearing: once nothing on the level is still alive the bot takes the stairs
+	// down; the timers are only a fallback for levels it cannot finish (stragglers behind
+	// walls, unreachable pockets).
+	int liveMonsters = 0;
+	for (const Monster &monster : Monsters) {
+		if (!monster.isInvalid && monster.hitPoints > 0)
+			liveMonsters++;
+	}
+	const bool lowHealth = player->_pHitPoints * 2 < player->_pMaxHP;
+	const bool levelCleared = liveMonsters == 0 && levelTicks > 120;
+	if (levelCleared || levelTicks > LevelLimit || quietTicks > QuietLimit || (lowHealth && levelTicks > 600)) {
+		if (IsBusy(*player))
+			player->Stop();
+		Descend(*player);
+		return;
+	}
+
+	if (IsBusy(*player))
+		return;
+	if (ticks % 100 == 0)
+		TraceState(*player, attackedMonster);
+
+	// Closest living monster within walking reach.
+	int target = -1;
+	int targetDistance = AttackRadius + 1;
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		if (i == ignoredMonster && ticks < ignoreUntilTick)
+			continue;
+		const Monster &monster = Monsters[i];
+		if (monster.isInvalid || monster.hitPoints <= 0)
+			continue;
+		const Point position = monster.position.future;
+		if (!InDungeonBounds(position))
+			continue;
+		const int distance = self.WalkingDistance(position);
+		if (distance < targetDistance) {
+			targetDistance = distance;
+			target = i;
+		}
+	}
+
+	// Badly hurt: back off instead of trading blows.
+	if (player->_pHitPoints * 3 < player->_pMaxHP && target >= 0) {
+		if (StepAway(*player, Monsters[target].position.future))
+			return;
+	}
+
+	if (target >= 0) {
+		const Point position = Monsters[target].position.future;
+		if (targetDistance <= 1) {
+			// Adjacent: same effect as clicking on the monster.
+			player->destAction = ACTION_ATTACKMON;
+			player->destParam1 = target;
+			attacksMade++;
+			attackedMonster = target;
+			lastCombatTick = ticks;
+			Log("bot: attack monster {} at ({}, {})", target, position.x, position.y);
+			return;
+		}
+		if (StepTowards(*player, position)) {
+			attackedMonster = target;
+			lastCombatTick = ticks;
+			return;
+		}
+		// No straight-line step gets closer: give up on this one for a while.
+		ignoredMonster = target;
+		ignoreUntilTick = ticks + 200;
+	}
+
+	// Nothing reachable nearby: keep exploring the level for monsters or stairs.
+	if (ticks % 3 == 0)
+		WanderStep(*player);
+}
+
+} // namespace bot
+
+} // namespace devilution

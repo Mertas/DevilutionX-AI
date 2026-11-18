@@ -5,6 +5,8 @@
  */
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string_view>
 #if defined(__linux__)
 #include <dirent.h>
@@ -20,6 +22,21 @@
 #include "DiabloUI/selstart.h"
 #include "appfat.h"
 #include "automap.h"
+#include "bot.h"
+
+// DEVX_BOT_TRACE: the bot build is a GUI-subsystem binary, so the startup stages
+// are logged to a file instead of stdout. Defined at global scope so that the
+// engine code inside namespace devilution can use it without extra declarations.
+static void TraceStage(const char *what)
+{
+	const char *tracePath = std::getenv("DEVX_BOT_TRACE");
+	if (tracePath == nullptr)
+		return;
+	if (FILE *traceFile = std::fopen(tracePath, "a")) {
+		std::fprintf(traceFile, "diablo: %s\n", what);
+		std::fclose(traceFile);
+	}
+}
 #include "capture.h"
 #include "control.h"
 #include "cursor.h"
@@ -184,8 +201,10 @@ void StartGame(interface_mode uMsg)
 	InitMonsterHealthBar();
 	InitXPBar();
 	ShowProgress(uMsg);
+	TraceStage("game: progress shown");
 	gmenu_init_menu();
 	InitLevelCursor();
+	TraceStage("game: menu+cursor ready");
 	sgnTimeoutCurs = CURSOR_NONE;
 	sgbMouseDown = CLICK_NONE;
 	LastMouseButtonAction = MouseActionType::None;
@@ -1227,6 +1246,7 @@ void RunGameLoop(interface_mode uMsg)
 
 	nthread_ignore_mutex(true);
 	StartGame(uMsg);
+	TraceStage("loop: StartGame(uMsg) done");
 	assert(HeadlessMode || ghMainWnd);
 	EventHandler newHandler = { GameEventHandler, SDL_PollEvent };
 	EventHandler previousHandler = SetEventHandler(newHandler);
@@ -1246,6 +1266,7 @@ void RunGameLoop(interface_mode uMsg)
 		}
 	}
 
+	TraceStage("loop: first redraw done");
 	LoadPWaterPalette();
 	PaletteFadeIn(8);
 	InitBackbufferState();
@@ -1262,6 +1283,7 @@ void RunGameLoop(interface_mode uMsg)
 	/* Start at the resolved dungeon level (set in StartGame before RunGameLoop). */
 	if (uMsg == WM_DIABNEWGAME && gEpisodeDungeonLevel > 0)
 		StartNewLvl(*MyPlayer, interface_mode::WM_DIABNEXTLVL, static_cast<int>(gEpisodeDungeonLevel));
+	TraceStage("loop: StartNewLvl done, entering main loop");
 
 	while (gbRunGame) {
 
@@ -1300,6 +1322,24 @@ void RunGameLoop(interface_mode uMsg)
 		static size_t run_ticks;
 		static uint32_t request_tag;
 		bool drawGame = !HeadlessMode;
+
+		// DEVX_PRESENT_EVERY: drawing a 1920x1080 frame costs far more than a game tick, so show
+		// every Nth frame while the ticks keep coming; 1 (the default) draws always.
+		static const int presentEvery = [] {
+			const char *env = std::getenv("DEVX_PRESENT_EVERY");
+			int n = env != nullptr ? std::atoi(env) : 1;
+			if (n < 1)
+				n = 1;
+			if (n > 120)
+				n = 120;
+			return n;
+		}();
+		static int presentCountdown = 0;
+		// DEVX_PROF: report how much wall time the draws take, so speed work does not guess.
+		static uint64_t profDrawCount = 0;
+		static uint64_t profDrawNanos = 0;
+		static uint64_t profIters = 0;
+		static uint64_t profLastReport = SDL_GetTicks64();
 
 		if (running_loop_N_ticks && !run_ticks) {
 			// Reply that all ticks have been executed to completion
@@ -1350,22 +1390,83 @@ void RunGameLoop(interface_mode uMsg)
 					ProcessInput();
 				if (!drawGame)
 					continue;
+				// No tick was due, but redrawing the whole viewport here is what made the
+				// frame expensive; honour the present gate.
+				if (--presentCountdown > 0)
+					continue;
+				presentCountdown = presentEvery;
+				uint64_t drawStart = SDL_GetPerformanceCounter();
 				RedrawViewport();
 				DrawAndBlit();
+				profDrawNanos += SDL_GetPerformanceCounter() - drawStart;
+				profDrawCount++;
 				continue;
 			}
 		}
 		if (running_loop_N_ticks)
 			run_ticks -= 1;
 
+		// DEVX_TICKS_PER_FRAME: run several game ticks per rendered frame so the bot can play
+		// faster than the renderer; 1 (the default) is the stock behaviour.
+		static const int ticksPerFrame = [] {
+			const char *env = std::getenv("DEVX_TICKS_PER_FRAME");
+			int n = env != nullptr ? std::atoi(env) : 1;
+			if (n < 1)
+				n = 1;
+			if (n > 60)
+				n = 60;
+			fprintf(stderr, "loop: ticksPerFrame=%d\n", n);
+			fflush(stderr);
+			return n;
+		}();
+
 		update_shared_state();
 
 		multi_process_network_packets();
+		// The bot must think exactly once per game tick: one order per iteration, and the
+		// engine gets to consume it before the next decision. It used to be called on every
+		// render-loop iteration, so it ran ~3x faster than the game (138 ticks/s against
+		// ~50/s), its own timers expired early and the stale-action guard below cancelled
+		// most of the attack and door orders before game_loop ever saw them.
+		bot::Tick();
 		if (game_loop(gbGameLoopStartup))
 			diablo_color_cyc_logic();
 		gbGameLoopStartup = false;
-		if (drawGame)
+		bool colorCycled = false;
+		for (int extraTick = 1; extraTick < ticksPerFrame; extraTick++) {
+			bot::Tick();
+			update_shared_state();
+			if (game_loop(gbGameLoopStartup))
+				colorCycled = true;
+			gbGameLoopStartup = false;
+		}
+		if (drawGame && --presentCountdown <= 0) {
+			presentCountdown = presentEvery;
+			uint64_t drawStart = SDL_GetPerformanceCounter();
+			// Palette cycling repaints the whole screen on every animation step, so run it with
+			// the frame rather than with every tick.
+			if (colorCycled)
+				diablo_color_cyc_logic();
 			DrawAndBlit();
+			profDrawNanos += SDL_GetPerformanceCounter() - drawStart;
+			profDrawCount++;
+		}
+		profIters++;
+		if (std::getenv("DEVX_PROF") != nullptr) {
+			uint64_t nowTicks = SDL_GetTicks64();
+			if (nowTicks - profLastReport >= 2000) {
+				double secs = (nowTicks - profLastReport) / 1000.0;
+				fprintf(stderr, "prof: iters/s=%.1f draws/s=%.1f ms/draw=%.1f drawTime=%.0f%%\n",
+				    profIters / secs, profDrawCount / secs,
+				    profDrawCount != 0 ? profDrawNanos / (double)profDrawCount / 1e6 : 0.0,
+				    100.0 * profDrawNanos / (SDL_GetPerformanceFrequency() * secs));
+				fflush(stderr);
+				profIters = 0;
+				profDrawCount = 0;
+				profDrawNanos = 0;
+				profLastReport = nowTicks;
+			}
+		}
 #ifdef GPERF_HEAP_FIRST_GAME_ITERATION
 		if (run_game_iteration++ == 0)
 			HeapProfilerDump("first_game_iteration");
@@ -1611,6 +1712,17 @@ void CheckArchivesUpToDate()
 	const bool devilutionxMpqOutOfDate = IsDevilutionXMpqOutOfDate();
 	const bool fontsMpqOutOfDate = AreExtraFontsOutOfDate();
 
+	// DEVX_BOT: keep the demo running with the assets we have instead of blocking on a modal box.
+	if (std::getenv("DEVX_BOT") != nullptr) {
+		if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
+			if (FILE *f = std::fopen(tracePath, "a")) {
+				std::fprintf(f, "diablo: assets check mpqOutOfDate=%d fontsOutOfDate=%d\n", int(devilutionxMpqOutOfDate), int(fontsMpqOutOfDate));
+				std::fclose(f);
+			}
+		}
+		return;
+	}
+
 	if (devilutionxMpqOutOfDate && fontsMpqOutOfDate) {
 		app_fatal(_("Please update devilutionx.mpq and fonts.mpq to the latest version"));
 	} else if (devilutionxMpqOutOfDate) {
@@ -1690,6 +1802,7 @@ void DiabloInit()
 
 	UiInitialize();
 	was_ui_init = true;
+	TraceStage("DiabloInit: UiInitialize done");
 
 	if (gbIsHellfire && !forceHellfire && *GetOptions().GameMode.gameMode == StartUpGameMode::Ask) {
 		UiSelStartUpGameOption();
@@ -1703,19 +1816,24 @@ void DiabloInit()
 	}
 
 	DiabloInitScreen();
+	TraceStage("DiabloInit: screen done");
 
 	if (!HeadlessMode) {
 		snd_init();
 		ui_sound_init();
 	}
+	TraceStage("DiabloInit: sound done");
 
 	// Item graphics are loaded early, they already get touched during hero selection.
 	InitItemGFX();
+	TraceStage("DiabloInit: itemgfx done");
 
 	// Always available.
 	LoadSmallSelectionSpinner();
+	TraceStage("DiabloInit: spinner done");
 
 	CheckArchivesUpToDate();
+	TraceStage("DiabloInit: archives check done");
 }
 
 void DiabloSplash()
@@ -3025,15 +3143,31 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 
 		gbLoadGame = false;
 
+		// DEVX_BOT=normal: every (re)start continues the hero's own save file, so a
+		// death only has to bounce this loop and the save is reloaded in place.
+		if (bot::IsNormalMode()) {
+			gbSkipMenu = true;
+			gbLoadGame = true;
+			if (std::getenv("DEVX_BOT_NEW") != nullptr) {
+				// New game with the same character: InitSingle still reads the hero from the
+				// save, but the world is rebuilt instead of loaded (no WM_DIABLOADGAME).
+				gbLoadGame = false;
+				TraceStage("start: new game with the existing hero");
+			}
+		}
+
+		TraceStage("start: NetInit...");
 		if (!NetInit(bSinglePlayer, gbSkipMenu)) {
 			gbRunGameResult = true;
 			break;
 		}
+		TraceStage("start: NetInit done");
 		gbSkipMenu = false;
 
 		// Save 2.8 MiB of RAM by freeing all main menu resources
 		// before starting the game.
 		UiDestroy();
+		TraceStage("start: UiDestroy done");
 
 		gbSelectProvider = false;
 
@@ -3049,6 +3183,7 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 		if (gbValidSaveFile && gbLoadGame) {
 			uMsg = WM_DIABLOADGAME;
 		}
+		TraceStage("start: entering RunGameLoop");
 		RunGameLoop(uMsg);
 		NetClose();
 		UnloadFonts();
@@ -3070,7 +3205,10 @@ void diablo_quit(int exitStatus)
 	FreeGameMem();
 	music_stop();
 	DiabloDeinit();
-	exit(exitStatus);
+	// Same MinGW CRT teardown crash as in DiabloMain: everything is freed/flushed, leave
+	// directly so closing the window is a clean exit instead of 0xC0000005.
+	std::fflush(nullptr);
+	std::_Exit(exitStatus);
 }
 
 #ifdef __UWP__
@@ -3084,28 +3222,57 @@ void setOnInitialized(void (*callback)())
 
 int DiabloMain(int argc, char **argv)
 {
+#ifdef _WIN32
+	setvbuf(stdout, nullptr, _IOLBF, 0);
+#else
 	setlinebuf(stdout);
+#endif
 
 #ifdef _DEBUG
 	SDL_LogSetAllPriority(SDL_LOG_PRIORITY_DEBUG);
 #endif
 
+	// DEVX_BOT_TRACE: the bot build is a GUI subsystem binary, so diagnostics go to a file.
+	const char *const tracePath = std::getenv("DEVX_BOT_TRACE");
+	auto traceStep = [tracePath](const char *what) {
+		if (tracePath == nullptr)
+			return;
+		if (FILE *traceFile = std::fopen(tracePath, "a")) {
+			std::fprintf(traceFile, "diablo: %s\n", what);
+			std::fclose(traceFile);
+		}
+	};
+
+	traceStep("start: flags");
 	DiabloParseFlags(argc, argv);
 	InitKeymapActions();
 	InitPadmapActions();
+	traceStep("done: flags");
 
 	// Need to ensure devilutionx.mpq (and fonts.mpq if available) are loaded before attempting to read translation settings
 	LoadCoreArchives();
 	was_archives_init = true;
+	traceStep("done: LoadCoreArchives");
 
 	// Read settings including translation next. This will use the presence of fonts.mpq and look for assets in devilutionx.mpq
 	LoadOptions();
+	// The game speed option was only wired into multiplayer: a solo game always ran at the
+	// built-in 20 Hz default, so [Gameplay] Speed did nothing outside of multiplayer.
+	{
+		const int tickRate = *GetOptions().Gameplay.tickRate;
+		if (tickRate > 0)
+			gnTickDelay = static_cast<uint16_t>(std::max(1000 / tickRate, 1));
+	}
 	// Then look for a voice pack file based on the selected translation
 	LoadLanguageArchive();
+	traceStep("done: LoadOptions/LoadLanguageArchive");
 
 	ApplicationInit();
+	traceStep("done: ApplicationInit");
 	LuaInitialize();
+	traceStep("done: LuaInitialize");
 	SaveOptions();
+	traceStep("done: SaveOptions");
 
 	if (!(*GetOptions().Gameplay.shareGameStateFilename).empty()) {
 		// Share whole diablo state
@@ -3125,17 +3292,69 @@ int DiabloMain(int argc, char **argv)
 	LoadMonsterData();
 	LoadItemData();
 	LoadObjectData();
+	traceStep("done: data tables");
 
 	DiabloInit();
+	// DEVX_BOT_TRACE: the bot build is a GUI subsystem binary, so diagnostics go to a file.
+	if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
+		if (FILE *traceFile = std::fopen(tracePath, "a")) {
+			std::fprintf(traceFile, "diablo: DiabloInit done\n");
+			std::fclose(traceFile);
+		}
+	}
 #ifdef __UWP__
 	onInitialized();
 #endif
 	SaveOptions();
 
 	DiabloSplash();
-	mainmenu_loop();
+	if (const char *botMode = std::getenv("DEVX_BOT")) {
+		// Unattended demo: start a fresh single-player game straight away.
+		// DEVX_BOT=<dungeon level>, falling back to the ini option, then level 1.
+		// DEVX_BOT=normal is the full game: the hero is taken from the menu and the bot
+		// keeps its own save file, so no dungeon level is forced here.
+		if (!bot::IsNormalMode()) {
+			int botLevel = atoi(botMode);
+			if (botLevel <= 0)
+				botLevel = *GetOptions().Gameplay.gameLevel;
+			if (botLevel <= 0)
+				botLevel = 1;
+			gEpisodeDungeonLevel = static_cast<uint8_t>(botLevel);
+			printf(">> bot mode: starting single player at dungeon level %d\n", botLevel);
+			if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
+				if (FILE *traceFile = std::fopen(tracePath, "a")) {
+					std::fprintf(traceFile, "diablo: bot mode, starting game at level %d\n", botLevel);
+					std::fclose(traceFile);
+				}
+			}
+		} else if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
+			if (FILE *traceFile = std::fopen(tracePath, "a")) {
+				std::fprintf(traceFile, "diablo: bot normal mode, continuing from the save\n");
+				std::fclose(traceFile);
+			}
+		}
+		// Normal mode continues the hero's save (bNewGame=false), the demo forces a level.
+		// DEVX_BOT_NEW asks for a new game with the same character: the hero still comes from
+		// the save, but the world/quests are rebuilt instead of loaded.
+		const bool newGameWithHero = bot::IsNormalMode() && std::getenv("DEVX_BOT_NEW") != nullptr;
+		if (newGameWithHero) {
+			if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
+				if (FILE *traceFile = std::fopen(tracePath, "a")) {
+					std::fprintf(traceFile, "diablo: bot normal mode, starting a NEW game with the saved hero\n");
+					std::fclose(traceFile);
+				}
+			}
+		}
+		StartGame(!bot::IsNormalMode() || newGameWithHero, true);
+	} else {
+		mainmenu_loop();
+	}
 	DiabloDeinit();
-
+	// This MinGW build segfaults in the CRT static destructors on the way out (free inside
+	// _initterm_e, seen as 0xC0000005). Everything of ours is already flushed, so leave the
+	// process directly: a normal quit must not look like an access violation to the launcher.
+	std::fflush(nullptr);
+	std::_Exit(0);
 	return 0;
 }
 

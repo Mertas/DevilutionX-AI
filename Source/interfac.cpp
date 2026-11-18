@@ -1,10 +1,12 @@
-/**
+﻿/**
  * @file interfac.cpp
  *
  * Implementation of load screens.
  */
 
 #include <cstdint>
+#include <cstdlib>
+#include <algorithm>
 #include <optional>
 #include <string>
 

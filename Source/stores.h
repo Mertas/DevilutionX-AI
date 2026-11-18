@@ -105,4 +105,27 @@ void StoreEnter();
 void CheckStoreBtn();
 void ReleaseStoreBtn();
 
+/**
+ * @brief Cursor line of the open store window, for the AI bot.
+ *
+ * The bot drives the counter with StoreDown()/StoreUp()/StoreEnter(), the same calls
+ * the keyboard uses, and needs to know where the cursor stands.
+ */
+int StoreBotLine();
+
+/**
+ * @brief Text of one menu line, so a caller can find an option by its words.
+ *
+ * Quest dialogs sit at different positions in every towner menu; the bot reads the lines
+ * instead of guessing their indexes.
+ */
+std::string_view GetStoreLineText(int line);
+/**
+ * @brief Cursor position as an index into the stock list the window is showing.
+ *
+ * Uses the engine's own formula (ScrollPos + (line - PreviousScrollPos) / 4), so it
+ * matches the index the store's Enter handler will act on.
+ */
+int StoreBotCursorIndex();
+
 } // namespace devilution

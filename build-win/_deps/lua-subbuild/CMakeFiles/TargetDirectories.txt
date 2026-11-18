@@ -1,0 +1,3 @@
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/CMakeFiles/lua-populate.dir
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/CMakeFiles/edit_cache.dir
+F:/My/DevilutionX-AI/build-win/_deps/lua-subbuild/CMakeFiles/rebuild_cache.dir

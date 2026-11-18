@@ -1,0 +1,14 @@
+# Target labels
+ libpng-populate
+# Source files and their labels
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/CMakeFiles/libpng-populate
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/CMakeFiles/libpng-populate.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/CMakeFiles/libpng-populate-complete.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-build.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-configure.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-download.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-install.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-mkdir.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-patch.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-test.rule
+F:/My/DevilutionX-AI/build-win/_deps/libpng-subbuild/libpng-populate-prefix/src/libpng-populate-stamp/libpng-populate-update.rule

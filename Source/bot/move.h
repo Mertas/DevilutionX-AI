@@ -1,0 +1,29 @@
+/**
+ * @file bot/move.h
+ *
+ * Small, pure questions about movement: is the hero free to act, does this tile end the level,
+ * where is the hero's own portal. They read engine state and the player, never the bot's plans.
+ */
+#pragma once
+
+#include "engine/point.hpp"
+#include "player.h"
+
+namespace devilution::bot {
+
+bool IsBusy(const Player &player);
+
+bool IsTownPortalTile(Point position);
+
+Point TownPortalOnThisFloor();
+
+bool StepTowards(Player &player, Point target);
+
+bool StairErrand(Player &player);
+
+void ForceDescend(Player &player);
+
+/** @brief Order the walk down to the next dungeon level. */
+void Descend(Player &player);
+
+} // namespace devilution::bot

@@ -1146,7 +1146,7 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 						d = GetDirection(player.position.future, target->position.future);
 					}
 
-					if (x < 2 && y < 2) {
+					if (x < 2 && y < 2 && d != Direction::NoDirection) {
 						ClrPlrPath(player);
 						if (player.destAction == ACTION_ATTACKMON && monster->talkMsg != TEXT_NONE && monster->talkMsg != TEXT_VILE14) {
 							TalktoMonster(player, *monster);

@@ -6,6 +6,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
 
@@ -14,6 +16,7 @@
 #include <fmt/format.h>
 
 #include "DiabloUI/diabloui.h"
+#include "bot.h"
 #include "diablo.h"
 #include "engine/demomode.h"
 #include "engine/point.hpp"
@@ -768,8 +771,24 @@ void NetClose()
 	}
 }
 
+namespace {
+void NetTrace(const char *what)
+{
+	const char *tracePath = std::getenv("DEVX_BOT_TRACE");
+	if (tracePath == nullptr)
+		return;
+	if (FILE *traceFile = std::fopen(tracePath, "a")) {
+		std::fprintf(traceFile, "net: %s\n", what);
+		std::fclose(traceFile);
+	}
+}
+} // namespace
+
 bool NetInit(bool bSinglePlayer, bool skipMenu)
 {
+	if (std::getenv("DEVX_BOT") != nullptr && !bot::IsNormalMode())
+		skipMenu = true; // endless demo: never open the hero select/UI menus
+	NetTrace(std::getenv("DEVX_BOT") != nullptr ? (bot::IsNormalMode() ? "NetInit: bot normal, hero select first" : "NetInit: bot, skipMenu forced") : "NetInit: ...");
 	while (true) {
 		SetRndSeed(0);
 		InitGameInfo();
@@ -782,6 +801,7 @@ bool NetInit(bool bSinglePlayer, bool skipMenu)
 		MyPlayer = nullptr;
 		memset(sgwPackPlrOffsetTbl, 0, sizeof(sgwPackPlrOffsetTbl));
 		SNetSetBasePlayer(0);
+		NetTrace("InitSingle...");
 		if (bSinglePlayer) {
 			if (!InitSingle(&sgGameInitInfo, skipMenu))
 				return false;
@@ -791,6 +811,7 @@ bool NetInit(bool bSinglePlayer, bool skipMenu)
 		}
 		sgbNetInited = true;
 		sgbTimeout = false;
+		NetTrace("InitSingle done");
 		delta_init();
 		InitPlrMsg();
 		BufferInit(&highPriorityBuffer);
@@ -798,12 +819,14 @@ bool NetInit(bool bSinglePlayer, bool skipMenu)
 		shareNextHighPriorityMessage = true;
 		sync_init();
 		nthread_start(sgbPlayerTurnBitTbl[MyPlayerId]);
+		NetTrace("nthread_start done");
 		tmsg_start();
 		sgdwGameLoops = 0;
 		sgbSentThisCycle = 0;
 		gbDeltaSender = MyPlayerId;
 		gbSomebodyWonGameKludge = false;
 		nthread_send_and_recv_turn(0, 0);
+		NetTrace("tmsg_start + turn done");
 		SetupLocalPositions();
 		SendPlayerInfo(SNPLAYER_OTHERS, CMD_SEND_PLRINFO);
 
@@ -812,6 +835,7 @@ bool NetInit(bool bSinglePlayer, bool skipMenu)
 		myPlayer.plractive = true;
 		gbActivePlayers = 1;
 
+		NetTrace("checking turn bit / resync");
 		if (!sgbPlayerTurnBitTbl[MyPlayerId] || msg_wait_resync())
 			break;
 		NetClose();
