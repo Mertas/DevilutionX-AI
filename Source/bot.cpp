@@ -1,5 +1,6 @@
 #include "bot.h"
 #include "bot/trace.h"
+#include "bot/watchdog.h"
 #include "bot/loot.h"
 #include "bot/combat.h"
 #include "bot/diag.h"
@@ -85,6 +86,14 @@ using bot::IsEnabled;
 using bot::Trace;
 using bot::TraceFmt;
 using bot::NoteOrder;
+using bot::UpdateMovementWatchdogs;
+using bot::UpdateStuckWatchdogs;
+using bot::BreakStuckAnimations;
+using bot::UpdateSwingVerdict;
+using bot::NormalModeUpkeep;
+using bot::UpdateHeroUpkeep;
+using bot::MarkSeenTiles;
+using bot::BeginWallFollow;
 using bot::SellPrice;
 using bot::IsBusy;
 using bot::IsTownPortalTile;
@@ -113,6 +122,14 @@ using bot::FindBarrelToSmash;
 using bot::HasWorkLeft;
 using bot::OperateNearbyObject;
 using bot::PickUpNearby;
+using bot::grindHeroLevel;
+using bot::grindFloor;
+using bot::SaveInterval;
+using bot::chaseProgressTick;
+using bot::chaseBestDistance;
+using bot::chaseProgressMonster;
+using bot::ChaseProgressTicks;
+using bot::StallLimit;
 using bot::StillLimit;
 using bot::XpStallTicks;
 using bot::PModeGuardTicks;
@@ -411,7 +428,6 @@ using bot::SmithWouldBuy;
 constexpr int ThreatInterruptRadius = 8;
 
 /** @brief Ticks without movement before the current target is considered blocked. */
-constexpr int StallLimit = 40;
 
 /**
  * @brief Fallback: leave a level the bot has been unable to finish for this long.
@@ -450,11 +466,7 @@ constexpr int ExplorePercent = 20;
 /** @brief Tick the descent was first blocked by nearby monsters (-1 = not blocked). */
 /** @brief Tick the floor first counted as swept (no frontier, no loot left), -1 if not. */
 /** @brief Chase-progress bookkeeping: the chased monster, its best distance, and when that improved. */
-int chaseProgressMonster = -1;
-int chaseBestDistance = 1 << 20;
-int chaseProgressTick = 0;
 /** @brief How long a chase may fail to close before the monster is left alone for a while. */
-constexpr int ChaseProgressTicks = 600;
 /**
  * @brief "Not getting anywhere" watchdog.
  *
@@ -560,30 +572,6 @@ constexpr int ChaseProgressTicks = 600;
 // ===== Exploration =====
 
 
-/**
- * @brief Mark every tile the player has already *seen* as explored, not only the ones walked.
- *
- * The automap grid (AutomapView) is the game's own "what the player has seen" data: a room
- * revealed through a doorway is known even though the hero never stepped in it. The bot used
- * only its walked map, so every revealed-but-unwalked tile stayed a "frontier" and it walked
- * point by point over floor it could already see was empty. Marking seen tiles as explored
- * leaves only the genuinely unseen (black) areas as targets - the room, not every tile.
- * The automap cell covers a 2x2 block of world tiles starting at (mx*2+16, my*2+16).
- */
-void MarkSeenTiles()
-{
-	for (int my = 0; my < DMAXY; my++) {
-		for (int mx = 0; mx < DMAXX; mx++) {
-			if (AutomapView[mx][my] == MAP_EXP_NONE)
-				continue;
-			const Point base { mx * 2 + 16, my * 2 + 16 };
-			MarkVisited(base);
-			MarkVisited({ base.x + 1, base.y });
-			MarkVisited({ base.x, base.y + 1 });
-			MarkVisited({ base.x + 1, base.y + 1 });
-		}
-	}
-}
 
 /**
  * @brief Frontier the bot has already failed to route to on this floor.
@@ -633,14 +621,6 @@ void MarkSeenTiles()
 
 
 
-/** @brief Start a fresh wall-follow run: forget the old heading and trail. */
-void BeginWallFollow()
-{
-	wallTrail.fill(0);
-	wallTrailCount = 0;
-	wallHeading = Direction::NoDirection;
-	wallFollowUntil = ticks + WallFollowRunTicks;
-}
 
 
 /** @brief Door operated a moment ago: operating it again would close it. */
@@ -900,7 +880,6 @@ constexpr uint32_t RestoreSaveSlot = 9;
 constexpr uint32_t BackupSaveSlot = 8;
 /** @brief Clean save written while the hero still wears the gear, for the restore path. */
 /** @brief Ticks between automatic saves (about a minute of play at 20 fps). */
-constexpr int SaveInterval = 1200;
 /** @brief Deaths in a row before the hero drops the save and starts over. */
 constexpr int DeathsBeforeNewGame = 3;
 
@@ -930,8 +909,6 @@ std::array<bool, MaxDungeonLevel + 1> upStairKnown {};
  * the character away. Farming the floor above (a town round trip respawns it) until a
  * level-up is the cheap way to make the next dive survivable.
  */
-int grindFloor = 0;
-int grindHeroLevel = 0;
 /** @brief Consecutive "no progress" breakouts without any gain. */
 /** @brief Tick the current town visit started on. */
 /** @brief Tick of the last autosave. */
@@ -2226,27 +2203,6 @@ bool HandleDeath(Player *player)
 }
 
 
-/** @brief Judge the swing ordered a few ticks ago: did the monster it was aimed at lose blood? */
-void UpdateSwingVerdict()
-{
-	// Resolve the previous swing: did the monster it was aimed at actually lose blood?
-	if (swingTarget >= 0) {
-		const Monster &swung = Monsters[swingTarget];
-		if (swung.hitPoints < swingHitsBefore) {
-			swingsLanded++;
-			swingTarget = -1;
-		} else if (swung.isInvalid) {
-			swingTarget = -1; // it died to something else: no verdict
-		} else if (swung.hitPoints > swingHitsBefore) {
-			swingTarget = -1; // it healed, the sample is spoiled
-		} else if (ticks - swingAtTick > 40) {
-			// A full swing animation later the monster is untouched: the blow went wide.
-			swingsIntoAir++;
-			Log("bot: swing at monster {} never landed", swingTarget);
-			swingTarget = -1;
-		}
-	}
-}
 
 /** @brief First tick of a run: load the learned strategy and write the opening checkpoint. */
 /**
@@ -2392,532 +2348,11 @@ void OnFirstTick(Player *player)
 		}
 	}}
 
-/** @brief Count the stalls: refused steps, doubled tiles, chases that stop closing.
- *  * Each one leaves the hero pacing while every order looks successful. */
-void UpdateMovementWatchdogs(Player *player, Point self)
-{
-	// Notice when the player stops making progress (blocked step, unreachable monster).
-	if (self != lastPosition) {
-		lastMovedDir = GetDirection(lastPosition, self);
-		lastPosition = self;
-		stallTicks = 0;
-
-		// Two-tile ping-pong (the classic doorway dance): remember the last tiles and break
-		// the loop as soon as the pattern repeats, instead of waiting for the 40-visit
-		// circling counter.
-		for (int i = 4; i > 0; i--)
-			bounceTrail[i] = bounceTrail[i - 1];
-		bounceTrail[0] = self;
-		if (bounceTrailCount < static_cast<int>(bounceTrail.size()))
-			bounceTrailCount++;
-		if (bounceTrailCount >= 5 && bounceTrail[0] == bounceTrail[2] && bounceTrail[1] == bounceTrail[3]) {
-			if (++bounceHits >= 2) {
-				bounceHits = 0;
-				TraceFmt("bot: bouncing between (%d,%d) and (%d,%d), breaking the loop", bounceTrail[1].x, bounceTrail[1].y, bounceTrail[0].x, bounceTrail[0].y);
-				if (exploreGoal.x >= 0) {
-					MarkBlocked(exploreGoal);
-					exploreGoal = { -1, -1 };
-				}
-				circlingPosition = self;
-				circlingUntilTick = ticks + 360;
-				wanderDir = Direction::NoDirection;
-				// The monster the chase was aimed at is what led the hero here: let it go
-				// for a while instead of walking straight back into the same dance.
-				if (attackedMonster >= 0) {
-					IgnoreMonster(attackedMonster, ticks + 1800);
-					attackedMonster = -1;
-				}
-				chaseTarget = -1;
-				BeginWallFollow();
-				player->Stop();
-				std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			}
-		} else {
-			bounceHits = 0;
-		}
-	} else if (wantsMove) {
-		stallTicks++;
-	}
-	wantsMove = false;
-	if (stallTicks >= StallLimit) {
-		stallTicks = 0;
-		wanderDir = Direction::NoDirection;
-		if (attackedMonster >= 0) {
-			IgnoreMonster(attackedMonster, ticks + 600);
-			attackedMonster = -1;
-		}
-		player->Stop();
-		Trace("bot: stalled, ignoring current monster");
-	}
-
-	// The hero is walking but the tile never changes: the step is refused because something
-	// occupies the next tile (a monster that moved in after the route was laid, a barrel, a
-	// doorway). The engine keeps replaying the walk animation, the stale route stays in the
-	// walkpath and the chase branch below returns early ("already chasing that monster"), so
-	// nothing ever re-plans. Attacking or casting on the spot is excluded: standing still
-	// mid-swing is normal, and so is waiting for a store window.
-	const bool hadGoal = chaseTarget >= 0 || player->walkpath[0] != WALK_NONE;
-	if (self != walkStuckPosition) {
-		walkStuckPosition = self;
-		walkStuckTicks = 0;
-	} else if (hadGoal && player->_pmode <= PM_WALK_SIDEWAYS && ActiveStore == TalkID::None) {
-		if (++walkStuckTicks > WalkStuckLimit) {
-			walkStuckTicks = 0;
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			attackedMonster = -1;
-			chaseTarget = -1;
-			stillSinceTick = ticks;
-			// Dropping only the route was not enough: the pickup/object errand re-planned the
-			// same rejected step on the next tick and the hero stood there for minutes. Give
-			// the errand up for a while, remember the blocked tile and crawl around it.
-			if (orderAt.x >= 0) {
-				containerIgnored = orderAt;
-				containerIgnoreUntil = ticks + 900;
-			}
-			pickupNoRoomUntil = ticks + 300;
-			pickupTarget = -1;
-			exploreGoal = { -1, -1 };
-			const Point ahead = self + player->_pdir;
-			if (InDungeonBounds(ahead))
-				MarkBlocked(ahead);
-			BeginWallFollow();
-			circlingPosition = self;
-			circlingUntilTick = ticks + 300;
-			Trace("bot: the step is refused, dropping the errand and walking around");
-		}
-	} else {
-		walkStuckTicks = 0;
-	}
-
-	// A chase that is not closing. Two routes of equal length round a corner or a doorway
-	// flip their first step on every re-plan, so the hero paces while each order looks
-	// successful. When the distance to the chased monster has not improved for a while,
-	// leave it alone and let the next tick pick another target or another errand.
-	if (attackedMonster != chaseProgressMonster) {
-		chaseProgressMonster = attackedMonster;
-		chaseBestDistance = 1 << 20;
-		chaseProgressTick = ticks;
-	}
-	if (attackedMonster >= 0) {
-		const int distance = self.WalkingDistance(Monsters[attackedMonster].position.tile);
-		if (distance < chaseBestDistance) {
-			chaseBestDistance = distance;
-			chaseProgressTick = ticks;
-		} else if (ticks - chaseProgressTick > ChaseProgressTicks) {
-			TraceFmt("bot: chase on monster %d is not closing (distance %d), leaving it alone", attackedMonster, distance);
-			if (attackedMonster >= 0)
-			IgnoreMonster(attackedMonster, ticks + 1800);
-			attackedMonster = -1;
-			chaseTarget = -1;
-			chaseProgressMonster = -1;
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			BeginWallFollow();
-		}
-	}
-
-}
-
-/** @brief Break the loops the per-action counters cannot see: a stale action, a trap area, a
- *  * burst of air swings, an animation the engine never finishes. */
-void UpdateStuckWatchdogs(Player *player, Point self)
-{
-	static Point frozenTile {};
-	static int frozenSince = 0;
-	if (currlevel > 0) {
-		if (self != frozenTile) {
-			frozenTile = self;
-			frozenSince = ticks;
-		} else if (ticks - frozenSince > 300) {
-			frozenSince = ticks;
-			const int near = ThreatWithin(*player, 2);
-			if (near >= 0 && !IsBusy(*player)) {
-				if (!StepAway(*player, Monsters[near].position.tile))
-					BeginWallFollow();
-				TraceFmt("bot: frozen on (%d,%d) with monster %d near, stepping away", self.x, self.y, near);
-			}
-		}
-	}
-	// Nothing attacked for a long while while a monster stands in reach: fight it.
-	if (currlevel > 0 && ticks - lastCombatTick > 240) {
-		const int near = ThreatWithin(*player, 1);
-		if (near >= 0 && !IsBusy(*player)) {
-			const Direction dir = GetDirection(player->position.tile, Monsters[near].position.tile);
-			if (dir != Direction::NoDirection) {
-				monsterIgnoreUntil.fill(0);
-				monsterUnhittableUntil.fill(0);
-				attackedMonster = near;
-				chaseTarget = -1;
-				player->Stop();
-				std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-				// Same order the ordinary attack path uses: the engine turns and swings.
-				player->destAction = ACTION_ATTACKMON;
-				player->destParam1 = near;
-				attacksMade++;
-				lastCombatTick = ticks;
-				TraceFmt("bot: forced a swing at monster %d after %d ticks without combat", near, ticks - lastCombatTick);
-			}
-		}
-	}
-	// A pending action the engine never resolves keeps IsBusy() true forever, so the
-	// bot stops thinking altogether. Clear it once it stops producing movement.
-	if (player->destAction != ACTION_NONE) {
-		if (self != actionGuardPosition) {
-			actionGuardPosition = self;
-			actionGuardTicks = 0;
-		} else if (++actionGuardTicks > 60) {
-			actionGuardTicks = 0;
-			player->Stop();
-			Trace("bot: stale action cleared");
-		}
-	} else {
-		actionGuardTicks = 0;
-		actionGuardPosition = self;
-	}
-
-	// "Not getting anywhere" watchdog: coverage, blows and useful actions are the only
-	// progress this floor makes. When none of the three moves for ConfineTicks while the
-	// hero stays inside a small area, the spot is a trap and the floor timer is too slow to
-	// rescue it. Ignore every nearby monster, drop the chase and crawl out along a wall.
-	if (ticks % 50 == 0) {
-		const int cover = VisitedTiles();
-		if (progressAnchor.x < 0) {
-			// Distance does not reset the anchor: pacing over a wide area without a single
-			// new tile, blow or action is exactly the "walking in circles" the watchdog is
-			// for. Only real progress (coverage, blows, useful actions) below resets it.
-			progressAnchor = self;
-			progressAnchorTick = ticks;
-			progressCover = cover;
-			progressAttacks = attacksMade;
-			progressUseful = usefulActions;
-		}
-		if (cover > progressCover || attacksMade != progressAttacks || usefulActions != progressUseful) {
-			progressCover = cover;
-			progressAttacks = attacksMade;
-			progressUseful = usefulActions;
-			progressAnchorTick = ticks;
-			noProgressCount = 0;
-		}
-		if (currlevel > 0 && !goalReached && ticks - progressAnchorTick > ConfineTicks) {
-			int ignoredNear = 0;
-			for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-				const Monster &monster = Monsters[i];
-				if (!activeMonsterFlag[i] || IsMonsterDead(monster))
-					continue;
-				const int distance = self.WalkingDistance(monster.position.tile);
-				// Never write off a monster that is already in reach: it has to be fought off
-				// before any crawling out is possible.
-				if (distance <= 2 || distance > 16)
-					continue;
-				IgnoreMonster(i, ticks + 3000);
-				ignoredNear++;
-			}
-			TraceFmt("bot: no progress for %d ticks (cov %d, attacks %d, actions %d), breaking out of the area (%d nearby monsters ignored)",
-			    ticks - progressAnchorTick, cover, attacksMade, usefulActions, ignoredNear);
-			attackedMonster = -1;
-			chaseTarget = -1;
-			chaseProgressMonster = -1;
-			swingTarget = -1;
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			exploreGoal = { -1, -1 };
-			BeginWallFollow();
-			circlingPosition = self;
-			circlingUntilTick = ticks + 600;
-			progressAnchor = self;
-			progressAnchorTick = ticks;
-			progressCover = cover;
-			progressAttacks = attacksMade;
-			progressUseful = usefulActions;
-			// One wall-crawl may still find a way out. Three breakouts in a row with no
-			// single new tile, blow or action in between means this part of the floor is a
-			// trap: leave it for the stairs instead of circling until the hard cap.
-			noProgressCount++;
-			if (noProgressCount >= 3) {
-				noProgressCount = 0;
-				// Only start the stair errand once: re-stamping stairIssuedTick on every
-				// breakout restarted StairHardLimit, so the "stairs unreachable, forcing the
-				// level change" fallback could never expire and the hero paced for ever.
-				if (!wantDescend) {
-					Trace("bot: no progress three times in a row, leaving this area for the stairs");
-					wantDescend = true;
-					wantTown = false;
-					stairOrderTick = ticks;
-					stairIssuedTick = ticks;
-					stairBestDist = 1 << 20;
-					stairGoal = Point { -1, -1 };
-				}
-			}
-		}
-	}
-
-	// Air-swing watchdog: a burst of misses means the whole nearby pack is unhittable right
-	// now (moving, cornered, overlapping). Standing in it and swinging at nothing is worse
-	// than taking a few hits to leave: ban the pack and walk away for a while.
-	if (ticks % 50 == 0) {
-		if (swingsIntoAir - airWatchBase >= 8 && ticks - airWatchTick < 1500) {
-			int banned = 0;
-			for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-				const Monster &monster = Monsters[i];
-				if (!activeMonsterFlag[i] || IsMonsterDead(monster))
-					continue;
-				const int distance = self.WalkingDistance(monster.position.tile);
-				// Never ban the pack in melee range: with every adjacent monster "unhittable",
-				// the hero stops fighting and just stands in the crowd. Banning the distant
-				// ones is enough to stop the air-swing loop and walk away.
-				if (distance <= 2 || distance > 12)
-					continue;
-				monsterUnhittableUntil[i] = ticks + 3000;
-				IgnoreMonster(i, ticks + 3000);
-				banned++;
-			}
-			TraceFmt("bot: %d swings into air in %d ticks, leaving the fight (%d nearby monsters ignored)", swingsIntoAir - airWatchBase, ticks - airWatchTick, banned);
-			attackedMonster = -1;
-			chaseTarget = -1;
-			swingTarget = -1;
-			loopMonster = -1;
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			BeginWallFollow();
-			circlingPosition = self;
-			circlingUntilTick = ticks + 400;
-			airWatchBase = swingsIntoAir;
-			airWatchTick = ticks;
-		} else if (ticks - airWatchTick > 1500) {
-			airWatchBase = swingsIntoAir;
-			airWatchTick = ticks;
-		}
-	}
-
-	// Hard confine watchdog: a hero that has not left one small patch of floor for a long
-	// time is trapped, whatever the counters say. Every per-action counter can look healthy
-	// while the hero paces between the same few tiles, so this one only looks at distance:
-	// the floor is left for the stairs instead of circling until the hard cap.
-	{
-		static Point confineAnchor { -1, -1 };
-		static int confineSince = 0;
-		const int dx = std::abs(self.x - confineAnchor.x);
-		const int dy = std::abs(self.y - confineAnchor.y);
-		if (confineAnchor.x < 0 || dx + dy > 6) {
-			confineAnchor = self;
-			confineSince = ticks;
-		} else if (currlevel > 0 && !wantTown && !wantDescend && ticks - confineSince > 4000) {
-			Trace("bot: confined to one small area, heading for the stairs");
-			confineAnchor = { -1, -1 };
-			wantDescend = true;
-			wantTown = false;
-			stairOrderTick = ticks;
-			stairIssuedTick = ticks;
-			stairBestDist = 1 << 20;
-			stairGoal = Point { -1, -1 };
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			return;
-		}
-	}
-	// Experience watchdog: experience only comes from kills, so a hero whose experience has
-	// not moved for a couple of minutes is not fighting anything - the loop the player sees.
-	// The floor is written off and left for the stairs; a fresh floor brings new monsters.
-	{
-		static uint32_t lastExperience = 0;
-		static int experienceSince = 0;
-		if (player->_pExperience != lastExperience) {
-			lastExperience = player->_pExperience;
-			experienceSince = ticks;
-		} else if (currlevel > 0 && !wantTown && !wantDescend && ticks - experienceSince > XpStallTicks) {
-			TraceFmt("bot: no experience for %d ticks (%u xp), writing off this floor", ticks - experienceSince, static_cast<unsigned>(lastExperience));
-			experienceSince = ticks;
-			MarkBlockedRegion(self);
-			attackedMonster = -1;
-			chaseTarget = -1;
-			swingTarget = -1;
-			loopMonster = -1;
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			// Flat experience has two causes: monsters this floor still has (the bot is walking
-			// past them) or a floor with nothing left to kill. Hunt in the first case, take the
-			// stairs in the second.
-			if (LiveMonsterCount() >= 5) {
-				monsterIgnoreUntil.fill(0);
-				monsterUnhittableUntil.fill(0);
-				wantDescend = false;
-				wantTown = false;
-				Trace("bot: monsters remain on this floor, hunting instead of walking past them");
-			} else {
-				wantDescend = true;
-				wantTown = false;
-				Trace("bot: no monsters left on this floor, taking the stairs");
-			}
-			stairOrderTick = ticks;
-			stairIssuedTick = ticks;
-			stairBestDist = 1 << 20;
-			stairGoal = Point { -1, -1 };
-			return;
-		}
-	}
-	// The same for an animation the engine never finishes: with an empty walkpath and
-	// no pending action, a stalled chop keeps _pmode != PM_STAND forever, IsBusy() eats
-	// every decision and the hero stands rooted for the rest of the run.
-	if (player->_pmode != PM_STAND && self == pmodeGuardPosition) {
-		if (++pmodeGuardTicks > PModeGuardTicks) {
-			pmodeGuardTicks = 0;
-			loopMonster = -1;
-			player->_pmode = PM_STAND;
-			NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
-			player->Stop();
-			player->destAction = ACTION_NONE;
-			Trace("bot: stuck animation cleared");
-		}
-	} else {
-		pmodeGuardTicks = 0;
-		pmodeGuardPosition = self;
-	}
-
-}
 
 
-/** @brief Spend the stat points a level-up granted, wear the best gear, fill the belt, mark the map. */
-void UpdateHeroUpkeep(Player *player, Point self)
-{
-	// Announce a level-up: the points it grants are spent just below, and a trace line that
-	// pairs the two makes the allocation easy to follow.
-	if (player->getCharacterLevel() != lastPlayerLevel) {
-		if (lastPlayerLevel >= 0)
-			TraceFmt("bot: hero level %d -> %d (hp %d/%d, %d stat point(s) to spend)",
-			    lastPlayerLevel, player->getCharacterLevel(), player->_pHitPoints, player->_pMaxHP, player->_pStatPts);
-		lastPlayerLevel = player->getCharacterLevel();
-	}
-	// The farm after two deaths ends as soon as the hero is stronger.
-	if (grindFloor > 0 && player->getCharacterLevel() > grindHeroLevel) {
-		TraceFmt("bot: hero level %d reached, the farm stop at level %d is over", player->getCharacterLevel(), grindFloor);
-		grindFloor = 0;
-	}
-	// Spend the points the last level-up granted before choosing gear: a stat raised here can
-	// make the better weapon in the pack usable, and WearBestGear below then puts it on.
-	SpendStatPoints(*player);
-	// Wear the best thing in the pack. The engine's auto-equip only fills empty slots, so
-	// without this step a better sword found or bought while one was already worn stayed in
-	// the pack for ever: the hero fought with the old weapon and the bot kept buying the
-	// same "upgrade" on every town trip.
-	WearBestGear(*player);
-	// Potions bought in town sit in the pack until someone drags them to the belt; do it.
-	// The same beat drops empty husks an old build may have copied into the pack.
-	if (ticks % 50 == 0) {
-		CompactInventory(*player);
-		StockBelt(*player);
-	}
-	MarkVisited(self);
-	// Treat seen-but-unwalked floor as explored: only the black (unseen) areas stay frontiers.
-	if (ticks % 20 == 0)
-		MarkSeenTiles();
-	if (ticks % 600 == 0) {
-		char body[200] = "";
-		for (int slot = 0; slot < NUM_INVLOC; slot++) {
-			const Item &worn = player->InvBody[slot];
-			char one[24];
-			if (worn.isEmpty())
-				std::snprintf(one, sizeof(one), " %d:-", slot);
-			else
-				std::snprintf(one, sizeof(one), " %d:%d/%d/f%d/d%d", slot, static_cast<int>(worn._itype), worn._iMagical, worn._iStatFlag ? 1 : 0, worn._iDurability);
-			std::strncat(body, one, sizeof(body) - std::strlen(body) - 1);
-		}
-		TraceFmt("bot: body%s%s", body, IsUnarmed(*player) ? " | UNARMED" : "");
-	}
-}
 
-/** @brief Break the walks that never arrive: circling over one tile, rooted steps, frozen animations. */
-void BreakStuckAnimations(Player *player, Point self)
-{
-	// Every errand has a stand point it wants, and a stand point the engine cannot reach
-	// turns the walk orders into a ping-pong between two tiles: the bot reports steady
-	// progress while it has actually been circling for thousands of ticks. Counting the
-	// visits to each tile notices that, and the loop is broken by walking away.
-	if (self != lastLoopPosition) {
-		lastLoopPosition = self;
-		const size_t spot = static_cast<size_t>(self.x + self.y * MAXDUNX);
-		if (tileVisits[spot] < UINT16_MAX)
-			tileVisits[spot]++;
-		if (tileVisits[spot] == VisitLimit) {
-			char line[96];
-			std::snprintf(line, sizeof(line), "bot: circling around (%d,%d), breaking the loop", self.x, self.y);
-			Trace(line);
-			circlingPosition = self;
-			circlingUntilTick = ticks + CircleBreakTicks;
-			wanderDir = Direction::NoDirection;
-			if (attackedMonster >= 0) {
-				IgnoreMonster(attackedMonster, ticks + 600);
-				attackedMonster = -1;
-			}
-			BeginWallFollow();
-			player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-		}
-	}
-	levelTicks = ticks - levelStartTick;
-	quietTicks = ticks - lastCombatTick;
-	// The engine accepts the walk order and the hero still does not leave the tile: either
-	// the first step of the route is blocked by something that never attacks, or the tile
-	// itself refuses to let go. Planned steps keep growing, so every progress counter looks
-	// healthy while the bot stands still for thousands of ticks.
-	if (self != stillPosition) {
-		stillPosition = self;
-		stillSinceTick = ticks;
-	} else if (!IsBusy(*player) && player->walkpath[0] != WALK_NONE && ticks - stillSinceTick > StillLimit) {
-		char line[96];
-		std::snprintf(line, sizeof(line), "bot: rooted at (%d,%d) for %d ticks, breaking free", self.x, self.y, ticks - stillSinceTick);
-		Trace(line);
-		player->Stop();
-		std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-		stairOrderTick = ticks;
-		stillSinceTick = ticks;
-		if (!StepAway(*player, self))
-			WanderStep(*player);
-	}
-	// The engine can also freeze in the middle of a step: the walk animation reaches its
-	// last frame and never lands the tile because something moved onto it (a monster that
-	// stands there without attacking, a door that closed). Every counter the bot keeps
-	// reads movement, so the hero stands in one spot for tens of thousands of ticks while
-	// the level timer runs out. A frozen animation is unmistakable, so break that one too.
-	{
-		const int frame = player->AnimInfo.currentFrame;
-		const int counter = player->AnimInfo.tickCounterOfCurrentFrame;
-		if (frame == animFrozenFrame && counter == animFrozenCounter) {
-			if (animFrozenSinceTick != 0 && ticks - animFrozenSinceTick > StillLimit) {
-				char line[96];
-				std::snprintf(line, sizeof(line), "bot: walk frozen at (%d,%d) for %d ticks, breaking free", self.x, self.y, ticks - animFrozenSinceTick);
-				Trace(line);
-				player->Stop();
-				std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-				stillSinceTick = ticks;
-				animFrozenSinceTick = 0;
-				if (!StepAway(*player, self))
-					WanderStep(*player);
-			}
-		} else {
-			animFrozenFrame = frame;
-			animFrozenCounter = counter;
-			animFrozenSinceTick = ticks;
-		}
-	}
 
-}
 
-/** @brief Sip a potion when hurt and keep the checkpoint save fresh. */
-void NormalModeUpkeep(Player *player)
-{
-	// Normal mode housekeeping: sip a potion when hurt and keep the save file fresh, so a
-	// death costs a floor instead of the whole run.
-	if (NormalMode()) {
-		if (player->_pHitPoints * 3 < player->_pMaxHP)
-			DrinkHealPotion(*player);
-		if (ticks - lastSaveTick >= SaveInterval) {
-			lastSaveTick = ticks;
-			Autosave();             // safe spots only: a checkpoint in a losing fight is a death loop
-		}
-	}
-
-}
 
 
 

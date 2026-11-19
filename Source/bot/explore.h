@@ -60,4 +60,10 @@ extern Direction wanderDir;
 /** @brief Pick the next exploration step: one frontier at a time, held until reached. */
 bool WanderStep(Player &player);
 
+/** @brief Remember which tiles the hero can see from here. */
+void MarkSeenTiles();
+
+/** @brief Start a wall-following run from the hero tile. */
+void BeginWallFollow();
+
 } // namespace devilution::bot

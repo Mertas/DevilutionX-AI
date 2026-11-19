@@ -231,6 +231,22 @@ constexpr int XpStallTicks = 6000;
 
 constexpr int StillLimit = 400;
 
+constexpr int StallLimit = 40;
+
+constexpr int ChaseProgressTicks = 600;
+
+extern int chaseProgressMonster;
+
+extern int chaseBestDistance;
+
+extern int chaseProgressTick;
+
+constexpr int SaveInterval = 1200;
+
+extern int grindFloor;
+
+extern int grindHeroLevel;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

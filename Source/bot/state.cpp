@@ -163,6 +163,16 @@ int pmodeGuardTicks = 0;
 
 Point pmodeGuardPosition {};
 
+int chaseProgressMonster = -1;
+
+int chaseBestDistance = 1 << 20;
+
+int chaseProgressTick = 0;
+
+int grindFloor = 0;
+
+int grindHeroLevel = 0;
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;

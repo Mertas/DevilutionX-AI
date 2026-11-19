@@ -5,6 +5,8 @@
  */
 #include "bot/explore.h"
 
+#include "automap.h"
+
 #include <array>
 #include <cstdint>
 
@@ -285,6 +287,40 @@ bool WanderStep(Player &player)
 		return true;
 	}
 	return false;
+}
+
+/**
+ * @brief Mark every tile the player has already *seen* as explored, not only the ones walked.
+ *
+ * The automap grid (AutomapView) is the game's own "what the player has seen" data: a room
+ * revealed through a doorway is known even though the hero never stepped in it. The bot used
+ * only its walked map, so every revealed-but-unwalked tile stayed a "frontier" and it walked
+ * point by point over floor it could already see was empty. Marking seen tiles as explored
+ * leaves only the genuinely unseen (black) areas as targets - the room, not every tile.
+ * The automap cell covers a 2x2 block of world tiles starting at (mx*2+16, my*2+16).
+ */
+void MarkSeenTiles()
+{
+	for (int my = 0; my < DMAXY; my++) {
+		for (int mx = 0; mx < DMAXX; mx++) {
+			if (AutomapView[mx][my] == MAP_EXP_NONE)
+				continue;
+			const Point base { mx * 2 + 16, my * 2 + 16 };
+			MarkVisited(base);
+			MarkVisited({ base.x + 1, base.y });
+			MarkVisited({ base.x, base.y + 1 });
+			MarkVisited({ base.x + 1, base.y + 1 });
+		}
+	}
+}
+
+/** @brief Start a fresh wall-follow run: forget the old heading and trail. */
+void BeginWallFollow()
+{
+	wallTrail.fill(0);
+	wallTrailCount = 0;
+	wallHeading = Direction::NoDirection;
+	wallFollowUntil = ticks + WallFollowRunTicks;
 }
 
 } // namespace devilution::bot
