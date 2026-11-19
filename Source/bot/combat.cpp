@@ -279,10 +279,15 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				    target, position.x, position.y, Monsters[target].position.future.x, Monsters[target].position.future.y,
 				    targetDistance, static_cast<int>(Monsters[target].mode), Monsters[target].hitPoints,
 				    static_cast<int>(Monsters[target].talkMsg), swingsLanded, swingsIntoAir);
-				// A stale walkpath wins over the attack in the engine: CheckNewPath() walks
-				// while walkpath[0] is set, so the ordered swing is never played and the bot
-				// keeps re-ordering it - the "swings into air" loop right after a town return
-				// (an old route to the stairs was still in walkpath). Drop it before swinging.
+				// The engine picks the swing direction from position.future, not position.tile
+				// (player.cpp, ACTION_ATTACKMON: GetDirection(player.position.future, ...)).
+				// While a step is pending future is the tile the hero is stepping onto, so the
+				// blow is aimed from a tile the hero is not standing on yet and lands on
+				// nothing: the trace showed 241 swings at one monster with no damage while
+				// future != tile. Stop() lands the pending step, which puts future back on
+				// tile, and also clears the stale walkpath the old comment warned about.
+				if (player->position.future != player->position.tile)
+					player->Stop();
 				std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
 				NoteOrder("attack", position);
 				player->destAction = ACTION_ATTACKMON;
