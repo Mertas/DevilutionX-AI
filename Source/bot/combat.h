@@ -20,4 +20,10 @@ int NearbyMonsters(const Player &player, int radius);
 /** @brief Closest living monster within @p radius tiles, or -1. */
 int ThreatWithin(const Player &player, int radius);
 
+int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance);
+bool AttackOrApproach(Player *player, Point self, int target, int targetDistance);
+bool CanMeleeAttack(const Player &player, Point target);
+bool FleeStep(Player &player);
+bool StepOffOwnTile(Player *player, Point self);
+
 } // namespace devilution::bot

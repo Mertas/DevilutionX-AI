@@ -173,6 +173,18 @@ extern int sweptSince;
 
 extern int target;
 
+constexpr int AttackRadius = 40;
+
+constexpr int AttackLoopTicks = 240;
+
+extern int loopSince;
+
+extern int swingHitsBefore;
+
+extern int swingAtTick;
+
+extern int chaseTarget;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

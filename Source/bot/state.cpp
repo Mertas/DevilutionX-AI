@@ -123,6 +123,14 @@ int sweptSince = -1;
 
 int target = -1;
 
+int loopSince = 0;
+
+int swingHitsBefore = 0;
+
+int swingAtTick = 0;
+
+int chaseTarget = -1;
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;

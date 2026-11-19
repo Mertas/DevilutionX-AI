@@ -6,6 +6,8 @@
  */
 #pragma once
 
+#include "engine/point.hpp"
+
 namespace devilution::bot {
 
 /** @brief Bot is opt-in: launched with DEVX_BOT in the environment. */
@@ -20,5 +22,8 @@ void TraceFmt(const char *format, ...)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+
+/** @brief Stamp the order the bot just gave, and trace a change of it. */
+void NoteOrder(const char *kind, Point at = Point { -1, -1 });
 
 } // namespace devilution::bot
