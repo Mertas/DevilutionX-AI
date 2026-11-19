@@ -185,7 +185,11 @@ bool OperateNearbyObject(Player &player)
 {
 	Point objectPos {};
 	Point standOn {};
-	if (FindLootableObject(player, 200, objectPos, standOn)) {
+	// Local work first. The 200-tile reach sent the hero across the floor for one bookcase
+	// while a chest stood in the room it was in, and that walk is what the "runs back and
+	// forth" report was about as much as the loot/chest flip.
+	const bool local = FindLootableObject(player, LocalWorkRadius, objectPos, standOn);
+	if (local || FindLootableObject(player, 200, objectPos, standOn)) {
 		if (player.position.tile.WalkingDistance(objectPos) <= 1) {
 			Object *object = FindObjectAtPosition(objectPos);
 			if (object == nullptr || !object->canInteractWith()) {
@@ -227,7 +231,7 @@ bool OperateNearbyObject(Player &player)
 		return false;
 	}
 	Point barrel {};
-	if (FindBarrelToSmash(player, 200, barrel)) {
+	if (FindBarrelToSmash(player, LocalWorkRadius, barrel) || FindBarrelToSmash(player, 200, barrel)) {
 		if (PathTo(player, barrel, true))
 			return true;
 		MarkBlocked(barrel);

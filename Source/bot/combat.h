@@ -22,6 +22,9 @@ int ThreatWithin(const Player &player, int radius);
 
 int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance);
 bool AttackOrApproach(Player *player, Point self, int target, int targetDistance);
+
+/** @brief Nearest live, reachable monster within @p radius, or -1 (walk interrupt). */
+int ApproachableMonster(const Player &player, int radius);
 bool CanMeleeAttack(const Player &player, Point target);
 bool FleeStep(Player &player);
 bool StepOffOwnTile(Player *player, Point self);

@@ -49,6 +49,12 @@ constexpr int ShopKeyDelay = 4;
 /** @brief Loot and chests wait while a monster stands this close: fight first, collect after. */
 constexpr int LootSafeRadius = 3;
 
+/** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
+constexpr int SweepFocusTicks = 150;
+
+/** @brief Furniture this close is finished before the rest of the floor is searched. */
+constexpr int LocalWorkRadius = 12;
+
 /** @brief How long a monster that hit the hero stays the priority target. */
 constexpr int AttackerMemory = 900;
 

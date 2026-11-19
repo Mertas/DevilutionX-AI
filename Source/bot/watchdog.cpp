@@ -241,11 +241,14 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 				if (!activeMonsterFlag[i] || IsMonsterDead(monster))
 					continue;
 				const int distance = self.WalkingDistance(monster.position.tile);
-				// Never write off a monster that is already in reach: it has to be fought off
-				// before any crawling out is possible.
-				if (distance <= 2 || distance > 16)
+				// Only far monsters are written off. This used to ignore everything past two
+				// tiles for 3000 ticks, so after one breakout the hero walked past the very
+				// monsters that would have ended the stall - the user saw it going by mobs
+				// without attacking, with a dozen of them on the ignore list. Fighting is
+				// progress: attacks reset the anchor that got us here.
+				if (distance <= 6 || distance > 16)
 					continue;
-				IgnoreMonster(i, ticks + 3000);
+				IgnoreMonster(i, ticks + 900);
 				ignoredNear++;
 			}
 			TraceFmt("bot: no progress for %d ticks (cov %d, attacks %d, actions %d), breaking out of the area (%d nearby monsters ignored)",

@@ -378,7 +378,7 @@ void Tick()
 		// the tick is left alone, otherwise every blow would be cancelled by its own check.
 		if (player->_pmode > PM_WALK_SIDEWAYS)
 			return;
-		const int threat = ThreatWithin(*player, ThreatInterruptRadius);
+		const int threat = ApproachableMonster(*player, ThreatInterruptRadius);
 		// A chase is a walk towards a monster on purpose. Cancelling it every tick cancelled
 		// the very step that closed the distance: with a monster four tiles away the hero
 		// stuttered between two neighbouring tiles for thousands of ticks, never reaching it
@@ -479,11 +479,36 @@ void Tick()
 	// only runs while the room is quiet: walking into a pack to grab a coin is how the hero
 	// ended up threading between monsters with its pack open.
 	if (!skipSweepAfterTown) {
-		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a detour
-		// before wandering off. This is what makes the sweep actually finish the level.
-		if (OperateNearbyObject(*player)) {
-			NoteOrder("object");
-			return;
+		// One kind of work at a time. The nearest pile of loot and the nearest chest usually
+		// sit in opposite corners of the room, so re-picking both every tick walked the hero
+		// from one to the other and back: the trace read pickup, object, pickup, object with
+		// the position flipping 58,70 / 48,81. The focus lasts until that kind of work is
+		// done (the picker returns false) or the window runs out.
+		static int sweepFocus = 0;      // 0 none, 1 loot, 2 furniture
+		static int sweepFocusUntil = 0;
+		if (ticks >= sweepFocusUntil)
+			sweepFocus = 0;
+		if (sweepFocus != 2) {
+			if (ThreatWithin(*player, LootSafeRadius) < 0 && PickUpNearby(*player)) {
+				sweepFocus = 1;
+				sweepFocusUntil = ticks + SweepFocusTicks;
+				NoteOrder("pickup");
+				return;
+			}
+			if (sweepFocus == 1)
+				sweepFocus = 0;          // nothing left to pick: the focus is done
+		}
+		if (sweepFocus != 1) {
+			// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
+			// detour before wandering off. This is what makes the sweep finish the level.
+			if (OperateNearbyObject(*player)) {
+				sweepFocus = 2;
+				sweepFocusUntil = ticks + SweepFocusTicks;
+				NoteOrder("object");
+				return;
+			}
+			if (sweepFocus == 2)
+				sweepFocus = 0;
 		}
 	}
 

@@ -98,6 +98,37 @@ int ThreatWithin(const Player &player, int radius)
 	return best;
 }
 
+/**
+ * @brief Nearest live monster within @p radius that the hero can actually go and fight.
+ *
+ * The walk interrupt used ThreatWithin(), which only counts a monster that is hunting the
+ * hero or within four tiles: a room with a sleeper in the far corner was walked past and the
+ * floor was left with monsters still standing in it. Reachability is checked here, so a
+ * monster sealed behind a wall does not stop the sweep for ever either.
+ */
+int ApproachableMonster(const Player &player, int radius)
+{
+	int best = -1;
+	int bestDistance = radius + 1;
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		if (IsMonsterUnhittable(i) || IsMonsterIgnored(i))
+			continue;
+		if (player.getCharacterLevel() < 10 && IsForbiddenUnique(monster))
+			continue;
+		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
+		if (distance > radius || distance >= bestDistance)
+			continue;
+		if (!WalkReachable(player, monster.position.tile))
+			continue;
+		best = i;
+		bestDistance = distance;
+	}
+	return best;
+}
+
 /** @brief Score the monsters and return the closest one worth attacking (-1 when none). */
 int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance)
 {
@@ -236,139 +267,114 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 	if (player->destAction == ACTION_ATTACKMON || player->destAction == ACTION_ATTACK)
 		return true;
 	if (target >= 0) {
-		const Point position = Monsters[target].position.tile;
-		if (targetDistance <= 1) {
-			if (!CanMeleeAttack(*player, position)) {
+		// A monster that is mid-step already occupies the tile it is walking to: M_StartWalk()
+		// sets position.future and marks dMonster there at once, and DoAttack() resolves the
+		// blow through FindMonsterAtPosition(tile + _pdir). Aiming at position.tile therefore
+		// swung at the tile the monster had just left - the hero played the swing, hit nothing
+		// and stepped after the shadow again. Everything below uses the future tile.
+		const Point monsterTile = Monsters[target].position.future;
+		const int liveDistance = self.WalkingDistance(monsterTile);
+		if (liveDistance <= 1) {
+			if (!CanMeleeAttack(*player, monsterTile) && !CanMeleeAttack(*player, Monsters[target].position.tile)) {
 				// A wall or a corner sits between the two tiles: the blow would land on the
 				// wall and the player would see no monster at all. Let it go instead.
 				IgnoreMonster(target, ticks + 600);
 				return true;
 			}
-			// Swing only when the monster really is on the tile the hero will face.
-			// DoAttack() resolves the blow through FindMonsterAtPosition(tile + _pdir), so a
-			// swing that misses is one where the monster stepped off the facing tile between
-			// the order and the hit frame: the visible "hits into nowhere", where the
-			// animation played and nothing was hit.
-			// The engine's ACTION_ATTACKMON computes the facing itself from the monster's
-			// position; the old pre-check ("is it exactly on the tile the hero faces") used
-			// position.tile, so any monster mid-step - every fleeing Fallen One - failed the
-			// test and the hero kept "stepping round" it for hours without one blow. Let the
-			// engine swing; the loop guard below gives up if the blows really never land.
-			{
-				// The engine refuses some attacks that look adjacent: a corner between the two
-				// tiles, a monster shoved into a wall. Hammering it every tick froze the bot for
-				// thousands of ticks in builds 50-60, so count hits that actually land.
-				const int targetHits = Monsters[target].hitPoints;
-				// A monster that keeps moving is not a monster whose blows "never land": the swing
-				// resolves on the tile the hero faced at the hit frame, and a sidestepping target
-				// leaves it. Counting those as air swings wrote off healthy monsters ("attacks
-				// only some of them") and the give-up path then stepped away from the fight.
-				const Point targetTile = Monsters[target].position.tile;
-				if (loopMonster != target || loopMonsterHits != targetHits || loopMonsterTile != targetTile) {
-					loopMonster = target;
-					loopMonsterHits = targetHits;
-					loopMonsterTile = targetTile;
-					loopSince = ticks;
-				} else if (ticks - loopSince > AttackLoopTicks) {
-					// The blows really never land (inside a wall, a corner the engine cannot
-					// connect through). Ban it for a long while and step away, or the hero
-					// stands there swinging at empty air for ever.
-					MarkUnhittable(target, ticks + 6000);
-					IgnoreMonster(target, ticks + 6000);
-					loopMonster = -1;
-					attackedMonster = -1;
-					swingTarget = -1;
-					Log("bot: attacks on monster {} at ({}, {}) never land, giving up", target, position.x, position.y);
-					StepAway(*player, position);
-					return true;
-				}
-				// Adjacent: same effect as clicking on the monster.
-				// Mid-swing the engine is already playing this blow out, and it clears
-				// destAction as soon as the frame is consumed at the end of _pmode.
-				// Re-issuing on every tick restarted the animation before its hit frame,
-				// which is what made the hero swing at empty floor over and over.
-				if (player->_pmode == PM_ATTACK && attackedMonster == target) {
-					lastCombatTick = ticks;
-					return true;
-				}
-				// The engine's ACTION_ATTACKMON turns the hero with
-				// GetDirection(player.position.future, monster.position.future). If the two
-				// future tiles coincide (a monster stepping onto the hero, or the hero onto
-				// it) that direction is NoDirection: the swing goes into the air at best and
-				// StartAttack() with an invalid facing is not safe. Step aside instead.
-				// The engine's attack check uses the *future* tiles and only fires within one
-				// step; ordering a blow at a target that walked two tiles away made CheckNewPath
-				// turn the order into a walk, and the bot kept re-ordering it (the "swing never
-				// landed" burst before the crash). Re-verify the live distance before every blow.
-				const Point playerFuture = player->position.future;
-				const Point monsterFuture = Monsters[target].position.future;
-				const int nowDistance = self.WalkingDistance(Monsters[target].position.tile);
-				if (nowDistance > 1 || std::abs(playerFuture.x - monsterFuture.x) > 1 || std::abs(playerFuture.y - monsterFuture.y) > 1) {
-					StepTowards(*player, Monsters[target].position.tile);
-					return true;
-				}
-				const Direction attackDirection = GetDirection(playerFuture, monsterFuture);
-				if (attackDirection == Direction::NoDirection) {
-					TraceFmt("bot: monster %d has no direction from the hero (future overlap), stepping aside", target);
-					StepAway(*player, Monsters[target].position.future);
-					return true;
-				}
-				TraceFmt("bot: swing-order self=(%d,%d) fut=(%d,%d) pdir=%d tgt=%d tile=(%d,%d) tfut=(%d,%d) dist=%d mode=%d hp=%d talk=%d hits=%d air=%d",
-				    self.x, self.y, player->position.future.x, player->position.future.y, static_cast<int>(player->_pdir),
-				    target, position.x, position.y, Monsters[target].position.future.x, Monsters[target].position.future.y,
-				    targetDistance, static_cast<int>(Monsters[target].mode), Monsters[target].hitPoints,
-				    static_cast<int>(Monsters[target].talkMsg), swingsLanded, swingsIntoAir);
-				// The engine picks the swing direction from position.future, not position.tile
-				// (player.cpp, ACTION_ATTACKMON: GetDirection(player.position.future, ...)).
-				// While a step is pending future is the tile the hero is stepping onto, so the
-				// blow is aimed from a tile the hero is not standing on yet and lands on
-				// nothing: the trace showed 241 swings at one monster with no damage while
-				// future != tile. Stop() lands the pending step, which puts future back on
-				// tile, and also clears the stale walkpath the old comment warned about.
-				if (player->position.future != player->position.tile)
-					player->Stop();
-				std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-				NoteOrder("attack", position);
-				player->destAction = ACTION_ATTACK;
-				player->destParam1 = position.x;
-				player->destParam2 = position.y;
-				attacksMade++;
-				if (swingTarget < 0) {
-					// Take one blood sample per swing: the resolution check at the top of
-					// Tick() only judges the swing it ordered.
-					swingTarget = target;
-					swingHitsBefore = targetHits;
-					swingAtTick = ticks;
-					swingTile = position;
-				}
-				attackedMonster = target;
-				lastCombatTick = ticks;
-				Log("bot: attack monster {} at ({}, {})", target, position.x, position.y);
+			// The engine refuses some attacks that look adjacent: a corner between the two
+			// tiles, a monster shoved into a wall. Hammering it every tick froze the bot for
+			// thousands of ticks in builds 50-60, so count hits that actually land.
+			const int targetHits = Monsters[target].hitPoints;
+			const Point targetTile = Monsters[target].position.tile;
+			if (loopMonster != target || loopMonsterHits != targetHits || loopMonsterTile != targetTile) {
+				loopMonster = target;
+				loopMonsterHits = targetHits;
+				loopMonsterTile = targetTile;
+				loopSince = ticks;
+			} else if (ticks - loopSince > AttackLoopTicks) {
+				// The blows really never land (inside a wall, a corner the engine cannot
+				// connect through). Ban it for a long while and step away, or the hero
+				// stands there swinging at empty air for ever.
+				MarkUnhittable(target, ticks + 6000);
+				IgnoreMonster(target, ticks + 6000);
+				loopMonster = -1;
+				attackedMonster = -1;
+				swingTarget = -1;
+				Log("bot: attacks on monster {} at ({}, {}) never land, giving up", target, monsterTile.x, monsterTile.y);
+				StepAway(*player, monsterTile);
 				return true;
 			}
+			// Adjacent: same effect as clicking on the monster.
+			// Mid-swing the engine is already playing this blow out, and it clears
+			// destAction as soon as the frame is consumed at the end of _pmode.
+			// Re-issuing on every tick restarted the animation before its hit frame,
+			// which is what made the hero swing at empty floor over and over.
+			if (player->_pmode == PM_ATTACK && attackedMonster == target) {
+				lastCombatTick = ticks;
+				return true;
+			}
+			const Point playerFuture = player->position.future;
+			if (std::abs(playerFuture.x - monsterTile.x) > 1 || std::abs(playerFuture.y - monsterTile.y) > 1) {
+				StepTowards(*player, monsterTile);
+				return true;
+			}
+			const Direction attackDirection = GetDirection(playerFuture, monsterTile);
+			if (attackDirection == Direction::NoDirection) {
+				TraceFmt("bot: monster %d has no direction from the hero (future overlap), stepping aside", target);
+				StepAway(*player, monsterTile);
+				return true;
+			}
+			TraceFmt("bot: swing-order self=(%d,%d) fut=(%d,%d) pdir=%d tgt=%d tile=(%d,%d) tfut=(%d,%d) dist=%d mode=%d hp=%d talk=%d hits=%d air=%d",
+			    self.x, self.y, playerFuture.x, playerFuture.y, static_cast<int>(player->_pdir),
+			    target, monsterTile.x, monsterTile.y, Monsters[target].position.future.x, Monsters[target].position.future.y,
+			    liveDistance, static_cast<int>(Monsters[target].mode), Monsters[target].hitPoints,
+			    static_cast<int>(Monsters[target].talkMsg), swingsLanded, swingsIntoAir);
+			// ACTION_ATTACK aims from position.tile (the engine computes GetDirection(tile,
+			// destParam)), so a pending step must land first or the blow is aimed from a tile
+			// the hero has not reached yet.
+			if (player->position.future != player->position.tile)
+				player->Stop();
+			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+			NoteOrder("attack", monsterTile);
+			player->destAction = ACTION_ATTACK;
+			player->destParam1 = monsterTile.x;
+			player->destParam2 = monsterTile.y;
+			attacksMade++;
+			if (swingTarget < 0) {
+				// Take one blood sample per swing: the resolution check at the top of
+				// Tick() only judges the swing it ordered.
+				swingTarget = target;
+				swingHitsBefore = targetHits;
+				swingAtTick = ticks;
+				swingTile = monsterTile;
+			}
+			attackedMonster = target;
+			lastCombatTick = ticks;
+			Log("bot: attack monster {} at ({}, {})", target, monsterTile.x, monsterTile.y);
+			return true;
 		}
 		// Keep the side of the wall the hero already picked. The two ways round are the
 		// same length, so a fresh plan from the next tile breaks the tie the other way and
 		// the hero paces in front of the door for thousands of ticks.
 		if (chaseTarget == target && lastMovedDir != Direction::NoDirection) {
 			const Point step = self + lastMovedDir;
-			if (PosOkPlayer(*player, step) && step.WalkingDistance(position) <= self.WalkingDistance(position)
+			if (PosOkPlayer(*player, step) && step.WalkingDistance(monsterTile) <= self.WalkingDistance(monsterTile)
 			    && StepTowards(*player, step)) {
 				NoteOrder("chase-same", step);
 				lastCombatTick = ticks;
 				return true;
 			}
 		}
-		// Far away: let the engine pathfinder route the whole way there.
-		if (PathTo(*player, position, false)) {
-			NoteOrder("chase", position);
+		// Far away: route the whole way to the tile the monster is heading for.
+		if (PathTo(*player, monsterTile, false)) {
+			NoteOrder("chase", monsterTile);
 			attackedMonster = target;
 			chaseTarget = target;
 			lastCombatTick = ticks;
 			return true;
 		}
-		if (StepTowards(*player, position)) {
-			NoteOrder("chase-raw", position);
+		if (StepTowards(*player, monsterTile)) {
+			NoteOrder("chase-raw", monsterTile);
 			attackedMonster = target;
 			chaseTarget = target;
 			lastCombatTick = ticks;
@@ -379,7 +385,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// pocket. Retrying every 200 ticks made the hero pace the same four tiles for
 		// thousands of ticks; a long timeout lets exploration find the way in instead.
 		IgnoreMonster(target, ticks + 1200);
-		Log("bot: monster {} at ({}, {}) has no path to it, leaving it for a while", target, position.x, position.y);
+		Log("bot: monster {} at ({}, {}) has no path to it, leaving it for a while", target, monsterTile.x, monsterTile.y);
 	}
 
 	return false;

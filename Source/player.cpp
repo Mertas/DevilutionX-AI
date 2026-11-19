@@ -769,6 +769,15 @@ bool PlrHitObj(const Player &player, Object &targetObject)
 
 bool DoAttack(Player &player)
 {
+	if (&player == MyPlayer) {
+		static int attackProbes = 0;
+		if (++attackProbes % 10 == 1) {
+			Point facing = player.position.tile + player._pdir;
+			Monster *found = FindMonsterAtPosition(facing);
+			Log("plr: DoAttack frame {}/{} pAF {} facing ({},{}) monster {}", player.AnimInfo.currentFrame, player.AnimInfo.numberOfFrames,
+			    static_cast<int>(player._pAFNum), facing.x, facing.y, found != nullptr ? static_cast<int>(found - Monsters) : -1);
+		}
+	}
 	if (player.AnimInfo.currentFrame == player._pAFNum - 2) {
 		PlaySfxLoc(SfxID::Swing, player.position.tile);
 	}
@@ -1132,6 +1141,11 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 	}
 
 	Direction d;
+	if (&player == MyPlayer && player._pmode == PM_STAND && player.destAction != ACTION_NONE && player.destAction != ACTION_WALK) {
+		static int actionProbes = 0;
+		if (++actionProbes % 20 == 1)
+			Log("plr: CheckNewPath action {} walk0 {} pmode {}", static_cast<int>(player.destAction), static_cast<int>(player.walkpath[0]), static_cast<int>(player._pmode));
+	}
 	if (player.walkpath[0] != WALK_NONE) {
 		if (player._pmode == PM_STAND) {
 			if (&player == MyPlayer) {
