@@ -512,6 +512,34 @@ void Tick()
 		}
 	}
 
+	// Sector sweep: this patch of floor is finished - walk to the nearest patch that is not.
+	// Without this the crawl picks the nearest frontier anywhere on the level, and the hero
+	// zig-zags between two half-finished corners for the whole floor (the "runs back and
+	// forth" report). The sector is only a movement plan: monsters, loot and furniture are
+	// still handled by the rules above, which are all local.
+	if (currlevel > 0 && !skipSweepAfterTown && !wantTown && !wantDescend && !IsBusy(*player)) {
+		if (sweepSector.x < 0 || SectorOf(self) != sweepSector) {
+			sweepSector = SectorOf(self);
+			sweepSectorSince = ticks;
+		}
+		const bool cleared = SweepSectorDone(*player, sweepSector);
+		const bool tired = ticks - sweepSectorSince > SweepSectorLimit;
+		if (cleared || tired) {
+			MarkSweepSectorDone(sweepSector);
+			const Point next = ChooseSweepSector(*player, sweepSector);
+			if (next.x >= 0) {
+				const Point walkTo = SectorWalkTarget(*player, next);
+				if (walkTo.x >= 0 && PathTo(*player, walkTo, true)) {
+					sweepSector = next;
+					sweepSectorSince = ticks;
+					NoteOrder("sector", walkTo);
+					return;
+				}
+				MarkSweepSectorDone(next);  // no route into it: give it up
+			}
+		}
+	}
+
 	// Nothing reachable nearby: keep exploring the level for monsters or stairs.
 	if (currentArm == 1 || ticks % 3 == 0) {
 		NoteOrder("wander");

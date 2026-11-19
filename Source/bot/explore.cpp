@@ -10,8 +10,15 @@
 #include <array>
 #include <cstdint>
 
+#include <algorithm>
+
 #include "engine/path.h"
+#include "items.h"
 #include "levels/gendung.h"
+#include "monster.h"
+#include "objects.h"
+#include "bot/monsters.h"
+#include "bot/objects.h"
 #include "bot/state.h"
 #include "player.h"
 #include "levels/trigs.h"
@@ -139,6 +146,147 @@ bool FindExplorationTarget(const Player &player, Point from, Point &target)
 		}
 	}
 	return false;
+}
+
+
+// ===== Sector sweep =====
+//
+// The floor is cut into 10x10 patches. Once the patch the hero is in has nothing left to do,
+// it walks to the nearest patch that still has something, instead of wandering the level and
+// coming back to an old corner for one chest. Work inside a patch is already local: loot waits
+// for a quiet room, furniture is taken within LocalWorkRadius first.
+
+Point sweepSector { -1, -1 };
+int sweepSectorSince = 0;
+std::array<uint8_t, SweepSectorsPerAxis * SweepSectorsPerAxis> sweptSectors {};
+
+namespace {
+int SectorIndex(Point sector)
+{
+	return sector.x + sector.y * SweepSectorsPerAxis;
+}
+} // namespace
+
+void ResetSweepSectors()
+{
+	sweptSectors.fill(0);
+	sweepSector = Point { -1, -1 };
+	sweepSectorSince = 0;
+}
+
+Point SectorOf(Point tile)
+{
+	if (!InDungeonBounds(tile) || tile.x < 0 || tile.y < 0)
+		return { -1, -1 };
+	return Point { static_cast<WorldTileCoord>(tile.x / SweepSectorSize), static_cast<WorldTileCoord>(tile.y / SweepSectorSize) };
+}
+
+bool SweepSectorDone(const Player &player, Point sector)
+{
+	(void)player;
+	if (sector.x < 0 || sector.y < 0 || sector.x >= SweepSectorsPerAxis || sector.y >= SweepSectorsPerAxis)
+		return true;
+	if (sweptSectors[static_cast<size_t>(SectorIndex(sector))] != 0)
+		return true;
+	const int x0 = sector.x * SweepSectorSize;
+	const int y0 = sector.y * SweepSectorSize;
+	const int x1 = std::min(x0 + SweepSectorSize, MAXDUNX);
+	const int y1 = std::min(y0 + SweepSectorSize, MAXDUNY);
+	bool walkable = false;
+	for (int y = y0; y < y1; y++) {
+		for (int x = x0; x < x1; x++) {
+			const Point tile { static_cast<WorldTileCoord>(x), static_cast<WorldTileCoord>(y) };
+			if (!IsTileWalkable(tile))
+				continue;
+			walkable = true;
+			if (!IsVisited(tile) && !IsBlocked(tile))
+				return false;       // ground the crawl has not walked yet
+		}
+	}
+	if (!walkable)
+		return true;                // solid rock, nothing to sweep
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		if (IsMonsterIgnored(i) || IsMonsterUnhittable(i))
+			continue;               // written off already: it does not hold the patch
+		if (SectorOf(monster.position.tile) != sector || IsBlocked(monster.position.tile))
+			continue;
+		return false;
+	}
+	for (const Item &item : Items) {
+		if (item.isEmpty())
+			continue;
+		if (SectorOf(item.position) == sector && !IsBlocked(item.position))
+			return false;
+	}
+	for (const Object &object : Objects) {
+		if (object._oDelFlag)
+			continue;
+		if (SectorOf(object.position) != sector || IsBlocked(object.position))
+			continue;
+		if (IsLootableObject(object) || (object.IsBreakable() && object._oSolidFlag))
+			return false;
+	}
+	return true;
+}
+
+void MarkSweepSectorDone(Point sector)
+{
+	if (sector.x < 0 || sector.y < 0 || sector.x >= SweepSectorsPerAxis || sector.y >= SweepSectorsPerAxis)
+		return;
+	sweptSectors[static_cast<size_t>(SectorIndex(sector))] = 1;
+}
+
+Point ChooseSweepSector(const Player &player, Point current)
+{
+	Point best { -1, -1 };
+	int bestDistance = 1 << 20;
+	for (int y = 0; y < SweepSectorsPerAxis; y++) {
+		for (int x = 0; x < SweepSectorsPerAxis; x++) {
+			const Point sector { static_cast<WorldTileCoord>(x), static_cast<WorldTileCoord>(y) };
+			if (sweptSectors[static_cast<size_t>(SectorIndex(sector))] != 0)
+				continue;
+			if (sector == current)
+				continue;
+			const Point centre { static_cast<WorldTileCoord>(x * SweepSectorSize + SweepSectorSize / 2),
+				static_cast<WorldTileCoord>(y * SweepSectorSize + SweepSectorSize / 2) };
+			if (!InDungeonBounds(centre))
+				continue;
+			if (SweepSectorDone(player, sector))
+				continue;
+			const int distance = player.position.tile.WalkingDistance(centre);
+			if (distance >= bestDistance)
+				continue;
+			bestDistance = distance;
+			best = sector;
+		}
+	}
+	return best;
+}
+
+Point SectorWalkTarget(const Player &player, Point sector)
+{
+	if (sector.x < 0 || sector.y < 0)
+		return { -1, -1 };
+	const Point centre { static_cast<WorldTileCoord>(sector.x * SweepSectorSize + SweepSectorSize / 2),
+		static_cast<WorldTileCoord>(sector.y * SweepSectorSize + SweepSectorSize / 2) };
+	Point best { -1, -1 };
+	int bestDistance = 1 << 20;
+	for (int y = sector.y * SweepSectorSize; y < std::min((sector.y + 1) * SweepSectorSize, MAXDUNY); y++) {
+		for (int x = sector.x * SweepSectorSize; x < std::min((sector.x + 1) * SweepSectorSize, MAXDUNX); x++) {
+			const Point tile { static_cast<WorldTileCoord>(x), static_cast<WorldTileCoord>(y) };
+			if (IsBlocked(tile) || !PosOkPlayer(player, tile))
+				continue;
+			const int distance = tile.WalkingDistance(centre);
+			if (distance >= bestDistance)
+				continue;
+			bestDistance = distance;
+			best = tile;
+		}
+	}
+	return best;
 }
 
 Direction lastMovedDir = Direction::NoDirection;

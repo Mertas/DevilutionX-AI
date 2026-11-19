@@ -63,6 +63,44 @@ bool WanderStep(Player &player);
 /** @brief Remember which tiles the hero can see from here. */
 void MarkSeenTiles();
 
+// ===== Sector sweep =====
+//
+// The floor is cut into 10x10 tiles. The hero finishes one patch - monsters, loot, furniture,
+// unexplored ground - before crossing the level for the next one, instead of walking from a
+// chest in one corner to a coin in the other and back.
+
+/** @brief Side of one sweep sector, in tiles. */
+constexpr int SweepSectorSize = 10;
+/** @brief How many sectors fit on one axis of the dungeon. */
+constexpr int SweepSectorsPerAxis = (MAXDUNX + SweepSectorSize - 1) / SweepSectorSize;
+/** @brief Ticks one sector may hold the sweep before it is given up as unreachable. */
+constexpr int SweepSectorLimit = 2500;
+
+/** @brief Sector a tile belongs to. */
+Point SectorOf(Point tile);
+
+/** @brief True when the sector has nothing left for the hero to do. */
+bool SweepSectorDone(const Player &player, Point sector);
+
+/** @brief Nearest sector that still has work, or (-1,-1) when the floor is finished. */
+Point ChooseSweepSector(const Player &player, Point current);
+
+/** @brief Give up on a sector (cleared, or unreachable). */
+void MarkSweepSectorDone(Point sector);
+
+/** @brief A walkable tile inside @p sector to walk to (its centre when possible). */
+Point SectorWalkTarget(const Player &player, Point sector);
+
+/** @brief Sector the sweep is working on right now. */
+extern Point sweepSector;
+/** @brief Tick the sector was taken. */
+extern int sweepSectorSince;
+/** @brief Sectors given up as unreachable on this floor. */
+extern std::array<uint8_t, SweepSectorsPerAxis * SweepSectorsPerAxis> sweptSectors;
+
+/** @brief Forget the sector memory (a new floor). */
+void ResetSweepSectors();
+
 /** @brief Start a wall-following run from the hero tile. */
 void BeginWallFollow();
 
