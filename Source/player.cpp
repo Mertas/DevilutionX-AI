@@ -95,25 +95,6 @@ constexpr std::array<const DirectionSettings, 8> WalkSettings { {
 	// clang-format on
 } };
 
-bool PlrDirOK(const Player &player, Direction dir)
-{
-	Point position = player.position.tile;
-	Point futurePosition = position + dir;
-	if (futurePosition.x < 0 || !PosOkPlayer(player, futurePosition)) {
-		return false;
-	}
-
-	if (dir == Direction::East) {
-		return !IsTileSolid(position + Direction::SouthEast);
-	}
-
-	if (dir == Direction::West) {
-		return !IsTileSolid(position + Direction::SouthWest);
-	}
-
-	return true;
-}
-
 void HandleWalkMode(Player &player, Direction dir)
 {
 	const auto &dirModeParams = WalkSettings[static_cast<size_t>(dir)];
@@ -1518,6 +1499,32 @@ uint16_t GetPlayerSpriteWidth(HeroClass cls, player_graphic graphic, PlayerWeapo
 }
 
 } // namespace
+
+/**
+ * @brief True when the engine itself accepts a walk step from the hero's tile in @p dir.
+ *
+ * HandleWalkMode() refuses the step when this says no: the walk animation starts but the
+ * player never moves, so anything that plans a route must ask the same question. Exported
+ * (it used to live in the anonymous namespace) for the bot's path rules.
+ */
+bool PlrDirOK(const Player &player, Direction dir)
+{
+	Point position = player.position.tile;
+	Point futurePosition = position + dir;
+	if (futurePosition.x < 0 || !PosOkPlayer(player, futurePosition)) {
+		return false;
+	}
+
+	if (dir == Direction::East) {
+		return !IsTileSolid(position + Direction::SouthEast);
+	}
+
+	if (dir == Direction::West) {
+		return !IsTileSolid(position + Direction::SouthWest);
+	}
+
+	return true;
+}
 
 void Player::CalcScrolls()
 {

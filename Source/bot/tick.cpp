@@ -128,14 +128,27 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 void Tick()
 {
 	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
+	// The two direction masks are the bot's own step test and the engine's PlrDirOK() over the
+	// eight directions (S,SW,W,NW,N,NE,E,SE): when they disagree the bot orders a step the
+	// engine refuses, and when both say yes but the hero does not move, the walk itself is not
+	// running. anim reports the logic animation frame so a stalled walk is visible too.
 	if (ticks % 150 == 0 && MyPlayer != nullptr) {
 		const Player &hero = *MyPlayer;
-		TraceFmt("bot: probe tick=%d tile=(%d,%d) fut=(%d,%d) pmode=%d act=%d walk=%d,%d,%d,%d pdir=%d order=%s at=(%d,%d) why=%s",
+		char canMask[9] = {};
+		char engMask[9] = {};
+		for (int d = 0; d < 8; d++) {
+			const Direction dir = static_cast<Direction>(d);
+			canMask[d] = CanStep(hero, dir) ? '1' : '0';
+			engMask[d] = PlrDirOK(hero, dir) ? '1' : '0';
+		}
+		TraceFmt("bot: probe tick=%d tile=(%d,%d) fut=(%d,%d) tmp=(%d,%d) pmode=%d act=%d walk=%d,%d,%d,%d pdir=%d order=%s at=(%d,%d) why=%s can=%s eng=%s anim=%d/%d",
 		    ticks, hero.position.tile.x, hero.position.tile.y, hero.position.future.x, hero.position.future.y,
+		    hero.position.temp.x, hero.position.temp.y,
 		    static_cast<int>(hero._pmode), static_cast<int>(hero.destAction),
 		    static_cast<int>(hero.walkpath[0]), static_cast<int>(hero.walkpath[1]),
 		    static_cast<int>(hero.walkpath[2]), static_cast<int>(hero.walkpath[3]),
-		    static_cast<int>(hero._pdir), orderKind, orderAt.x, orderAt.y, lastOrderWhy);
+		    static_cast<int>(hero._pdir), orderKind, orderAt.x, orderAt.y, lastOrderWhy, canMask, engMask,
+		    hero.AnimInfo.currentFrame, hero.AnimInfo.numberOfFrames);
 	}
 
 	if (!IsEnabled())

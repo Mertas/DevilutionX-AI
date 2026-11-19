@@ -216,7 +216,10 @@ void BeginStep(Player &player, Direction dir, Point goal)
 	int distance = (goal.x < 0) ? 0 : tile.WalkingDistance(goal);
 	while (goal.x >= 0 && length < 4) {
 		const Point next = tile + dir;
-		if (!InDungeonBounds(next) || IsUnwantedStair(next) || !PosOkPlayer(player, next))
+		// The engine's own corner rule, not just PosOkPlayer: a straight run west/east that
+		// crosses a solid corner is refused by HandleWalkMode, and the hero then animates one
+		// step in place while the bot keeps the run in the walkpath.
+		if (!InDungeonBounds(next) || IsUnwantedStair(next) || !PosOkPlayer(player, next) || !devilution::CanStep(tile, next))
 			break;
 		const int nextDistance = next.WalkingDistance(goal);
 		if (nextDistance >= distance)
@@ -272,13 +275,23 @@ bool CanStep(const Player &player, Direction dir)
 		return false;
 	if (IsLevelTrigger(next) && !(wantTown && IsTownPortalTile(next)))
 		return false;
-	if (!PosOkPlayer(player, next))
+	// The engine has the last word. PlrDirOK() is exactly what HandleWalkMode() checks, so a
+	// step it refuses is a step the hero animates and never takes. This used to be a copy of
+	// the engine's rules, and the two drifted apart: the bot rewrote the same refused walkpath
+	// every tick while the hero stood on one tile with the walk animation running - the
+	// "walks in circles" report, with 6000 ticks and not one tile of progress.
+	if (!PlrDirOK(player, dir)) {
+		// Only a corner refusal is worth a line: the tile itself is free, and the engine still
+		// says no. An ordinary blocked tile (a monster, a wall) is the normal answer and must
+		// not flood the trace.
+		static int lastMismatchTick = -1000;
+		if (PosOkPlayer(player, next) && ticks - lastMismatchTick > 200) {
+			lastMismatchTick = ticks;
+			TraceFmt("bot: the corner blocks the step: (%d,%d) to (%d,%d), future (%d,%d)",
+			    from.x, from.y, next.x, next.y, player.position.future.x, player.position.future.y);
+		}
 		return false;
-	// An east/west step is diagonal in the isometric projection: its corner must be free too.
-	if (dir == Direction::East && IsTileSolid(from + Direction::SouthEast))
-		return false;
-	if (dir == Direction::West && IsTileSolid(from + Direction::SouthWest))
-		return false;
+	}
 	return true;
 }
 
@@ -732,13 +745,19 @@ bool PathTo(Player &player, Point target, bool endspace)
 		const Direction first = DirectionForWalkCode(player.walkpath[0]);
 		if (first == Direction::NoDirection)
 			return false;
-		const Point next = player.position.future + first;
+		// The engine walks from position.tile, not from the future tile a pending step aims
+		// at, and it refuses an east/west step whose corner is solid (PlrDirOK). The old test
+		// read the *future* tile and only asked PosOkPlayer, so a corner-cutting step (the
+		// engine pathfinder cuts them) looked walkable for ever: the hero stood on one tile
+		// while the walk animation restarted every tick - the "walks in circles" report, with
+		// thousands of ticks and not one tile of progress.
+		const Point next = player.position.tile + first;
 		int doorIndex = -1;
 		const bool shutDoor = GetDoorIndex(next, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed;
 		// A shut door or a barrel on the first step needs an order, not a walk: fall through
-		// to the route builder below, which stops there and issues it. An ordinary free step
+		// to the route builder below, which stops there and issues it. An ordinary legal step
 		// is simply kept, so the route does not get re-planned every tick.
-		if (!shutDoor && !IsBarrelBlocker(next) && PosOkPlayer(player, next)) {
+		if (!shutDoor && !IsBarrelBlocker(next) && CanStep(player, first)) {
 			wantsMove = true;
 			return true;
 		}
@@ -752,6 +771,14 @@ bool PathTo(Player &player, Point target, bool endspace)
 	if (!RouteTo(player, target)) {
 		MakePlrPath(player, target, endspace);
 		PathBlockedByStair(player);
+		// The engine pathfinder cuts wall corners, and a route whose first step the engine's
+		// own PlrDirOK() refuses is a route the hero animates in place and never walks. Drop
+		// it so the waypoint fallbacks below look for a legal first step.
+		if (player.walkpath[0] != WALK_NONE) {
+			const Direction first = DirectionForWalkCode(player.walkpath[0]);
+			if (first == Direction::NoDirection || !CanStep(player, first))
+				std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+		}
 	}
 	if (player.walkpath[0] == WALK_NONE) {
 		// FindPath gives up when the goal lies beyond its node budget, which is why a far
@@ -792,6 +819,8 @@ bool PathTo(Player &player, Point target, bool endspace)
 				continue;
 			if (IsUnwantedStair(next))
 				continue;
+			if (!devilution::CanStep(start, next))
+				continue;               // the engine refuses a step through a solid corner
 			const int distance = next.WalkingDistance(target);
 			if (distance < bestDistance) {
 				bestDistance = distance;
