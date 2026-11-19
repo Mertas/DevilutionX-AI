@@ -162,6 +162,7 @@ set(libdevilutionx_SRCS
   bot/objects.cpp
   bot/explore.cpp
   bot/items.cpp
+  bot/level.cpp
   bot/loot.cpp
   bot/monsters.cpp
   bot/move.cpp
