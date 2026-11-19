@@ -174,6 +174,23 @@ void GetPortalLvlPos()
 	}
 }
 
+/**
+ * @brief True when @p position is the hero's own town-portal pad in Tristram.
+ *
+ * The town side of a town portal is not a trigger in trigs[]: the engine puts a TownPortal
+ * missile on a fixed pad and ProcessTownPortal() warps a standing player who occupies that
+ * exact tile. The bot walked over it while wandering and was sent back into the dungeon with
+ * its pack unsold, so the pad has to be visible to the path rules.
+ */
+bool IsTownPortalPad(Point position)
+{
+	if (leveltype != DTYPE_TOWN)
+		return false;
+	if (!Portals[MyPlayerId].open)
+		return false;
+	return PortalTownPosition[MyPlayerId] == position;
+}
+
 bool PosOkPortal(int lvl, Point position)
 {
 	for (auto &portal : Portals) {

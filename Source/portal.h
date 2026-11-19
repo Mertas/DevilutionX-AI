@@ -39,4 +39,7 @@ void GetPortalLevel();
 void GetPortalLvlPos();
 bool PosOkPortal(int lvl, Point position);
 
+/** @brief True when this tile is the hero's own town-portal pad in Tristram. */
+bool IsTownPortalPad(Point position);
+
 } // namespace devilution

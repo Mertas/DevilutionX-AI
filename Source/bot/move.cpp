@@ -60,8 +60,12 @@ bool IsBusy(const Player &player)
  */
 bool IsTownPortalTile(Point position)
 {
+	// In town the hero's own portal sits on a pad: stepping on it warps her straight back into
+	// the dungeon. This used to return false here ("the town portal is the way down and may be
+	// used"), so the path rules treated the pad as ordinary floor - the hero walked across it
+	// while "walking around" after a refused step and left town without visiting a counter.
 	if (leveltype == DTYPE_TOWN)
-		return false;               // the town portal is the way down and may be used
+		return IsTownPortalPad(position);
 	for (const Portal &portal : Portals) {
 		if (!portal.open)
 			continue;
