@@ -393,4 +393,104 @@ bool OpenTownPortal(Player &player)
 	return CastScrollAt(player, SpellID::TownPortal, target);
 }
 
+/**
+ * @brief Put the saved hero back into a freshly built new game.
+ *
+ * Reloading the checkpoint after a death walks the same hero into the same trap, and the same
+ * death repeats for ever. The launcher therefore starts a new game (fresh world) with the hero
+ * file copied to slot RestoreSaveSlot, and this swaps that character into the new game: same
+ * level, stats, pack and gold, but new monsters and a rebuilt dungeon.
+ */
+void RestoreHeroFromSave(Player &player)
+{
+	if (!OpenSaveArchive(RestoreSaveSlot)) {
+		Trace("bot: restore hero: slot 9 has no save, keeping the new hero");
+		return;
+	}
+	// The new world decides where the hero stands and what floor she is on; only the character
+	// data comes from the save.
+	const Point position = player.position.tile;
+	const Point future = player.position.future;
+	const uint8_t plrlevel = player.plrlevel;
+	const bool hadSave = gbValidSaveFile;
+	// LoadHeroItems() (inside the call) opens the global save slot, not the one passed in:
+	// point it at the copy so the worn gear and the pack come back with the hero.
+	const uint32_t previousSaveNumber = gSaveNumber;
+	gSaveNumber = RestoreSaveSlot;
+	pfile_read_player_from_save(RestoreSaveSlot, player);
+	// A hero who died is stripped of the worn pieces before the death save is written: the
+	// previous session's save still has them, so an empty body is worth a fallback - but only
+	// when the backup is not a weaker character. The levels matter more than the gear.
+	if (IsUnarmed(player) && OpenSaveArchive(ArmedSaveSlot)) {
+		static Player armed {};
+		const uint32_t previous = gSaveNumber;
+		gSaveNumber = ArmedSaveSlot;
+		pfile_read_player_from_save(ArmedSaveSlot, armed);
+		gSaveNumber = previous;
+		int armedWorn = 0;
+		for (const Item &piece : armed.InvBody)
+			armedWorn += piece.isEmpty() ? 0 : 1;
+		int playerWorn = 0;
+		for (const Item &piece : player.InvBody)
+			playerWorn += piece.isEmpty() ? 0 : 1;
+		if (!IsUnarmed(armed) && armedWorn > playerWorn && armed.getCharacterLevel() >= player.getCharacterLevel() && (armed._pHitPoints >> 6) > 0) {
+			TraceFmt("bot: the death save has no gear, taking the armed copy (level %d)", armed.getCharacterLevel());
+			gSaveNumber = ArmedSaveSlot;
+			pfile_read_player_from_save(ArmedSaveSlot, player);
+			gSaveNumber = previous;
+		}
+	}
+	if (IsUnarmed(player) && OpenSaveArchive(BackupSaveSlot)) {
+		static Player backup {};
+		gSaveNumber = BackupSaveSlot;
+		pfile_read_player_from_save(BackupSaveSlot, backup);
+		if (backup.getCharacterLevel() >= player.getCharacterLevel() && (backup._pHitPoints >> 6) > 0) {
+			Trace("bot: the death save has no gear, taking the backup save instead");
+			pfile_read_player_from_save(BackupSaveSlot, player);
+		} else {
+			Trace("bot: the death save has no gear, but the backup is weaker; keeping this hero");
+		}
+	}
+	gSaveNumber = previousSaveNumber;
+	gbValidSaveFile = hadSave;
+	{
+		int worn = 0;
+		for (const Item &item : player.InvBody)
+			worn += item.isEmpty() ? 0 : 1;
+		int pack = 0;
+		for (int i = 0; i < player._pNumInv; i++)
+			pack += player.InvList[i].isEmpty() ? 0 : 1;
+		int belt = 0;
+		for (const Item &item : player.SpdList)
+			belt += item.isEmpty() ? 0 : 1;
+		TraceFmt("bot: restore read slot %d: worn %d, pack %d, belt %d, gold %d", static_cast<int>(RestoreSaveSlot), worn, pack, belt, player._pGold);
+	}
+	// UnPackPlayer() ran InitPlayer() while the player still carried the *saved* level, so the
+	// engine skipped the animation, light and walk setup (it only runs for a player who is on
+	// the active level). Without it the hero stands at the spawn and every step is refused.
+	// Put the new world's placement back first, then let the engine initialise her properly.
+	player.position.tile = position;
+	player.position.future = future;
+	player.plrlevel = plrlevel;
+	for (bool &visited : player._pLvlVisited)
+		visited = false;
+	for (bool &visited : player._pSLvlVisited)
+		visited = false;
+	InitPlayer(player, true);
+	// UnPackPlayer() starts from a blank player, so plractive is false: ProcessPlayers() then
+	// skips the hero entirely, her animation never ticks and every walk order is ignored -
+	// the "stands at the spawn and does not move" state. A real player is always active.
+	player.plractive = true;
+	player._pLvlChanging = false;
+	player.pLvlLoad = 0;
+	CalcPlrInv(player, true);
+	SetPlrAnims(player);
+	NewPlrAnim(player, player_graphic::Stand, player._pdir);
+	SetPlayerHitPoints(player, player._pMaxHP);
+	player._pMana = player._pMaxMana;
+	player._pManaBase = player._pMaxManaBase;
+	TraceFmt("bot: restored the saved hero into the new game (class %d, level %d, hp %d/%d, gold %d)",
+	    static_cast<int>(player._pClass), player.getCharacterLevel(), player._pHitPoints, player._pMaxHP, player._pGold);
+}
+
 } // namespace devilution::bot

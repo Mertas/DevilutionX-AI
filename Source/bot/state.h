@@ -247,6 +247,22 @@ extern int grindFloor;
 
 extern int grindHeroLevel;
 
+constexpr int HealRetryTicks = 3000;
+
+constexpr int RestockRetryTicks = 6000;
+
+constexpr int LevelLimit = 12000;
+
+constexpr int DescentHoldLimit = 900;
+
+constexpr int ExploreStallTicks = 4000;
+
+extern int lastPotionTick;
+
+constexpr int ThreatInterruptRadius = 8;
+
+constexpr int DeathsBeforeNewGame = 3;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

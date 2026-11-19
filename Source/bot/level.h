@@ -29,4 +29,9 @@ void HandleLevelChange(Player *player, Point self);
 
 bool OpenTownPortal(Player &player);
 
+void RestoreHeroFromSave(Player &player);
+
+constexpr uint32_t RestoreSaveSlot = 9;
+constexpr uint32_t BackupSaveSlot = 8;
+
 } // namespace devilution::bot

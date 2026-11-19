@@ -1,4 +1,5 @@
 #include "bot.h"
+#include "bot/tick.h"
 #include "bot/trace.h"
 #include "bot/watchdog.h"
 #include "bot/loot.h"
@@ -86,6 +87,11 @@ using bot::IsEnabled;
 using bot::Trace;
 using bot::TraceFmt;
 using bot::NoteOrder;
+using bot::MaybeGoTown;
+using bot::Tick;
+using bot::OnFirstTick;
+using bot::HandleDeath;
+using bot::RunTestHooks;
 using bot::UpdateMovementWatchdogs;
 using bot::UpdateStuckWatchdogs;
 using bot::BreakStuckAnimations;
@@ -122,6 +128,14 @@ using bot::FindBarrelToSmash;
 using bot::HasWorkLeft;
 using bot::OperateNearbyObject;
 using bot::PickUpNearby;
+using bot::DeathsBeforeNewGame;
+using bot::ThreatInterruptRadius;
+using bot::lastPotionTick;
+using bot::ExploreStallTicks;
+using bot::DescentHoldLimit;
+using bot::LevelLimit;
+using bot::RestockRetryTicks;
+using bot::HealRetryTicks;
 using bot::grindHeroLevel;
 using bot::grindFloor;
 using bot::SaveInterval;
@@ -231,6 +245,8 @@ using bot::pickupIgnoreUntil;
 using bot::pickupNoRoomUntil;
 using bot::SafeToSave;
 using bot::Autosave;
+using bot::BackupSaveSlot;
+using bot::RestoreSaveSlot;
 using bot::OpenTownPortal;
 using bot::GoTown;
 using bot::CheckPendingLevelChange;
@@ -425,7 +441,6 @@ using bot::SmithWouldBuy;
 /** @brief How far the bot is willing to walk to reach a monster. */
 
 /** @brief A monster this close breaks whatever route the hero is walking. */
-constexpr int ThreatInterruptRadius = 8;
 
 /** @brief Ticks without movement before the current target is considered blocked. */
 
@@ -436,7 +451,6 @@ constexpr int ThreatInterruptRadius = 8;
  * ticks/s) this is about five minutes, enough for a full sweep plus the fights on the way;
  * the old seventy-two seconds cut most floors in half.
  */
-constexpr int LevelLimit = 12000;
 
 /** @brief Deepest Diablo level; below it the bot keeps going down, at it the dungeon wraps. */
 /** @brief Depth this run is aiming for: normal mode stops here, goes home and idles. */
@@ -875,13 +889,10 @@ bool RouteTo(Player &player, Point goal)
  * bot has to know the number instead of walking to Cain and meeting "not enough gold".
  */
 /** @brief Save slot the launcher copies the dying hero's file to before a new game. */
-constexpr uint32_t RestoreSaveSlot = 9;
 /** @brief The supervisor's rolling copy of the last good save, used when slot 9 is stripped. */
-constexpr uint32_t BackupSaveSlot = 8;
 /** @brief Clean save written while the hero still wears the gear, for the restore path. */
 /** @brief Ticks between automatic saves (about a minute of play at 20 fps). */
 /** @brief Deaths in a row before the hero drops the save and starts over. */
-constexpr int DeathsBeforeNewGame = 3;
 
 /** @brief The floor the bot should return to after a town break. */
 
@@ -915,7 +926,6 @@ std::array<bool, MaxDungeonLevel + 1> upStairKnown {};
 
 
 /// Tick of the last belt potion drunk in the field, so the hero does not gulp the whole belt.
-int lastPotionTick = -100000;
 
 
 
@@ -1039,10 +1049,7 @@ bool DropSurplusPotions(Player &player)
 /** @brief How long one shop visit may take before the bot gives up and walks away. */
 /** @brief Pause after a counter was abandoned, so the same visit is not restarted at once. */
 /** @brief Ticks before a failed heal trip may be repeated. */
-constexpr int HealRetryTicks = 3000;
-constexpr int RestockRetryTicks = 6000; // a failed restock trip is retried once the floor has had time to pay for it
 constexpr int RestockGold = 250;        // below this the counters cannot help, so the trip is pointless
-constexpr int ExploreStallTicks = 4000; // a floor that has found no new tile for this long is done
 
 
 
@@ -1122,7 +1129,6 @@ bool RememberedStair(bool toTown, Point &stair)
 }
 
 /** @brief How long a monster that never actually closes in may hold the stairs. */
-constexpr int DescentHoldLimit = 900;
 
 /** @brief How long the bot keeps trying to reach the stairs before it forces the level change. */
 
@@ -1993,360 +1999,11 @@ bool PathTo(Player &player, Point target, bool endspace)
 
 // ===== Tick phases =====
 
-/** @brief Run the DEVX_BOT_TEST* / DEVX_BOT_QUICK debug hooks and report whether the tick is over. */
-bool RunTestHooks(Player *player)
-{
-	if (const char *quickLimit = std::getenv("DEVX_BOT_QUICK"); quickLimit != nullptr && ticks >= std::atoi(quickLimit))
-			FinishDemo("quick run");
-		// Test hook: drop the hero to a fifth of her health at a given tick, to exercise the
-		// hurt -> town -> Pepin path without waiting for a dungeon to grind her down.
-		static bool testHurtFired = false;
-		if (const char *hurtAt = std::getenv("DEVX_BOT_TESTHURT"); hurtAt != nullptr && !testHurtFired && ticks >= std::atoi(hurtAt)) {
-			testHurtFired = true;
-			player->_pHitPoints = std::max(1, player->_pMaxHP / 5);
-			// The engine recomputes _pHitPoints from the base pair every tick, so hurting only
-			// the visible value heals itself: drop the base too.
-			player->_pHPBase = std::max(1, player->_pMaxHPBase / 5);
-			TraceFmt("bot: test hurt, hp %d of %d", player->_pHitPoints, player->_pMaxHP);
-		}
-		// Test hook: run the brand-new-game path at a given tick, without needing three deaths.
-		static bool testFreshFired = false;
-		if (const char *freshAt = std::getenv("DEVX_BOT_TESTFRESH"); freshAt != nullptr && !testFreshFired && ticks >= std::atoi(freshAt)) {
-			testFreshFired = true;
-			StartFreshGame(*player);
-			return true;
-		}
-		// Test hook: force a death at a given tick to exercise the endless respawn path.
-		static bool testDeathFired = false;
-		if (const char *killAt = std::getenv("DEVX_BOT_TESTDEATH"); killAt != nullptr && !testDeathFired && ticks >= std::atoi(killAt) && player->_pmode != PM_DEATH) {
-			testDeathFired = true;
-			StartPlayerKill(*player, DeathReason::MonsterOrTrap);
-		}
-		// Test hook: put a better copy of the body armour into the pack, so the "wear it instead
-		// of the worn piece" swap (which needs the chest slot occupied) can be exercised without
-		// waiting for a lucky drop.
-		static bool testGearFired = false;
-		if (const char *gearAt = std::getenv("DEVX_BOT_TESTGEAR"); gearAt != nullptr && !testGearFired && ticks >= std::atoi(gearAt)
-		    && !player->InvBody[INVLOC_CHEST].isEmpty()) {
-			Item better = player->InvBody[INVLOC_CHEST];
-			better._iIvalue += 1000;
-			if (AutoPlaceItemInInventory(*player, better)) {
-				testGearFired = true;
-				TraceFmt("bot: test gear, a better body armour (value %d) was put in the pack", better._iIvalue);
-			}
-		}
-		// Test hook: hand the hero a scroll of town portal, so scroll casting can be exercised
-		// without waiting for one to drop.
-		static bool testScrollFired = false;
-		if (const char *scrollAt = std::getenv("DEVX_BOT_TESTSCROLL"); scrollAt != nullptr && !testScrollFired && ticks >= std::atoi(scrollAt)) {
-			Item scroll;
-			scroll._iSeed = AdvanceRndSeed();
-			SetRndSeed(scroll._iSeed);
-			GetItemAttrs(scroll, IDI_PORTAL, 1);
-			scroll._iIdentified = true;
-			scroll._iCreateInfo = 1;
-			if (AutoPlaceItemInInventory(*player, scroll)) {
-				testScrollFired = true;
-				Trace("bot: test scroll of town portal put in the pack");
-			}
-		}
-		// Test hook: order a trip to town at a given tick, so the town-portal path is exercised
-		// without waiting for a hero who is hurt with an empty belt.
-		static bool testTownFired = false;
-		if (const char *townAt = std::getenv("DEVX_BOT_TESTTOWN"); townAt != nullptr && !testTownFired && currlevel >= 1 && ticks >= std::atoi(townAt)) {
-			testTownFired = true;
-			Trace("bot: test town order");
-			GoTown(*player, "test");
-		}
-		// Test hook: grant stat points at a given tick, so the level-up allocation can be
-		// exercised without grinding a level first.
-		static bool testStatsFired = false;
-		if (const char *statsAt = std::getenv("DEVX_BOT_TESTSTATS"); statsAt != nullptr && !testStatsFired && ticks >= std::atoi(statsAt)) {
-			testStatsFired = true;
-			player->_pStatPts += 10;
-			TraceFmt("bot: test stats, %d stat point(s) granted", player->_pStatPts);
-		}
-		// Test hook: a staff in the pack, so the "sell it at Adria" errand can be exercised.
-	static bool testStaffFired = false;
-	if (const char *staffAt = std::getenv("DEVX_BOT_TESTSTAFF"); staffAt != nullptr && !testStaffFired && ticks >= std::atoi(staffAt)) {
-		testStaffFired = true;
-		Item staff;
-		staff._iSeed = AdvanceRndSeed();
-		SetRndSeed(staff._iSeed);
-		GetItemAttrs(staff, IDI_SHORTSTAFF, 1);
-		staff._iIdentified = true;
-		staff._iCreateInfo = 1;
-		if (AutoPlaceItemInInventory(*player, staff))
-			Trace("bot: test staff put in the pack");
-	}
-	// Test hook: an unidentified magic item in the pack and a purse one gold short of Cain's
-	// fee, so the "save for the identification instead of shopping" path can be exercised.
-	static bool testIdFired = false;
-	if (const char *idAt = std::getenv("DEVX_BOT_TESTID"); idAt != nullptr && !testIdFired && ticks >= std::atoi(idAt)) {
-		testIdFired = true;
-		Item unknown;
-		unknown._iSeed = AdvanceRndSeed();
-		SetRndSeed(unknown._iSeed);
-		GetItemAttrs(unknown, IDI_WARRCLUB, 1);
-		unknown._iMagical = ITEM_QUALITY_MAGIC;
-		unknown._iIdentified = false;
-		unknown._iIvalue = 200;
-		if (AutoPlaceItemInInventory(*player, unknown))
-			Trace("bot: test identify, an unidentified magic item was put in the pack");
-		player->_pGold = IdentifyCost - 1;
-		TraceFmt("bot: test identify, purse set to %d, one identification costs %d", player->_pGold, IdentifyCost);
-	}
-	// Test hook: put mana flasks on the belt, so the "sell all mana at Adria" errand can be
-	// exercised without waiting for the hero to pick one up.
-	static bool testManaFired = false;
-	if (const char *manaAt = std::getenv("DEVX_BOT_TESTMANA"); manaAt != nullptr && !testManaFired && ticks >= std::atoi(manaAt)) {
-		testManaFired = true;
-		int placed = 0;
-		for (const _item_indexes miscId : { IDI_MANA, IDI_FULLMANA }) {
-			Item flask;
-			flask._iSeed = AdvanceRndSeed();
-			SetRndSeed(flask._iSeed);
-			GetItemAttrs(flask, miscId, 1);
-			flask._iIdentified = true;
-			flask._iCreateInfo = 1;
-			if (AutoPlaceItemInBelt(*player, flask, true))
-				placed++;
-		}
-		TraceFmt("bot: test mana, %d flask(s) placed on the belt", placed);
-	}
-	// Test hook: put gold in the purse, so the stash deposit (gold above the reserve) can be
-		// exercised without a long shopping run.
-		static bool testGoldFired = false;
-		if (const char *goldAt = std::getenv("DEVX_BOT_TESTGOLD"); goldAt != nullptr && !testGoldFired && ticks >= std::atoi(goldAt)) {
-			Item gold {};
-			gold._itype = ItemType::Gold;
-			gold._ivalue = 3000;
-			if (GoldAutoPlace(*player, gold)) {
-				testGoldFired = true;
-				player->_pGold = CalculateGold(*player);
-				TraceFmt("bot: test gold, purse %d", player->_pGold);
-			}
-		}
 
-		return false;
-}
-
-/** @brief React on the death frame: reload the checkpoint, or hand the new game to the launcher. */
-bool HandleDeath(Player *player)
-{
-	if (player->_pmode == PM_DEATH) {
-		deaths++;
-		if (NormalMode()) {
-			// Normal mode: a death means load the save. DoDeath must never reach
-			// MyPlayerIsDead/gamemenu_on(), so the hero stands up for the one frame it
-			// takes to reload; the real state then comes from the save file.
-			deathStreak++;
-			deathLevel = currlevel;
-			if (deathStreak >= DeathsBeforeNewGame - 1 && currlevel >= 2) {
-				grindFloor = currlevel - 1;
-				grindHeroLevel = player->getCharacterLevel();
-				TraceFmt("bot: %d death(s) on level %d; farming level %d until hero level %d", deathStreak, currlevel, grindFloor, grindHeroLevel + 1);
-			}
-			char deathLine[160];
-			std::snprintf(deathLine, sizeof(deathLine), "bot: died on level %d (streak %d, deaths %d, tick %d)", currlevel, deathStreak, deaths, ticks);
-			Trace(deathLine);
-			player->_pmode = PM_STAND;
-			MyPlayerIsDead = false;
-			player->Stop();
-			player->destAction = ACTION_NONE;
-			// A load rebuilds the monsters: every index remembered from before the death now
-			// points at another monster (or at nothing). Stale indices were the source of the
-			// "swinging at empty floor with no monsters nearby" after a death.
-			swingTarget = -1;
-			attackedMonster = -1;
-			chaseTarget = -1;
-			chaseProgressMonster = -1;
-			loopMonster = -1;
-			monsterIgnoreUntil.fill(0);
-			monsterUnhittableUntil.fill(0);
-			pickupTarget = -1;
-			pickupIgnored = -1;
-			containerIgnored = { -1, -1 };
-			airWatchBase = swingsIntoAir;
-			airWatchTick = ticks;
-			// A reload walks the same hero into the same trap: the same death then repeats for
-			// ever. Every death now hands the job to the launcher (exit 11), which starts a
-			// new game with this character - fresh world, same level, stats, pack and gold.
-			Trace("bot: died, starting a new game with the same hero");
-			SetPlayerHitPoints(*player, player->_pMaxHP);
-			player->_pMana = player->_pMaxMana;
-			player->_pManaBase = player->_pMaxManaBase;
-			Autosave(true);
-			std::fflush(nullptr);
-			std::_Exit(11);
-			return true;
-		}
-		// Endless mode: instead of a single-player game over, put the hero back on their
-		// feet. Reacting on the first death frame keeps DoDeath from ever reaching
-		// MyPlayerIsDead/gamemenu_on(), which would pause the whole game.
-		SetPlayerHitPoints(*player, player->_pMaxHP);
-		player->_pMana = player->_pMaxMana;
-		player->_pInvincible = false;
-		player->_pBlockFlag = true;
-		player->_pmode = PM_STAND;
-		MyPlayerIsDead = false;
-		NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
-		player->Stop();
-		player->destAction = ACTION_NONE;
-			char deathLine[128];
-		std::snprintf(deathLine, sizeof(deathLine), "bot: died on level %d, resurrecting (deaths=%d, ticks=%d)", currlevel, deaths, ticks);
-		Trace(deathLine);
-		return true;
-	}
-
-	return false;
-}
 
 
 
 /** @brief First tick of a run: load the learned strategy and write the opening checkpoint. */
-/**
- * @brief Put the saved hero back into a freshly built new game.
- *
- * Reloading the checkpoint after a death walks the same hero into the same trap, and the same
- * death repeats for ever. The launcher therefore starts a new game (fresh world) with the hero
- * file copied to slot RestoreSaveSlot, and this swaps that character into the new game: same
- * level, stats, pack and gold, but new monsters and a rebuilt dungeon.
- */
-void RestoreHeroFromSave(Player &player)
-{
-	if (!OpenSaveArchive(RestoreSaveSlot)) {
-		Trace("bot: restore hero: slot 9 has no save, keeping the new hero");
-		return;
-	}
-	// The new world decides where the hero stands and what floor she is on; only the character
-	// data comes from the save.
-	const Point position = player.position.tile;
-	const Point future = player.position.future;
-	const uint8_t plrlevel = player.plrlevel;
-	const bool hadSave = gbValidSaveFile;
-	// LoadHeroItems() (inside the call) opens the global save slot, not the one passed in:
-	// point it at the copy so the worn gear and the pack come back with the hero.
-	const uint32_t previousSaveNumber = gSaveNumber;
-	gSaveNumber = RestoreSaveSlot;
-	pfile_read_player_from_save(RestoreSaveSlot, player);
-	// A hero who died is stripped of the worn pieces before the death save is written: the
-	// previous session's save still has them, so an empty body is worth a fallback - but only
-	// when the backup is not a weaker character. The levels matter more than the gear.
-	if (IsUnarmed(player) && OpenSaveArchive(ArmedSaveSlot)) {
-		static Player armed {};
-		const uint32_t previous = gSaveNumber;
-		gSaveNumber = ArmedSaveSlot;
-		pfile_read_player_from_save(ArmedSaveSlot, armed);
-		gSaveNumber = previous;
-		int armedWorn = 0;
-		for (const Item &piece : armed.InvBody)
-			armedWorn += piece.isEmpty() ? 0 : 1;
-		int playerWorn = 0;
-		for (const Item &piece : player.InvBody)
-			playerWorn += piece.isEmpty() ? 0 : 1;
-		if (!IsUnarmed(armed) && armedWorn > playerWorn && armed.getCharacterLevel() >= player.getCharacterLevel() && (armed._pHitPoints >> 6) > 0) {
-			TraceFmt("bot: the death save has no gear, taking the armed copy (level %d)", armed.getCharacterLevel());
-			gSaveNumber = ArmedSaveSlot;
-			pfile_read_player_from_save(ArmedSaveSlot, player);
-			gSaveNumber = previous;
-		}
-	}
-	if (IsUnarmed(player) && OpenSaveArchive(BackupSaveSlot)) {
-		static Player backup {};
-		gSaveNumber = BackupSaveSlot;
-		pfile_read_player_from_save(BackupSaveSlot, backup);
-		if (backup.getCharacterLevel() >= player.getCharacterLevel() && (backup._pHitPoints >> 6) > 0) {
-			Trace("bot: the death save has no gear, taking the backup save instead");
-			pfile_read_player_from_save(BackupSaveSlot, player);
-		} else {
-			Trace("bot: the death save has no gear, but the backup is weaker; keeping this hero");
-		}
-	}
-	gSaveNumber = previousSaveNumber;
-	gbValidSaveFile = hadSave;
-	{
-		int worn = 0;
-		for (const Item &item : player.InvBody)
-			worn += item.isEmpty() ? 0 : 1;
-		int pack = 0;
-		for (int i = 0; i < player._pNumInv; i++)
-			pack += player.InvList[i].isEmpty() ? 0 : 1;
-		int belt = 0;
-		for (const Item &item : player.SpdList)
-			belt += item.isEmpty() ? 0 : 1;
-		TraceFmt("bot: restore read slot %d: worn %d, pack %d, belt %d, gold %d", static_cast<int>(RestoreSaveSlot), worn, pack, belt, player._pGold);
-	}
-	// UnPackPlayer() ran InitPlayer() while the player still carried the *saved* level, so the
-	// engine skipped the animation, light and walk setup (it only runs for a player who is on
-	// the active level). Without it the hero stands at the spawn and every step is refused.
-	// Put the new world's placement back first, then let the engine initialise her properly.
-	player.position.tile = position;
-	player.position.future = future;
-	player.plrlevel = plrlevel;
-	for (bool &visited : player._pLvlVisited)
-		visited = false;
-	for (bool &visited : player._pSLvlVisited)
-		visited = false;
-	InitPlayer(player, true);
-	// UnPackPlayer() starts from a blank player, so plractive is false: ProcessPlayers() then
-	// skips the hero entirely, her animation never ticks and every walk order is ignored -
-	// the "stands at the spawn and does not move" state. A real player is always active.
-	player.plractive = true;
-	player._pLvlChanging = false;
-	player.pLvlLoad = 0;
-	CalcPlrInv(player, true);
-	SetPlrAnims(player);
-	NewPlrAnim(player, player_graphic::Stand, player._pdir);
-	SetPlayerHitPoints(player, player._pMaxHP);
-	player._pMana = player._pMaxMana;
-	player._pManaBase = player._pMaxManaBase;
-	TraceFmt("bot: restored the saved hero into the new game (class %d, level %d, hp %d/%d, gold %d)",
-	    static_cast<int>(player._pClass), player.getCharacterLevel(), player._pHitPoints, player._pMaxHP, player._pGold);
-}
-void OnFirstTick(Player *player)
-{
-	if (ticks == 1) {
-		if (std::getenv("DEVX_BOT_RESTORE_HERO") != nullptr) {
-			RestoreHeroFromSave(*player);
-		} else if (NormalMode()) {
-			// Safety net: slot 0 is what the game loaded, but a death copies the hero to slot 9
-			// before the next start and a restart that beats the first autosave leaves a fresh
-			// hero in slot 0. Losing a levelled character to a stale save is not acceptable, so
-			// the stronger of the two is played.
-			static Player saved {};
-			if (OpenSaveArchive(RestoreSaveSlot)) {
-				const uint32_t previous = gSaveNumber;
-				gSaveNumber = RestoreSaveSlot;
-				pfile_read_player_from_save(RestoreSaveSlot, saved);
-				gSaveNumber = previous;
-				if (saved.getCharacterLevel() > player->getCharacterLevel() && (saved._pHitPoints >> 6) > 0) {
-					TraceFmt("bot: slot %d holds a stronger hero (level %d, %u xp) than the loaded one (level %d, %u xp), taking it",
-					    static_cast<int>(RestoreSaveSlot), saved.getCharacterLevel(), static_cast<unsigned>(saved._pExperience),
-					    player->getCharacterLevel(), static_cast<unsigned>(player->_pExperience));
-					RestoreHeroFromSave(*player);
-				}
-			}
-		}
-		LoadMemory();
-		currentArm = ChooseArm(currlevel);
-		ResetEpoch(*player);
-		char line[192];
-		std::snprintf(line, sizeof(line), "bot: first tick, class=%d stats str=%d mag=%d dex=%d vit=%d points=%d strategy=%d epochs=%d",
-		    static_cast<int>(player->_pClass), player->_pStrength, player->_pMagic, player->_pDexterity, player->_pVitality,
-		    player->_pStatPts, currentArm, epochsScored);
-		Trace(line);
-		// Normal mode: keep a checkpoint from the very first tick. Without one a death in the
-		// first minute had nothing to load and the hero was patched up where he stood.
-		if (NormalMode()) {
-			lastSaveTick = ticks;
-			// Saving on the first tick of a freshly built new game crashes the engine (the
-			// first frame has not been drawn yet). The periodic checkpoint a minute later is
-			// enough, and a death writes its own save before exiting.
-			if (std::getenv("DEVX_BOT_RESTORE_HERO") == nullptr)
-				Autosave(true);
-		}
-	}}
 
 
 
@@ -2357,419 +2014,11 @@ void OnFirstTick(Player *player)
 
 
 
-/** @brief Decide whether the pack, the wounds or the sweep earn a walk to town, and start it. */
-bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
-{
-	// A trip home does not need a finished floor: a hurt hero or a full pack is worth the walk
-	// up even mid-floor, and the visit ends by walking back down to this same floor.
-	// A mend that just failed to reach Pepin must not repeat instantly, or the hero bounces
-	// between the stairs and the counter for ever instead of fighting.
-	const bool healTrip = lowHealth && CountBeltPotions(*player) == 0
-	    && (healFailedTick < 0 || ticks - healFailedTick > HealRetryTicks);
-	// A trip home has to earn itself: an empty belt, a pack too full to pick anything up, or
-	// loot worth selling from a floor that is already swept.
-	// An empty belt alone is not worth a walk home: without gold no counter can fill it, and
-	// the trip itself cleared townPotionsDone, so the hero bounced town -> stairs -> town for
-	// ever. The trip needs money, and a trip that came back empty-handed buys silence for a while.
-	const bool restockCooldown = restockFailedTick < 0 || ticks - restockFailedTick > RestockRetryTicks;
-	// An empty belt alone is no longer a ticket home: the hero used to leave an un-swept floor
-	// for a restock that the town could not fill, then walk straight back down and ask again
-	// (49 trips and 102 level changes in one run). The belt is filled as part of the trip that
-	// ends a swept floor; a full pack still earns a walk out at any moment.
-	// A walk out for pack space only earns itself when something in the pack can be sold:
-	// without junk the smith has nothing to buy and the hero came back with the same pack,
-	// left again on the next "no room", and bounced town <-> dungeon eight times in a row.
-	// The walk home also has to pay for itself: one rusty sword worth five gold is not worth
-	// crossing Tristram, while a pack with a real load of loot is. A genuinely full pack
-	// still goes home at once, whatever the loot is worth.
-	const int junkValue = JunkValue(*player);
-	const bool hasJunk = junkValue > 0;
-	const bool packNeedsTrip = player->_pNumInv >= 32 ? hasJunk : (packFull && junkValue >= 50);
-	// "The pack is nearly full" is about free cells, not item count: forty small items and a
-	// two-by-three suit of armour are not the same thing. With fewer than a handful of free
-	// cells the hero goes to town to sell, identify and stash, even when nothing has failed
-	// to fit yet - that was the missing trigger behind "inventory almost full, still diving".
-	const int freeCells = FreeInventoryCells(*player);
-	const bool packCrowded = freeCells <= 2;
-	const bool crowdedTrip = packCrowded && restockCooldown;
-	const bool restock = restockCooldown && !townSoldOut && packNeedsTrip && floorDone;
-	const bool worthlessFloor = !IsUnarmed(*player) && player->getCharacterLevel() >= static_cast<int>(currlevel) + 6;
-	const bool sellTrip = floorDone && !townSoldOut && hasJunk && freeCells <= 8 && !worthlessFloor;
-	const bool clearedTrip = swept && sweptTripLevel != currlevel && !worthlessFloor;
-	// A better piece just went on: the old one is in the pack and the smith should buy it.
-	// Only after the floor is finished: a mid-floor walk home reloads the level, so the whole
-	// sweep starts over for the price of one old sword.
-	const bool gearTrip = gearSaleWanted && hasJunk && (swept || floorDone);
-	// On the way back from town the floor was just reloaded and skipSweepAfterTown is set, so
-	// floorDone is true before a single tile is seen. Selling its loot now sends the hero home
-	// again, and the trip back reloads the floor again: a town <-> dungeon loop that never
-	// descends. Only survival reasons may interrupt the walk to the stairs.
-	if (skipSweepAfterTown && !healTrip && !crowdedTrip)
-		return false;
-	// The floor budget keeps the hero from leaving for trivial reasons in its second half, but
-	// a full pack always earns the walk home: with no room he can neither loot nor fight on.
-	if (levelTicks > LevelLimit / 2 && !healTrip && !packNeedsTrip && !crowdedTrip)
-		return false;
-	if (NormalMode() && !wantTown && !wantDescend && (clearedTrip || sellTrip || healTrip || restock || crowdedTrip || gearTrip)) {
-		if (IsBusy(*player))
-			player->Stop();
-		Autosave();
-		if (clearedTrip)
-			sweptTripLevel = currlevel;
-		// Remember whether this trip leaves a finished floor behind: only then is skipping the
-		// sweep on the way back right. A mid-floor trip (pack, hurt) must resume the sweep.
-		townLeaveSwept = swept || floorDone;
-		GoTown(*player, gearTrip ? "old gear to sell" : (sellTrip ? "loot to sell" : (clearedTrip ? "floor cleared" : (healTrip ? "hurt" : (restock ? "needs restocking" : "pack nearly full")))));
-		return true;
-	}
-	return false;
-}
 
 
 
 
 
-/**
- * @brief One tick of the bot: the whole decision pipeline, once per game frame.
- *
- * The phases run in a fixed order and the first one that takes an order ends the tick with an
- * early return. Read it top to bottom as a checklist: safety nets, bookkeeping, town, combat,
- * then the floor sweep.
- *
- * A pending destAction is never cleared here just because the hero stands: the engine
- * processes the action in game_loop (CheckNewPath) after this tick, and clearing it ate the
- * orders issued while a step was finishing (the hero "searched" the same chest forever).
- * UpdateStuckWatchdogs() clears only orders that really hang.
- */
-void Tick()
-{
-	if (!IsEnabled())
-		return;
-	if (demoFinished)
-		return;
-
-	Player *player = MyPlayer;
-	if (player == nullptr)
-		return;
-	orderKind = "idle";
-	orderAt = { -1, -1 };
-	heartbeat++;
-	TraceHeartbeat(*player);
-	// Periodic perception and plan dumps. They are the "what does it see / what does it
-	// think" lines that make a stuck run diagnosable afterwards.
-	if (ticks % 100 == 0)
-		TracePerception(*player);
-	if (ticks % 300 == 0)
-		TraceWork(*player);
-	if (RunTestHooks(player))
-		return;
-	if (HandleDeath(player))
-		return;
-
-	// A level change parks the hero in PM_NEWLVL with _pLevel already aimed at the new
-	// floor. If the engine never services the request the hero stays "not on the active
-	// level" for good: tick stops, every counter freezes and the screen keeps showing an
-	// empty black room. Watchdog it on the heartbeat, which keeps counting regardless.
-	if (CheckPendingLevelChange(player))
-		return;
-
-	stallNewLvlHeartbeat = 0;
-
-	ticks++;
-	// Snapshot the engine's active-monster list once per tick: stale entries (saved corpses,
-	// removed monsters) must not be targeted, counted as alive or chased.
-	activeMonsterFlag.fill(false);
-	for (size_t activeIndex = 0; activeIndex < ActiveMonsterCount; activeIndex++)
-		activeMonsterFlag[ActiveMonsters[activeIndex]] = true;
-	if (ticks % 600 == 0)
-		DumpAutomap(*player);
-	// Keep the Butcher's and Leoric's tiles out of the route until the hero is level 10.
-	if (ticks % 100 == 0 && player->getCharacterLevel() < 10) {
-		for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-			if (!activeMonsterFlag[i] || IsMonsterDead(Monsters[i]) || !IsForbiddenUnique(Monsters[i]))
-				continue;
-			MarkBlocked(Monsters[i].position.tile);
-		}
-	}
-	UpdateSwingVerdict();
-	OnFirstTick(player);
-
-	const Point self = player->position.tile;
-	UpdateMovementWatchdogs(player, self);
-	UpdateStuckWatchdogs(player, self);
-	HandleLevelChange(player, self);
-	UpdateHeroUpkeep(player, self);
-	BreakStuckAnimations(player, self);
-	NormalModeUpkeep(player);
-	// Get off the stair tile immediately: standing on it re-arms the level trigger,
-	// so the engine ping-pongs the player between two floors.
-	if (stairsGuard > 0) {
-		stairsGuard--;
-		if (!IsBusy(*player))
-			WanderStep(*player);
-		return;
-	}
-
-	// A looping bot has to leave the spot before it can think straight: every errand would
-	// just walk it back to the same two tiles. Follow the wall out of the trap.
-	if (ticks < circlingUntilTick) {
-		if (!IsBusy(*player) && !WallFollowStep(*player) && !StepAway(*player, circlingPosition))
-			WanderStep(*player);
-		return;
-	}
-
-	// A pending walk to the stairs is serviced before any clearing logic: otherwise the
-	// order would sit unnoticed while the bot keeps fighting or saving.
-	if (StairErrand(*player)) {
-		NoteOrder("stairs");
-		return;
-	}
-
-	// Endless clearing: once nothing on the level is still alive the bot takes the stairs
-	// down; the timers are only a fallback for levels it cannot finish (stragglers behind
-	// walls, unreachable pockets).
-	int liveMonsters = 0;
-	for (const Monster &monster : Monsters) {
-		if (!IsMonsterDead(monster))
-			liveMonsters++;
-	}
-	// Field healing: a belt potion is worth more than a two-level walk back to town.
-	// Without this the hero ran to Pepin from the second floor every time she dropped
-	// under half health, climbed back down, and was hurt again a minute later.
-	if (NormalMode() && CountBeltPotions(*player) > 0 && player->_pHitPoints * 10 < player->_pMaxHP * 6
-	    && ticks - lastPotionTick > 120) {
-		if (DrinkHealPotion(*player)) {
-			lastPotionTick = ticks;
-			NoteOrder("potion");
-			return;
-		}
-	}
-	const bool lowHealth = player->_pHitPoints * 2 < player->_pMaxHP;
-	// A quiet floor is not a finished floor: as long as a frontier or a shut door is
-	// left, the bot keeps walking instead of running to town and straight back down.
-	const bool moreToExplore = HasWorkLeft(*player);
-	// Never take the stairs while something is still on the hero's heels: monsters used to
-	// chase her all the way down the steps. The level counts as finished only when nothing
-	// alive is within reach of the staircase dash.
-	const int chasers = NearbyMonsters(*player, 12);
-	// A monster that never closes in must not pin the hero to the floor for the whole run:
-	// sleepers behind a wall sit inside this radius forever, and the bot used to shuffle one
-	// tile on and off the staircase waiting for them to arrive.
-	if (chasers > 0) {
-		if (descentHeldSince < 0)
-			descentHeldSince = ticks;
-	} else {
-		descentHeldSince = -1;
-	}
-	const bool holdExpired = descentHeldSince >= 0 && ticks - descentHeldSince > DescentHoldLimit;
-	if (holdExpired && !holdReported) {
-		holdReported = true;
-		TraceFmt("bot: %d monsters never made contact for %d ticks, taking the stairs anyway", chasers, DescentHoldLimit);
-	}
-	if (chasers == 0)
-		holdReported = false;
-	// A floor is finished only when it is truly swept: nothing left to walk to and nothing
-	// left to pick up. A quiet timer or a low health bar used to stand in for coverage, so the
-	// hero dove to the next level with two thirds of the map unseen and loot in the rooms.
-	const bool swept = !moreToExplore && !LootLeft(*player);
-	if (swept && sweptSince < 0)
-		sweptSince = ticks;
-	else if (!swept)
-		sweptSince = -1;
-	// Clearing the monsters is not the same as finishing the floor: the hero used to dive
-	// the moment the last one fell, with rooms unseen and loot still lying in them. The
-	// stairs wait for the sweep; only a floor that has stopped yielding new tiles may be
-	// abandoned, and a monster that keeps its distance may delay the stairs but never
-	// abbreviate the floor.
-	// The floor timer is a stuck-detector, not a schedule: as long as the hero keeps opening
-	// new tiles the sweep is still going somewhere. A floor that has yielded nothing new for
-	// ExploreStallTicks is stuck, and waiting for the old LevelLimit on top of that left the
-	// bot circling a dead floor for another twenty thousand ticks before taking the stairs.
-	const int coveredTiles = VisitedTiles();
-	if (coveredTiles > lastCoveredTiles) {
-		lastCoveredTiles = coveredTiles;
-		lastCoverTick = ticks;
-	}
-	const bool exploreStalled = ticks - lastCoverTick > ExploreStallTicks;
-	if (levelTicks > LevelLimit && !swept && !exploreStalled && ticks % 3000 == 0)
-		TraceFmt("bot: floor over the clock (%d ticks) but still growing, keeping the sweep at %d tiles", levelTicks, coveredTiles);
-	// Known, reachable work (a chest, a bookcase, a barrel) is never abandoned on the stall
-	// timer: the timer only covers ground the bot cannot find. Without this the sweep walked
-	// across already-known ground towards a chest, saw "no new tiles", and dived past it.
-	Point leftoverObject {};
-	Point leftoverStand {};
-	Point leftoverBarrel {};
-	const bool usefulObjectsLeft = FindLootableObject(*player, 200, leftoverObject, leftoverStand)
-	    || FindBarrelToSmash(*player, 200, leftoverBarrel);
-	// A hard cap per floor. The sweep can legitimately take a while, but one floor spent
-	// 1.5 million ticks (eight hours) on a pack it could not finish - the floor timer only
-	// looked at "coverage stopped growing", and a few far barrels kept the fallback off.
-	// After this many ticks the way down matters more than the last barrel.
-	const bool floorOverdue = levelTicks > LevelLimit;
-	if (floorOverdue && ticks % 600 == 0)
-		TraceFmt("bot: floor over the hard cap (%d ticks), taking the stairs with %d monsters and %d useful objects left", levelTicks, liveMonsters, usefulObjectsLeft ? 1 : 0);
-	// "Almost done": every container, sarcophagus, bookcase, barrel and shut door on the
-	// floor is finished and nothing is hunting nearby - only distant monsters and a few
-	// unreachable loose items remain. Searching the last dark corner for them is the
-	// end-of-floor circling the player sees; after a short grace the way down matters more.
-	const bool almostDone = !usefulObjectsLeft && chasers == 0 && levelTicks > 8000;
-	if (almostDone && floorOverdue == false && ticks % 600 == 0)
-		TraceFmt("bot: floor practically done (no containers/barrels left, no hunters), taking the stairs after %d ticks", levelTicks);
-	// Every monster is worth killing: they drop gold and gear even when the kill gives no
-	// experience at all (a high-level hero on a shallow floor).
-	const bool tooShallow = false;
-	if (tooShallow && ticks % 600 == 0)
-		TraceFmt("bot: level %d is far below the hero (level %d), kills are worth nothing here; taking the stairs", currlevel, player->getCharacterLevel());
-	const bool floorDone = floorOverdue || almostDone || tooShallow
-	    || ((skipSweepAfterTown || chasers == 0 || holdExpired)
-	        && (skipSweepAfterTown || swept || (exploreStalled && levelTicks > 12000)));
-	if (skipSweepAfterTown && !floorDone && ticks % 600 == 0)
-		Trace("bot: back from town, skipping the sweep and heading for the stairs");
-	if (swept && !floorDone && ticks % 1800 == 0)
-		TraceFmt("bot: floor swept, %d monsters still alive", liveMonsters);
-	if (!floorDone && chasers > 0 && ticks % 600 == 0)
-		TraceFmt("bot: descent held, %d monsters still hunting nearby", chasers);
-	if (ServeTown(player))
-		return;
-
-	if (MaybeGoTown(player, lowHealth, swept, floorDone))
-		return;
-	if (floorDone) {
-		FinishFloor(player, almostDone);
-		return;
-	}
-
-	// A hurt hero with no potions who is already on the way home does not stop to fight a
-	// crowd: standing in the middle of a pack at 40% health is how the level-2 run died.
-	// The same goes for the walk back down after a town trip, or for a floor over the cap:
-	// the stairs are the goal, and fighting the freshly respawned pack on the way is what
-	// produced the "swings into air" right after the second dungeon entry.
-	const bool hurtEscape = wantTown && player->_pHitPoints * 2 < player->_pMaxHP && CountBeltPotions(*player) == 0;
-	const bool stairEscape = wantDescend && (skipSweepAfterTown || levelTicks > LevelLimit);
-	const bool escapeRun = hurtEscape || stairEscape;
-
-	if (IsBusy(*player)) {
-		if (escapeRun)
-			return;                 // the run home is not interrupted by the pack
-		// The route is still playing out, but the hero keeps her eyes open: a monster within
-		// reach breaks the walk and the combat code below takes over. Mid-swing or mid-menu
-		// the tick is left alone, otherwise every blow would be cancelled by its own check.
-		if (player->_pmode > PM_WALK_SIDEWAYS)
-			return;
-		const int threat = ThreatWithin(*player, ThreatInterruptRadius);
-		// A chase is a walk towards a monster on purpose. Cancelling it every tick cancelled
-		// the very step that closed the distance: with a monster four tiles away the hero
-		// stuttered between two neighbouring tiles for thousands of ticks, never reaching it
-		// and never swinging, while the trace counted a fresh chase order every tick. Only
-		// walks that are *not* aimed at the threat are worth interrupting.
-		if (threat < 0 || threat == attackedMonster)
-			return;
-		player->Stop();
-		std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-	}
-	// Forget a chase whose monster is gone, so a recycled monster slot cannot be mistaken
-	// for "the walk we are already making" by the interrupt test above.
-	if (attackedMonster >= 0 && (IsMonsterDead(Monsters[attackedMonster]) || !activeMonsterFlag[attackedMonster]))
-		attackedMonster = -1;
-	if (ticks % 100 == 0)
-		TraceState(*player, attackedMonster);
-
-	// Learning epoch boundary: score the strategy just used and switch if another looks better.
-	if (!IsBusy(*player) && ticks - epochStartTick >= EpochTicks)
-		ScoreEpoch(*player, "timer");
-	// No strategy takes the stairs early: a floor is left only once it is swept (floorDone).
-	// The arms differ in how boldly they fight and how often they think, not in how soon they
-	// abandon a level.
-
-	// Books teach spell levels and are dead weight otherwise: read them in the field too,
-	// not only on the town stop. Only when nothing is close enough to interrupt.
-	if (!IsBusy(*player) && ThreatWithin(*player, 6) < 0 && ReadBook(*player)) {
-		NoteOrder("read");
-		return;
-	}
-	// A healing scroll is a potion in paper form: use one when the belt has run out.
-	if (player->_pHitPoints * 3 < player->_pMaxHP && CountBeltPotions(*player) == 0
-	    && ticks - lastPotionTick > 120 && CastScrollAt(*player, SpellID::Healing, player->position.tile)) {
-		lastPotionTick = ticks;
-		NoteOrder("heal-scroll");
-		return;
-	}
-
-	// Sip a healing potion before the next swing, not after: the combat branch below returns
-	// early, so the housekeeping sip further down never ran while a monster was in range and
-	// the hero fought all the way to zero at three percent health.
-	if (NormalMode() && player->_pHitPoints * 3 < player->_pMaxHP) {
-		if (DrinkHealPotion(*player))
-			return;
-	}
-	// Nothing left in the belt and the hero is nearly dead: put distance between himself and
-	// the nearest monster instead of trading blows he cannot survive.
-	if (NormalMode() && player->_pHitPoints * 4 < player->_pMaxHP && ThreatWithin(*player, 20) >= 0) {
-		if (FleeStep(*player)) {
-			NoteOrder("flee");
-			return;
-		}
-	}
-
-	// Loot underfoot comes before the next fight: the hero should not leave gold lying a
-	// step away just because some monster three rooms over is still on the target list.
-	// Loot the hero is already standing on is free: take it even with a monster in sight.
-	if (PickUpNearby(*player, 2)) {
-		NoteOrder("pickup-near");
-		return;
-	}
-	// Otherwise reach for loot only when no monster is close enough to break the walk there.
-	// The old 3-tile gate meant nearly every item was skipped: the dungeon almost always has
-	// something on the target list inside that radius.
-	if (ThreatWithin(*player, 9) < 0 && PickUpNearby(*player)) {
-		NoteOrder("pickup-far");
-		return;
-	}
-
-	int targetDistance = 1;
-	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
-	if (StepOffOwnTile(player, self))
-		return;
-	// Badly hurt: back off instead of trading blows - but only while the threat is not
-	// already in melee. Running from an adjacent monster just takes hits without answering
-	// them; the old rule turned "low health and surrounded" into standing still and dying.
-	if (player->_pHitPoints * 3 < player->_pMaxHP && target >= 0 && targetDistance > 1) {
-		if (StepAway(*player, Monsters[target].position.tile))
-			return;
-	}
-
-	if (AttackOrApproach(player, self, target, targetDistance))
-		return;
-
-	// A pending floor change is walked, never teleported: the hero goes to the stairs
-	// herself. Monsters within reach were handled above, so the trip is still safe.
-	if (StairErrand(*player)) {
-		NoteOrder("stairs");
-		return;
-	}
-
-	// No monster in reach: sweep up whatever lies on the floor before moving on. After a town
-	// trip the floor is fresh and the sweep would be a waste: only the stairs matter.
-	if (!skipSweepAfterTown) {
-		if (PickUpNearby(*player)) {
-			NoteOrder("pickup");
-			return;
-		}
-
-		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a detour
-		// before wandering off. This is what makes the sweep actually finish the level.
-		if (OperateNearbyObject(*player)) {
-			NoteOrder("object");
-			return;
-		}
-	}
-
-	// Nothing reachable nearby: keep exploring the level for monsters or stairs.
-	if (currentArm == 1 || ticks % 3 == 0) {
-		NoteOrder("wander");
-		WanderStep(*player);
-	}
-}
 
 bool IsNormalMode()
 {

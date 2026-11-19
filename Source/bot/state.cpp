@@ -173,6 +173,8 @@ int grindFloor = 0;
 
 int grindHeroLevel = 0;
 
+int lastPotionTick = -100000;
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;
