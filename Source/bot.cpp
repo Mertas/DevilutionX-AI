@@ -9,6 +9,7 @@
 #include "bot/level.h"
 #include "bot/move.h"
 #include "bot/objects.h"
+#include "bot/pickup.h"
 #include "bot/state.h"
 #include "bot/gear.h"
 #include "bot/nav.h"
@@ -109,6 +110,16 @@ using bot::FindLootableObject;
 using bot::FindBarrelToSmash;
 using bot::HasWorkLeft;
 using bot::OperateNearbyObject;
+using bot::PickUpNearby;
+using bot::LootLeft;
+using bot::IgnorePickup;
+using bot::pickupTarget;
+using bot::pickupSince;
+using bot::pickupFrom;
+using bot::pickupIgnored;
+using bot::pickupIgnoredAt;
+using bot::pickupIgnoreUntil;
+using bot::pickupNoRoomUntil;
 using bot::SafeToSave;
 using bot::Autosave;
 using bot::ArmedSaveSlot;
@@ -458,10 +469,6 @@ const char *townReason = "";
  */
 Point lastPosition {};
 /** Loot that cannot be reached (behind a wall, under a counter) must not freeze the bot. */
-int pickupTarget = -1;
-int pickupSince = 0;
-Point pickupFrom {};
-int pickupIgnored = -1;
 /**
  * @brief Tile of the pile the bot gave up on.
  *
@@ -469,10 +476,6 @@ int pickupIgnored = -1;
  * different item a tick later. The position keeps the "leave this pile alone" decision
  * attached to the pile itself.
  */
-Point pickupIgnoredAt { -1, -1 };
-int pickupIgnoreUntil = 0;
-constexpr int PickupStuckTicks = 80;
-constexpr int PickupForgetTicks = 900;
 /**
  * @brief Ticks during which no pickup is attempted because the pack cannot take one.
  *
@@ -481,7 +484,6 @@ constexpr int PickupForgetTicks = 900;
  * and re-tried them in a loop ("no room in the pack" twice a second). The condition is the
  * pack, not the pile, so the whole pickup step waits.
  */
-int pickupNoRoomUntil = 0;
 /** @brief True while loot is being left behind for lack of pack space: earns a town trip. */
 /** Door that keeps being operated without opening, and the tile to avoid for a while. */
 /** Container the bot could not reach, and how long to leave it alone. */
@@ -1339,176 +1341,10 @@ constexpr int ExploreStallTicks = 4000; // a floor that has found no new tile fo
  * (potions, upgrades) has no gold behind it.
  */
 /** @brief Reach, in tiles, the sweep is willing to walk for loot. */
-constexpr int PickupReach = 200;
 
 
-/** @brief Leave one pile alone for a while; the slot index it used is worthless on its own. */
-void IgnorePickup(int index, Point at)
-{
-	pickupIgnored = index;
-	pickupIgnoredAt = at;
-	pickupIgnoreUntil = ticks + PickupForgetTicks;
-	pickupTarget = -1;
-}
 
-bool PickUpNearby(Player &player, int reach = PickupReach)
-{
-	// Nothing on this floor fits the pack right now: do not spend ticks walking to piles
-	// that will only be left where they lie. The town trip the flag earns is the cure.
-	if (ticks < pickupNoRoomUntil)
-		return false;
-	const Point self = player.position.tile;
-	int best = -1;
-	// A dungeon room is 8-12 tiles across, so a 7-tile reach left most loot behind: the
-	// hero walked past gold and went to town instead of buying a scroll with it.
-	int bestDistance = reach;
-	for (int i = 0; i < ActiveItemCount; i++) {
-		const int ii = ActiveItems[i];
-		if ((ii == pickupIgnored || Items[ii].position == pickupIgnoredAt) && ticks < pickupIgnoreUntil)
-			continue;
-		const Item &item = Items[ii];
-		if (item.isEmpty())
-			continue;
-		if (dItem[item.position.x][item.position.y] == 0)
-			continue;
-		if (!WantsLootItem(player, item)) {
-			// Luggage nobody will wear or sell: block its tile so the floor sweep does not
-			// wait for it either. It is still picked up if it ever becomes useful, because
-			// this scan does not consult the blocked map.
-			MarkBlocked(item.position);
-			continue;
-		}
-		const int distance = std::abs(item.position.x - self.x) + std::abs(item.position.y - self.y);
-		if (distance < bestDistance) {
-			bestDistance = distance;
-			best = ii;
-		}
-	}
-	if (best < 0)
-		return false;
 
-	// Stick to the pile already chosen. Re-picking the nearest pile every tick made the hero
-	// pace between two piles on opposite sides of the room: each step made the other pile the
-	// nearer one, so "nearest loot" flipped back and forth and neither pile was ever reached.
-	if (pickupTarget >= 0 && pickupTarget != best) {
-		bool keep = false;
-		for (int i = 0; i < ActiveItemCount; i++) {
-			if (ActiveItems[i] != pickupTarget)
-				continue;
-			const Item &held = Items[pickupTarget];
-			const bool ignored = (pickupTarget == pickupIgnored || held.position == pickupIgnoredAt) && ticks < pickupIgnoreUntil;
-			keep = !held.isEmpty() && !ignored && WantsLootItem(player, held);
-			break;
-		}
-		if (keep)
-			best = pickupTarget;
-	}
-	if (best != pickupTarget) {
-		pickupTarget = best;
-		pickupSince = ticks;
-		pickupFrom = self;
-	}
-	// The sticky choice may be farther than the fresh nearest; the arrival test below must
-	// measure the pile actually being walked to.
-	bestDistance = std::abs(Items[best].position.x - self.x) + std::abs(Items[best].position.y - self.y);
-	// A pile behind a wall or under a shop counter would otherwise keep the bot
-	// standing in place forever: it reports "work in progress" on every tick.
-	if (ticks - pickupSince > PickupStuckTicks && self.WalkingDistance(pickupFrom) < 2) {
-		char line[160];
-		std::snprintf(line, sizeof(line), "bot: loot at (%d, %d) unreachable, ignoring it", Items[best].position.x, Items[best].position.y);
-		Trace(line);
-		MarkBlocked(Items[best].position);   // the floor sweep must not wait on it either
-		IgnorePickup(best, Items[best].position);
-		return false;
-	}
-
-	if (bestDistance <= 1) {
-		const Point at = Items[best].position;
-		const int type = static_cast<int>(Items[best]._itype);
-		const bool gold = Items[best]._itype == ItemType::Gold;
-		// Everything but a potion or a scroll has to fit the pack grid as one block. With a
-		// fragmented pack AutoGetItem() cannot place a bow or a suit of armour, the hero says
-		// "I can't carry anymore" and the pile lands back on the same tile; asking first keeps
-		// the speech and the pointless call out of the loop.
-		if (!gold && Items[best]._itype != ItemType::Misc && !CanFitItemInInventory(player, Items[best])) {
-			TraceFmt("bot: no room in the pack for item %d (type %d) at (%d, %d), leaving it", best, type, at.x, at.y);
-			pickupNoRoomUntil = ticks + PickupForgetTicks;
-			packFull = true;
-			IgnorePickup(best, at);
-			return false;
-		}
-		AutoGetItem(player, &Items[best], best);
-		pickupTarget = -1;
-		// AutoGetItem() silently puts an item the hero cannot take back on the floor (a full
-		// pack, gold at the cap). Trusting the call made the bot stand on that tile and order
-		// the same pickup for hundreds of ticks (253 identical "picked up" lines in two
-		// minutes) and, because this branch returns early, the full-pack trip home never ran.
-		if (dItem[at.x][at.y] != 0) {
-			TraceFmt("bot: cannot take item %d (type %d) at (%d, %d), leaving it", best, type, at.x, at.y);
-			pickupNoRoomUntil = ticks + PickupForgetTicks;
-			packFull = true;
-			IgnorePickup(best, at);
-			return false;
-		}
-		townSoldOut = false;                // new loot, so the smith is worth another visit
-		packFull = false;                   // something fitted, so the pack is not the blocker
-		TraceFmt("bot: picked up item %d (type %d) at (%d, %d)", best, type, at.x, at.y);
-		usefulActions++;
-		return true;
-	}
-
-	if (!IsBusy(player)) {
-		wantsMove = true;
-		const Point at = Items[best].position;
-		if (!PathTo(player, at, false)) {
-			MarkBlocked(at);
-			IgnorePickup(best, at);
-			return false;
-		}
-	}
-	return true;
-}
-
-/** @brief True while loot the hero can still walk to is lying on this floor.
- *
- * dItem marks every item placed anywhere on the level, so this sees the pile in a room the
- * hero has not entered yet either. The walk from the hero uses the same rules as the
- * frontier search, so a sword dropped inside a sealed pocket does not keep the hero
- * sweeping for ever, and tiles the pickup logic already gave up on are skipped.
- */
-bool LootLeft(const Player &player)
-{
-	static std::array<int32_t, MAXDUNX * MAXDUNY> seen {};
-	static std::array<Point, MAXDUNX * MAXDUNY> queue {};
-	static int32_t searchId = 0;
-	searchId++;
-
-	const auto index = [](Point p) { return static_cast<size_t>(p.x + p.y * MAXDUNX); };
-	seen[index(player.position.tile)] = searchId;
-	size_t head = 0;
-	size_t tail = 0;
-	queue[tail++] = player.position.tile;
-
-	while (head < tail) {
-		const Point tile = queue[head++];
-		if (!IsBlocked(tile) && dItem[tile.x][tile.y] != 0)
-			return true;
-		for (const Direction dir : AllDirections) {
-			const Point next = tile + dir;
-			if (!InDungeonBounds(next) || seen[index(next)] == searchId)
-				continue;
-			// Loot behind a barrel is reachable: the route smashes the barrel on the way.
-			if (!PosOkPlayer(player, next) && !IsBarrelBlocker(next))
-				continue;
-			if (!devilution::CanStep(tile, next))
-				continue;
-			seen[index(next)] = searchId;
-			if (tail < queue.size())
-				queue[tail++] = next;
-		}
-	}
-	return false;
-}
 
 
 

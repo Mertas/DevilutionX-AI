@@ -168,6 +168,7 @@ set(libdevilutionx_SRCS
   bot/move.cpp
   bot/shops.cpp
   bot/stash.cpp
+  bot/pickup.cpp
   bot/state.cpp
   bot/strategy.cpp)
 
