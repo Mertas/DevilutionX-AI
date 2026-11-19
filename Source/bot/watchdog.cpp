@@ -456,8 +456,27 @@ void BreakStuckAnimations(Player *player, Point self)
 		std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
 		stairOrderTick = ticks;
 		stillSinceTick = ticks;
-		if (!StepAway(*player, self))
+		if (!StepAway(*player, self)) {
+			// Boxed in: the neighbours are monsters the bot has written off, so shoving past
+			// them fails and it stands there for ever. Fight whatever is in reach instead.
+			monsterIgnoreUntil.fill(0);
+			monsterUnhittableUntil.fill(0);
+			const int blocker = ThreatWithin(*player, 1);
+			if (blocker >= 0) {
+				const Direction dir = GetDirection(player->position.tile, Monsters[blocker].position.tile);
+				if (dir != Direction::NoDirection) {
+					attackedMonster = blocker;
+					player->destAction = ACTION_ATTACKMON;
+					player->destParam1 = blocker;
+					attacksMade++;
+					lastCombatTick = ticks;
+					NoteOrder("break-free attack", Monsters[blocker].position.tile);
+					TraceFmt("bot: boxed in by monster %d at (%d,%d), fighting it", blocker, Monsters[blocker].position.tile.x, Monsters[blocker].position.tile.y);
+					return;
+				}
+			}
 			WanderStep(*player);
+		}
 	}
 	// The engine can also freeze in the middle of a step: the walk animation reaches its
 	// last frame and never lands the tile because something moved onto it (a monster that
@@ -489,6 +508,14 @@ void BreakStuckAnimations(Player *player, Point self)
 }
 
 /** @brief Judge the swing ordered a few ticks ago: did the monster it was aimed at lose blood? */
+namespace {
+/** @brief Wide swings on one monster before it is written off. */
+constexpr int WideSwingLimit = 6;
+/** @brief Monster the wide swings are counted against. */
+int airTarget = -1;
+int airCount = 0;
+} // namespace
+
 void UpdateSwingVerdict()
 {
 	// Resolve the previous swing: did the monster it was aimed at actually lose blood?
@@ -496,6 +523,8 @@ void UpdateSwingVerdict()
 		const Monster &swung = Monsters[swingTarget];
 		if (swung.hitPoints < swingHitsBefore) {
 			swingsLanded++;
+			airTarget = -1;
+			airCount = 0;
 			swingTarget = -1;
 		} else if (swung.isInvalid) {
 			swingTarget = -1; // it died to something else: no verdict
@@ -503,8 +532,24 @@ void UpdateSwingVerdict()
 			swingTarget = -1; // it healed, the sample is spoiled
 		} else if (ticks - swingAtTick > 40) {
 			// A full swing animation later the monster is untouched: the blow went wide.
+			// A monster that eats wide blow after wide blow is behind a railing or a diagonal
+			// the hero cannot reach from where it stands; writing it off for a while is what
+			// stops the "swings at nothing for ever" loop.
 			swingsIntoAir++;
-			Log("bot: swing at monster {} never landed", swingTarget);
+			const int wideTarget = swingTarget;
+			if (wideTarget == airTarget) {
+				airCount++;
+			} else {
+				airTarget = wideTarget;
+				airCount = 1;
+			}
+			if (airCount >= WideSwingLimit) {
+				MarkUnhittable(wideTarget, ticks + 1800);
+				TraceFmt("bot: monster %d never took a blow, written off for a while", wideTarget);
+				airCount = 0;
+				airTarget = -1;
+			}
+			Log("bot: swing at monster {} never landed", wideTarget);
 			swingTarget = -1;
 		}
 	}

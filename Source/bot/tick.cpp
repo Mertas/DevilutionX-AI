@@ -127,6 +127,17 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
  */
 void Tick()
 {
+	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
+	if (ticks % 150 == 0 && MyPlayer != nullptr) {
+		const Player &hero = *MyPlayer;
+		TraceFmt("bot: probe tick=%d tile=(%d,%d) fut=(%d,%d) pmode=%d act=%d walk=%d,%d,%d,%d pdir=%d order=%s at=(%d,%d) why=%s",
+		    ticks, hero.position.tile.x, hero.position.tile.y, hero.position.future.x, hero.position.future.y,
+		    static_cast<int>(hero._pmode), static_cast<int>(hero.destAction),
+		    static_cast<int>(hero.walkpath[0]), static_cast<int>(hero.walkpath[1]),
+		    static_cast<int>(hero.walkpath[2]), static_cast<int>(hero.walkpath[3]),
+		    static_cast<int>(hero._pdir), orderKind, orderAt.x, orderAt.y, lastOrderWhy);
+	}
+
 	if (!IsEnabled())
 		return;
 	if (demoFinished)
@@ -255,7 +266,21 @@ void Tick()
 	// A floor is finished only when it is truly swept: nothing left to walk to and nothing
 	// left to pick up. A quiet timer or a low health bar used to stand in for coverage, so the
 	// hero dove to the next level with two thirds of the map unseen and loot in the rooms.
-	const bool swept = !moreToExplore && !LootLeft(*player);
+	// Loot the hero cannot reach - an item in a pocket behind a door the bot wrote off, a pile
+	// in a walled-off corner - must not hold the floor for ever: the bot used to stand on a
+	// fully explored level, unable to path to the last item, and never take the stairs.
+	if (!moreToExplore && LootLeft(*player)) {
+		if (lootStuckSince < 0)
+			lootStuckSince = ticks;
+	} else {
+		lootStuckSince = -1;
+	}
+	const bool lootHopeless = lootStuckSince >= 0 && ticks - lootStuckSince > LootGiveUpTicks;
+	if (lootHopeless && !lootHopelessReported) {
+		lootHopelessReported = true;
+		TraceFmt("bot: loot left for %d ticks without a way to it, calling the floor swept", LootGiveUpTicks);
+	}
+	const bool swept = !moreToExplore && (!LootLeft(*player) || lootHopeless);
 	if (swept && sweptSince < 0)
 		sweptSince = ticks;
 	else if (!swept)
@@ -412,6 +437,11 @@ void Tick()
 
 	int targetDistance = 1;
 	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
+	// The sticky target must obey the ignore list: a monster that was written off (it swings
+	// back through a railing, it never makes contact) used to stay the chosen target, so the
+	// hero ordered the same hopeless attack for thousands of ticks and never moved on.
+	if (target >= 0 && (IsMonsterIgnored(target) || IsMonsterUnhittable(target)))
+		target = -1;
 	if (StepOffOwnTile(player, self))
 		return;
 	// Badly hurt: back off instead of trading blows - but only while the threat is not

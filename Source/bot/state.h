@@ -264,6 +264,12 @@ constexpr int ThreatInterruptRadius = 8;
 
 constexpr int DeathsBeforeNewGame = 3;
 
+extern int lootStuckSince;
+extern bool lootHopelessReported;
+
+/** @brief Ticks loot may stay unreachable before the floor counts as swept. */
+constexpr int LootGiveUpTicks = 1800;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

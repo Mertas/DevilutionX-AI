@@ -175,6 +175,9 @@ int grindHeroLevel = 0;
 
 int lastPotionTick = -100000;
 
+int lootStuckSince = -1;
+bool lootHopelessReported = false;
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;

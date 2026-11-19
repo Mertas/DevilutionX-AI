@@ -197,6 +197,11 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 /** @brief Swing at an adjacent monster, or walk up to a far one, guarding against empty swings. */
 bool AttackOrApproach(Player *player, Point self, int target, int targetDistance)
 {
+	// The action is already ordered: re-ordering it every tick restarted the swing animation
+	// and the hit frame never arrived (7000 orders, no kills). Trust the engine to play the
+	// swing out; the mode check is deliberately narrow because PM_ATTACK lingers on its own.
+	if (player->destAction == ACTION_ATTACKMON)
+		return true;
 	if (target >= 0) {
 		const Point position = Monsters[target].position.tile;
 		if (targetDistance <= 1) {
