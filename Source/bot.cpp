@@ -6,6 +6,7 @@
 #include "bot/explore.h"
 #include "bot/monsters.h"
 #include "bot/move.h"
+#include "bot/objects.h"
 #include "bot/state.h"
 #include "bot/gear.h"
 #include "bot/nav.h"
@@ -99,6 +100,18 @@ using bot::IsLevelTrigger;
 using bot::FindExplorationTarget;
 using bot::WallFollowStep;
 using bot::WanderStep;
+using bot::GetBarrelIndex;
+using bot::SmashBarrel;
+using bot::IsLootableObject;
+using bot::FindLootableObject;
+using bot::FindBarrelToSmash;
+using bot::HasWorkLeft;
+using bot::OperateNearbyObject;
+using bot::containerIgnored;
+using bot::containerIgnoreUntil;
+using bot::OperateAttemptLimit;
+using bot::operateAttempts;
+using bot::operateAttempted;
 using bot::exploreGoal;
 using bot::exploreGoalTries;
 using bot::exploreGoalSince;
@@ -455,12 +468,7 @@ int pickupNoRoomUntil = 0;
 /** @brief True while loot is being left behind for lack of pack space: earns a town trip. */
 /** Door that keeps being operated without opening, and the tile to avoid for a while. */
 /** Container the bot could not reach, and how long to leave it alone. */
-Point containerIgnored {};
-int containerIgnoreUntil = 0;
 /** @brief Same object operated repeatedly without it reacting (a rack/body with no handler). */
-Point operateAttempted {};
-int operateAttempts = 0;
-constexpr int OperateAttemptLimit = 3;
 /** @brief Deaths survived in this run (the endless bot gets back up and keeps going). */
 /** @brief Full descents from level 16 back to level 1. */
 int laps = 0;
@@ -615,39 +623,8 @@ bool CanMeleeAttack(const Player &player, Point target)
 /** @brief The index of the shut door on @p position, -1 when there is none. */
 // ===== Objects and doors =====
 
-/**
- * @brief The index of an unbroken barrel/pod/urn on @p position, -1 when there is none.
- *
- * Barrels are solid, so PosOkPlayer() and every route search treat their tile as a wall.
- * A barrel dropped in a one-tile corridor therefore seals everything behind it: the bot
- * never finds a frontier there and leaves the room (or the stairs) unexplored. Unlike a
- * chest, a barrel can be destroyed, so it may be planned through and smashed on the way.
- */
-bool GetBarrelIndex(Point position, int &objectIndex)
-{
-	// "Barrel" here means any solid breakable object: barrels, urns and pods all block a
-	// tile until they are smashed. Matching only barrels left urns and pods as walkable
-	// "frontiers" that the hero could never step on - the small-room circle where it kept
-	// trying to walk into a pot it could not enter.
-	const Object *object = FindObjectAtPosition(position);
-	if (object == nullptr || !object->IsBreakable() || !object->_oSolidFlag)
-		return false;
-	objectIndex = static_cast<int>(object - Objects);
-	return objectIndex >= 0 && objectIndex < MAXOBJECTS;
-}
 
 
-/** @brief Order the hero to smash the barrel on @p position (the engine attacks it). */
-bool SmashBarrel(Player &player, Point position, int objectIndex)
-{
-	std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
-	player.destAction = ACTION_OPERATE;
-	player.destParam1 = objectIndex;
-	player.destParam2 = 0;
-	TraceFmt("bot: smashing a barrel at (%d,%d) that blocks the way", position.x, position.y);
-	usefulActions++;
-	return true;
-}
 
 
 /** @brief Start a fresh wall-follow run: forget the old heading and trail. */
@@ -665,129 +642,14 @@ void BeginWallFollow()
 
 
 
-/**
- * @brief True when the object is something the hero can search for loot.
- *
- * This is the "useful thing left on the floor" list: chests, sarcophagi, bookcases,
- * armour stands, weapon racks, bodies. Doors, barrels and shrines are handled elsewhere.
- */
-bool IsLootableObject(const Object &object)
-{
-	if (object._oDelFlag || !object.canInteractWith())
-		return false;
-	switch (object._otype) {
-	case OBJ_CHEST1:
-	case OBJ_CHEST2:
-	case OBJ_CHEST3:
-	case OBJ_TCHEST1:
-	case OBJ_TCHEST2:
-	case OBJ_TCHEST3:
-	case OBJ_SIGNCHEST:
-	case OBJ_SARC:
-	case OBJ_L5SARC:
-	case OBJ_BOOKCASEL:
-	case OBJ_BOOKCASER:
-	// No corpse objects here. Operating a body looks exactly like swinging at a corpse and
-	// the engine has several body-like objects whose handlers do nothing; the few coins in
-	// them are not worth the "trying to kill a corpse" confusion.
-	case OBJ_ARMORSTAND:
-	case OBJ_WARARMOR:
-	// OBJ_WEAPRACK has no OperateObject case in the engine: operating it does nothing, so
-	// the bot swung at the same rack for ever. Only the racks the engine handles are listed.
-	case OBJ_WEAPONRACK:
-	case OBJ_WARWEAP:
-		return true;
-	default:
-		return false;
-	}
-}
-
-/** @brief The nearest searchable object and a free tile to stand on while using it. */
-bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos, Point &standOn)
-{
-	bool found = false;
-	int bestDistance = maxDistance;
-	for (int i = 0; i < MAXOBJECTS; i++) {
-		const Object &object = Objects[i];
-		if (!IsLootableObject(object))
-			continue;
-		if (IsBlocked(object.position))
-			continue;                   // already written off: no route to it
-		if (object.position == containerIgnored && ticks < containerIgnoreUntil)
-			continue;
-		const int distance = player.position.tile.WalkingDistance(object.position);
-		if (distance >= bestDistance)
-			continue;
-		Point stand {};
-		int standDistance = std::numeric_limits<int>::max();
-		for (const Direction dir : AllDirections) {
-			const Point next = object.position + dir;
-			if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
-				continue;
-			const int candidate = player.position.tile.WalkingDistance(next);
-			if (candidate < standDistance) {
-				standDistance = candidate;
-				stand = next;
-			}
-		}
-		if (standDistance == std::numeric_limits<int>::max())
-			continue;
-		objectPos = object.position;
-		standOn = stand;
-		bestDistance = distance;
-		found = true;
-	}
-	return found;
-}
-
-/** @brief The nearest unbroken barrel/urn/pod worth smashing; false when none is left. */
-bool FindBarrelToSmash(const Player &player, int maxDistance, Point &barrel)
-{
-	bool found = false;
-	int bestDistance = maxDistance;
-	for (int i = 0; i < MAXOBJECTS; i++) {
-		const Object &object = Objects[i];
-		if (object._oDelFlag || !object.IsBreakable() || !object._oSolidFlag)
-			continue;
-		if (IsBlocked(object.position))
-			continue;                   // already written off: no route to it
-		const int distance = player.position.tile.WalkingDistance(object.position);
-		if (distance >= bestDistance)
-			continue;
-		bestDistance = distance;
-		barrel = object.position;
-		found = true;
-	}
-	return found;
-}
 
 
 
 
 
 
-/**
- * @brief True while the floor still holds anything useful.
- *
- * The work inventory is the whole point of the sweep: a frontier, a shut door, a chest or a
- * bookcase that has not been searched, and a barrel that is still standing. The bot used to
- * count only frontiers and doors, so once the monsters were dead it declared the floor done
- * with chests and bookcases untouched (or wandered in circles when it did not).
- */
-bool HasWorkLeft(const Player &player)
-{
-	Point target {};
-	if (FindExplorationTarget(player, player.position.tile, target))
-		return true;
-	Point door {};
-	Point stand {};
-	if (FindClosedDoor(player, door, stand))
-		return true;
-	if (FindLootableObject(player, 200, target, stand))
-		return true;
-	Point barrel {};
-	return FindBarrelToSmash(player, 200, barrel);
-}
+
+
 
 
 /**
@@ -1038,68 +900,6 @@ bool FleeStep(Player &player)
 }
 
 /** @brief Walk up to a chest or a sarcophagus and open it, like a player clicking on it. */
-/**
- * @brief Go use the nearest useful object on the floor: search furniture, then barrels.
- *
- * The floor is only finished when this returns false and no frontier is left, so a chest or
- * a bookcase in a room the hero has already been through still earns a walk back. Barrels
- * are smashed through the ordinary route code: PathTo() stops at the first barrel in the
- * way and smashes it.
- */
-bool OperateNearbyObject(Player &player)
-{
-	Point objectPos {};
-	Point standOn {};
-	if (FindLootableObject(player, 200, objectPos, standOn)) {
-		if (player.position.tile.WalkingDistance(objectPos) <= 1) {
-			Object *object = FindObjectAtPosition(objectPos);
-			if (object == nullptr || !object->canInteractWith()) {
-				containerIgnored = objectPos;
-				containerIgnoreUntil = ticks + 900;
-				return false;
-			}
-			// An object that keeps its "interactable" flag no matter how often it is operated
-			// (or one the engine has no handler for) used to eat the same order every tick:
-			// the hero stood at it swinging for ever. Three tries, then leave it alone.
-			if (operateAttempted == objectPos) {
-				if (++operateAttempts > OperateAttemptLimit) {
-					TraceFmt("bot: object at (%d,%d) (type %d) does not react, leaving it", objectPos.x, objectPos.y, static_cast<int>(object->_otype));
-					containerIgnored = objectPos;
-					containerIgnoreUntil = ticks + 900;
-					operateAttempted = { -1, -1 };
-					operateAttempts = 0;
-					return false;
-				}
-			} else {
-				operateAttempted = objectPos;
-				operateAttempts = 1;
-			}
-			player.walkpath[0] = WALK_NONE;
-			player.destAction = ACTION_OPERATE;
-			player.destParam1 = static_cast<int>(object - Objects);
-			player.destParam2 = 0;
-			TraceFmt("bot: searching object at (%d,%d) (type %d)", objectPos.x, objectPos.y, static_cast<int>(object->_otype));
-			usefulActions++;
-			return true;
-		}
-		if (PathTo(player, standOn, false))
-			return true;
-		// Out of reach (a wall or a shut door in the way): leave it be for a while.
-		TraceFmt("bot: object at (%d,%d) cannot be reached, leaving it", objectPos.x, objectPos.y);
-		containerIgnored = objectPos;
-		containerIgnoreUntil = ticks + 900;
-		MarkBlocked(objectPos);
-		return false;
-	}
-	Point barrel {};
-	if (FindBarrelToSmash(player, 200, barrel)) {
-		if (PathTo(player, barrel, true))
-			return true;
-		MarkBlocked(barrel);
-		return false;
-	}
-	return false;
-}
 
 /** @brief Monsters that are a threat right now: awake and hunting, or close enough to bite. */
 

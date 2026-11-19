@@ -159,6 +159,7 @@ set(libdevilutionx_SRCS
   bot/trace.cpp
   bot/combat.cpp
   bot/doors.cpp
+  bot/objects.cpp
   bot/explore.cpp
   bot/loot.cpp
   bot/monsters.cpp
