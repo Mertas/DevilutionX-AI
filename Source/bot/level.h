@@ -20,4 +20,13 @@ constexpr uint32_t ArmedSaveSlot = 7;
 /** @brief Nearest staircase of the given kind; false when the floor has none. */
 bool FindStair(const Player &player, const int *messages, int count, Point &result);
 
+void GoTown(Player &player, const char *why);
+bool CheckPendingLevelChange(Player *player);
+void StartFreshGame(Player &player);
+void SettleForLevelChange(Player &player);
+void FinishFloor(Player *player, bool almostDone);
+void HandleLevelChange(Player *player, Point self);
+
+bool OpenTownPortal(Player &player);
+
 } // namespace devilution::bot

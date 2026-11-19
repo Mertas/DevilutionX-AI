@@ -22,6 +22,7 @@ namespace devilution::bot {
 
 std::array<uint8_t, MAXDUNX * MAXDUNY> visitedMap {};
 std::array<uint8_t, MAXDUNX * MAXDUNY> blockedMap {};
+std::array<uint16_t, MAXDUNX * MAXDUNY> tileVisits {};
 
 bool IsVisited(Point position)
 {

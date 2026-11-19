@@ -93,6 +93,86 @@ extern const char *orderKind;
 
 extern const char *lastOrderWhy;
 
+extern int sweptTripLevel;
+
+extern int stairOrderTick;
+
+extern int stairBestDist;
+
+extern Point stairGoal;
+
+constexpr int NewLvlGrace = 600;
+
+extern bool skipSweepAfterTown;
+
+extern bool townLeaveSwept;
+
+constexpr int StairGiveUpTicks = 1200;
+
+extern bool wentToTown;
+
+extern int stallNewLvlHeartbeat;
+
+extern int deathStreak;
+
+extern int deathLevel;
+
+extern int levelStartTick;
+
+extern int lastCombatTick;
+
+extern int lastLevel;
+
+extern int lastPlayerLevel;
+
+extern int stairsGuard;
+
+extern int lastSaveTick;
+
+extern int stallTicks;
+
+extern int attackedMonster;
+
+extern const char *townReason;
+
+extern int loopMonster;
+
+extern int loopMonsterHits;
+
+extern int noProgressCount;
+
+extern int lastCoverTick;
+
+extern Point progressAnchor;
+
+extern int progressAnchorTick;
+
+extern int progressCover;
+
+extern int progressAttacks;
+
+extern int progressUseful;
+
+extern Point lastPosition;
+
+extern int swingTarget;
+
+extern Point lastLoopPosition;
+
+extern int circlingUntilTick;
+
+extern Point stillPosition;
+
+extern int stillSinceTick;
+
+extern int descentHeldSince;
+
+extern bool holdReported;
+
+extern int sweptSince;
+
+extern int target;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

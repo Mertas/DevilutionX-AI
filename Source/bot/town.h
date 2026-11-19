@@ -42,4 +42,7 @@ bool ServeTown(Player *player);
 
 constexpr int TownStayMax = 6000;
 
+/** @brief Forget every town errand, so the next visit starts the route from the top. */
+void ResetTownTasks();
+
 } // namespace devilution::bot

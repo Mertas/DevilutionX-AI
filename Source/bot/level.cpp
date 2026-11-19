@@ -5,6 +5,26 @@
  */
 #include "bot/level.h"
 
+#include "bot/diag.h"
+
+#include "bot/doors.h"
+
+#include "bot/objects.h"
+
+#include "bot/monsters.h"
+
+#include "bot/shops.h"
+
+#include "bot/move.h"
+
+#include "utils/log.hpp"
+
+#include "gamemenu.h"
+
+#include "bot/pickup.h"
+
+#include "bot/town.h"
+
 #include "levels/trigs.h"
 
 #include "bot/explore.h"
@@ -81,6 +101,296 @@ bool FindStair(const Player &player, const int *messages, int count, Point &resu
 		result = trigs[i].position;
 	}
 	return bestDistance < (1 << 20);
+}
+
+/** @brief Order the walk back up to town. The hero climbs the stairs herself. */
+void GoTown(Player &player, const char *why)
+{
+	if (currlevel == 0)
+		return;
+	if (wantTown) {
+		// The walk home is already under way; re-issuing the order every tick would
+		// restart the stair search and the hero would never get moving.
+		return;
+	}
+	if (currlevel >= 1 && currlevel <= MaxDungeonLevel)
+		savedLevel = std::max<int>(savedLevel, currlevel);
+	wentToTown = true;                  // a real round trip: the next dungeon entry is a return
+	lastOrderWhy = why;
+	wantTown = true;
+	wantDescend = false;
+	stairOrderTick = ticks;
+	stairIssuedTick = ticks;
+	stairBestDist = 1 << 20;
+	stairGoal = Point { -1, -1 };
+	townReason = why;
+	char line[128];
+	std::snprintf(line, sizeof(line), "bot: heading up out of level %d to town (%s)", currlevel, why);
+	Trace(line);
+	// From the second floor down the walk home is a long climb; a scroll of town portal is
+	// what it is for. The portal opens in front of the hero and the ordinary stair order
+	// below walks her into it (the portal's trigger counts as a way up), so a failed cast
+	// simply falls back to the climb.
+	static int lastPortalTick = -100000;
+	if (currlevel >= 2 && ticks - lastPortalTick > 600 && OpenTownPortal(player)) {
+		lastPortalTick = ticks;
+		Trace("bot: opening a town portal");
+	}
+}
+
+/** @brief Watchdog a level change the engine never serviced: the hero would stay off the active level forever. */
+bool CheckPendingLevelChange(Player *player)
+{
+	if (player->_pmode == PM_NEWLVL || !player->isOnActiveLevel()) {
+		if (stallNewLvlHeartbeat == 0) {
+			stallNewLvlHeartbeat = heartbeat;
+		} else if (heartbeat - stallNewLvlHeartbeat > NewLvlGrace) {
+			stallNewLvlHeartbeat = 0;
+			Trace("bot: level change never landed, reloading the last save");
+			player->_pmode = PM_STAND;
+			player->Stop();
+			player->destAction = ACTION_NONE;
+			player->setLevel(currlevel);
+			if (gbValidSaveFile) {
+				gamemenu_load_game(false);
+			} else {
+				StartFreshGame(*player);
+			}
+		}
+		return true;
+	}
+
+	return false;
+}
+
+/** @brief Drop the save and start from town with a level-1 hero, like a new game. */
+void StartFreshGame(Player &player)
+{
+	Trace("bot: too many deaths in a row, hard-resetting the hero in place");
+	// Rebuilding the world from inside bot::Tick() is not safe: bot::Tick() is called from
+	// the game loop, and both StartNewLvl(WM_DIABNEWGAME) and re-creating the live hero
+	// end in SIGSEGV right after the call (bot-trace-fresh.log: "fresh[5]" then EXIT=139,
+	// gdb: crash inside the frame, not in the bot). A full heal plus a walk to town is what
+	// the player actually needs after a death streak, so do only that here.
+	SetPlayerHitPoints(player, player._pMaxHP);
+	player._pMana = player._pMaxMana;
+	player._pManaBase = player._pMaxManaBase;
+	player._pInvincible = false;
+	player._pBlockFlag = true;
+	player._pmode = PM_STAND;
+	player.Stop();
+	player.destAction = ACTION_NONE;
+	MyPlayerIsDead = false;
+	deathStreak = 0;
+	deathLevel = -1;
+	if (currlevel != 0) {
+		Trace("bot: back to town for a restock after the death streak");
+		StartNewLvl(player, WM_DIABRTNLVL, 0);
+	}
+	townStartTick = ticks;
+	levelStartTick = ticks;
+	lastCombatTick = ticks;
+	quietTicks = 0;
+	levelTicks = 0;
+	stairsGuard = 90;
+}
+
+/**
+ * @brief Park the hero in a clean stand state before the engine swaps levels.
+ *
+ * StartNewLvl() only reports the intent: it sets _pmode = PM_NEWLVL and pushes an SDL
+ * event. When the hero is still mid-walk or mid-swing at that moment the engine can leave
+ * the request unanswered, and since the bot already runs on the old level it then stops
+ * ticking ("not on the active level") while the screen sits on an empty black level.
+ * Standing still first keeps the swap clean.
+ */
+void SettleForLevelChange(Player &player)
+{
+	player.Stop();
+	player.destAction = ACTION_NONE;
+	std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+	if (player._pmode != PM_NEWLVL && player._pmode != PM_DEATH) {
+		player._pmode = PM_STAND;
+		NewPlrAnim(player, player_graphic::Stand, player._pdir);
+	}
+}
+
+/** @brief The floor is finished: pick up what lies underfoot, then walk to the stairs. */
+void FinishFloor(Player *player, bool almostDone)
+{
+	if (IsBusy(*player))
+		player->Stop();
+	// Nothing left to kill here, but loot is loot: sweep what is within reach before
+	// taking the stairs. After a town trip the floor was rebuilt, so go straight for
+	// the stairs and do not re-loot.
+	if (!skipSweepAfterTown && !almostDone && PickUpNearby(*player))
+		return;
+	Descend(*player);
+	return;
+}
+
+/** @brief Per-floor bookkeeping: forget the last floor, keep the stairs, reset the town errands. */
+void HandleLevelChange(Player *player, Point self)
+{
+	// Level bookkeeping must run even while a step animates: the old counters only
+	// advanced on idle frames, so the level timer never expired and the bot never
+	// took the stairs down.
+	if (currlevel != lastLevel) {
+		char line[160];
+		std::snprintf(line, sizeof(line), "bot: level %d -> %d, bot state reset (last order: %s, wantTown=%d wantDescend=%d)", lastLevel, currlevel, lastOrderWhy, wantTown ? 1 : 0, wantDescend ? 1 : 0);
+		Trace(line);
+		// A floor change nobody ordered means the engine moved the hero: the only thing that
+		// does that in single player is a town portal he stepped on. It is logged loudly
+		// because it silently undoes an entire sweep.
+		if (lastLevel >= 0 && !wantTown && !wantDescend)
+			Trace("bot: level changed without an order - the hero was teleported (town portal?)");
+		// Coming back from town refreshes the floor (monsters respawn), so continuing a
+		// finished sweep is worthless. But a town trip is often taken mid-floor (a full pack,
+		// a hurt hero): then the floor is not finished and the sweep must resume - the old
+		// check treated the very first descent from town as a "return" and skipped level 1
+		// entirely, stairs or not.
+		const bool returnedFromTown = lastLevel == 0 && currlevel > 0 && wentToTown;
+		// Do not clear wentToTown on the way *into* town: the flag describes a round trip, and
+		// clearing it on the 1 -> 0 step made the 0 -> 1 return look like a fresh entry, so the
+		// "go straight to the stairs after town" path never ran.
+		if (currlevel == 0) {
+			// Keep townLeaveSwept: it is what the return trip needs to know whether the floor
+			// was finished. Clearing it here made the return re-sweep the reloaded level and
+			// walk home to sell it again, for ever.
+			skipSweepAfterTown = false;
+		} else if (returnedFromTown) {
+			wentToTown = false;
+			// A mid-floor trip still has to pass through the deep floors on the way back: the
+			// old rule only skipped the sweep of a *finished* floor, so every pack trip sent the
+			// hero sweeping level 1 again and the dive never got past level 3.
+			skipSweepAfterTown = townLeaveSwept || currlevel < savedLevel;
+			if (currlevel < savedLevel) {
+				// Back in the dungeon but above the floor the trip left: keep descending.
+				wantDescend = true;
+				wantTown = false;
+				stairOrderTick = ticks;
+				stairIssuedTick = ticks;
+				stairBestDist = 1 << 20;
+				stairGoal = Point { -1, -1 };
+			}
+			// A level load can leave the actor's "future" tile elsewhere; the engine turns the
+			// hero with GetDirection(player.position.future, monster.position.future), so a
+			// stale future made every swing face the wrong tile after a town return.
+			player->Stop();
+			player->position.future = player->position.tile;
+		} else if (skipSweepAfterTown && currlevel < savedLevel) {
+			// Still on the way back to the floor the trip left (the climb down is one floor at
+			// a time): pass through the already cleared floors instead of re-sweeping them.
+			// The climb is an order, not a suggestion: with the descend flag cleared the hero
+			// stood on level 1 and wandered instead of taking the stairs.
+			wentToTown = false;
+			wantDescend = true;
+			wantTown = false;
+			stairOrderTick = ticks;
+			stairIssuedTick = ticks;
+			stairBestDist = 1 << 20;
+			stairGoal = Point { -1, -1 };
+			TraceFmt("bot: on the way back down to level %d, passing through level %d", savedLevel, currlevel);
+		} else {
+			wentToTown = false;
+			skipSweepAfterTown = false;
+		}
+		if (currlevel != 0)
+			townLeaveSwept = false;
+		if (skipSweepAfterTown) {
+			TraceFmt("bot: back from town on level %d; the floor was already finished, walking straight to the remembered stairs", currlevel);
+		} else if (returnedFromTown) {
+			TraceFmt("bot: back from town on level %d; the floor was not finished, resuming the sweep", currlevel);
+		}
+		// "Deaths in a row" means deaths at the same checkpoint. Reaching a new floor proves
+		// the save is survivable again; without this the third death of a whole run - hours
+		// apart, on three different floors - dropped the hero back to a full heal and town.
+		if (deathLevel >= 0 && currlevel > deathLevel)
+			deathStreak = 0;
+		lastLevel = currlevel;
+		// Do not save on the very tick a floor is entered: the engine is still finishing the
+		// level change, and the crash log ended right after "saved (level N, tick ...)" on a
+		// fresh floor. The periodic safe save (a minute later, when the hero is settled) is
+		// the checkpoint; the death handler still has the town save as a fallback.
+		if (NormalMode())
+			lastSaveTick = ticks;
+		stallTicks = 0;
+		noProgressCount = 0;
+		attackedMonster = -1;
+		monsterIgnoreUntil.fill(0);
+		monsterUnhittableUntil.fill(0);
+		loopMonster = -1;
+		operateAttempted = { -1, -1 };
+		operateAttempts = 0;
+		containerIgnored = { -1, -1 };
+		containerIgnoreUntil = 0;
+		ResetTownTasks();
+		// A new floor starts with a fresh look at whether the pack takes loot: the trip to
+		// town that this flag earns is what empties it.
+		packFull = false;
+		lastCoveredTiles = -1;
+		lastCoverTick = ticks;
+		progressAnchor = { -1, -1 };
+		progressAnchorTick = ticks;
+		progressCover = -1;
+		progressAttacks = attacksMade;
+		progressUseful = usefulActions;
+		// Walking back into the dungeon with an empty belt means the town had nothing to sell
+		// (no gold, no stock)
+		if (currlevel > 0 && MyPlayer != nullptr && CountBeltPotions(*MyPlayer) == 0)
+			restockFailedTick = ticks;
+		wanderDir = Direction::NoDirection;
+		lastPosition = self;
+		levelStartTick = ticks;
+		lastCombatTick = ticks;
+		visitedMap.fill(0);
+		blockedMap.fill(0);
+		exploreGoal = { -1, -1 };
+		exploreGoalTries = 0;
+		swingTarget = -1;
+		tileVisits.fill(0);
+		lastLoopPosition = { -1, -1 };
+		circlingUntilTick = 0;
+		stillPosition = { -1, -1 };
+		stillSinceTick = ticks;
+		stairsGuard = 90;
+		descentHeldSince = -1;
+		holdReported = false;
+		sweptSince = -1;
+		// The floor changed, so the stair order that got us here is fulfilled
+		// home crosses several floors, and dropping the order on every level change left
+		// the bot wandering the crypt instead of climbing out. It lives until town.
+		if (wantTown && currlevel != 0) {
+			wantTown = true;
+			stairOrderTick = ticks;
+			stairIssuedTick = ticks;
+			stairBestDist = 1 << 20;
+			stairGoal = Point { -1, -1 };
+		} else {
+			wantTown = false;
+		}
+		wantDescend = false;
+		if (currlevel == 0) {
+			townStartTick = ticks;      // a fresh visit starts now, not when the last one began
+			ResetTownTasks();
+		}
+		// The run has a goal depth: say so once when it is reached, and print what the hero
+		// sees on the new floor so a bad plan is visible from the first tick.
+		if (NormalMode() && currlevel >= TargetDungeonLevel && !goalReached) {
+			goalReached = true;
+			TraceFmt("bot: GOAL reached: entered level %d (target %d), the way down is closed from here", currlevel, TargetDungeonLevel);
+		}
+		TracePerception(*player);
+	}
+}
+
+/** @brief Cast a town portal in front of the hero, if a scroll is at hand. */
+bool OpenTownPortal(Player &player)
+{
+	Point target = player.position.future + Displacement(player._pdir);
+	if (!InDungeonBounds(target))
+		target = player.position.tile;
+	return CastScrollAt(player, SpellID::TownPortal, target);
 }
 
 } // namespace devilution::bot

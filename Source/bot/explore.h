@@ -17,6 +17,8 @@ namespace devilution::bot {
 
 extern std::array<uint8_t, MAXDUNX * MAXDUNY> visitedMap;
 extern std::array<uint8_t, MAXDUNX * MAXDUNY> blockedMap;
+/** @brief How often the hero stepped on each tile: the circling detector. */
+extern std::array<uint16_t, MAXDUNX * MAXDUNY> tileVisits;
 
 bool IsVisited(Point position);
 void MarkVisited(Point position);

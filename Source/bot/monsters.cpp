@@ -9,7 +9,6 @@
 
 namespace devilution::bot {
 
-int lastPlayerLevel = -1;
 /** @brief Per-monster "leave it alone" clock; several nearby monsters can be ignored at once. */
 std::array<int, MaxMonsters> monsterIgnoreUntil {};
 /** @brief Monsters whose blows never land (inside a wall, wrong facing): do not fight them at all. */

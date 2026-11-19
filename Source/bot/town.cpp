@@ -460,4 +460,20 @@ bool ServeTown(Player *player)
 	return false;
 }
 
+/** @brief Forget every town errand, so the next visit starts the spending order from the top. */
+void ResetTownTasks()
+{
+	townSoldOut = false;
+	townPotionsDone = false;
+	townUpgradeDone = false;
+	townHealDone = false;
+	townIdentifyDone = false;
+	townSellMiscDone = false;
+	townRepairDone = false;
+	townStashDone = false;
+	townStop = TownStop::Stash;
+	shopRetryTick = 0;
+	shop = ShopVisit {};
+}
+
 } // namespace devilution::bot

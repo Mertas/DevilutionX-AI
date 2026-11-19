@@ -47,6 +47,82 @@ const char *orderKind = "idle";
 
 const char *lastOrderWhy = "start";
 
+int sweptTripLevel = -1;
+
+int stairOrderTick = 0;
+
+int stairBestDist = 1 << 20;
+
+Point stairGoal {};
+
+bool skipSweepAfterTown = false;
+
+bool townLeaveSwept = false;
+
+bool wentToTown = false;
+
+int stallNewLvlHeartbeat = 0;
+
+int deathStreak = 0;
+
+int deathLevel = -1;
+
+int levelStartTick = 0;
+
+int lastCombatTick = 0;
+
+int lastLevel = -1;
+
+int lastPlayerLevel = -1;
+
+int stairsGuard = 0;
+
+int lastSaveTick = 0;
+
+int stallTicks = 0;
+
+int attackedMonster = -1;
+
+const char *townReason = "";
+
+int loopMonster = -1;
+
+int loopMonsterHits = 0;
+
+int noProgressCount = 0;
+
+int lastCoverTick = 0;       // when cov last grew: the floor timer only cuts a floor that stopped growing
+
+Point progressAnchor { -1, -1 };
+
+int progressAnchorTick = 0;
+
+int progressCover = -1;
+
+int progressAttacks = 0;
+
+int progressUseful = 0;
+
+Point lastPosition {};
+
+int swingTarget = -1;
+
+Point lastLoopPosition {-1, -1};
+
+int circlingUntilTick = 0;
+
+Point stillPosition = { -1, -1 };
+
+int stillSinceTick = 0;
+
+int descentHeldSince = -1;
+
+bool holdReported = false;
+
+int sweptSince = -1;
+
+int target = -1;
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;
