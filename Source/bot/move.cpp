@@ -732,156 +732,293 @@ bool ReachableTo(Player &player, Point goal)
 	return false;
 }
 
+// ===== One pathfinder =====
+//
+// Every route the bot walks comes out of this function. It used to come out of four builders
+// (a whole-level BFS, the engine's MakePlrPath, a "walk to a waypoint" leg generator and a
+// greedy step) and a cache that trusted all of them. When one of them produced a step the
+// engine refused - a corner cut, a step computed from the wrong origin tile - the hero
+// animated on the spot for thousands of ticks while the bot rewrote the same path.
+//
+// The rules now live in one A*: the engine's own step geometry (devilution::CanStep), doors
+// and barrels as priced detours, level triggers excluded, and a goal tile that may be
+// occupied (the monster the hero wants to hit). The path is written from position.tile - the
+// tile the engine walks from - and stops before the first door or barrel, which is issued as
+// an action instead.
+
+namespace {
+
+/** @brief Maximum nodes one search may expand; the whole level is ~12k tiles. */
+constexpr int RouteMaxNodes = 12000;
+
+/**
+ * @brief The engine's walk geometry evaluated from a hypothetical tile.
+ *
+ * This is the rule HandleWalkMode() applies through PlrDirOK(): an east/west step needs its
+ * near corner free. engine/path.h's CanStep() is NOT the same rule - it checks the far
+ * corners and is only the pathfinder's heuristic - so using it here refused most town streets
+ * ("no route to the counter side" while the hero stood in the open).
+ */
+bool WalkStepAllowed(Point from, Point to)
+{
+	const Direction dir = GetDirection(from, to);
+	if (dir == Direction::NoDirection || from + dir != to)
+		return false;
+	if (dir == Direction::East && IsTileSolid(from + Direction::SouthEast))
+		return false;
+	if (dir == Direction::West && IsTileSolid(from + Direction::SouthWest))
+		return false;
+	return true;
+}
+
+/** @brief Cost of one step, or -1 when the step cannot be walked at all. */
+int RouteStepCost(const Player &player, Point from, Point to, Point goal)
+{
+	const int dx = std::abs(to.x - from.x);
+	const int dy = std::abs(to.y - from.y);
+	const int baseCost = (dx != 0 && dy != 0) ? 14 : 10;
+	if (!WalkStepAllowed(from, to))
+		return -1;                  // the engine refuses a step through a solid corner
+	if (to == goal) {
+		// The goal may be the tile a monster or a chest stands on: the hero stops next to it
+		// and swings/opens. Only a real wall disqualifies it.
+		return IsTileWalkable(to) || IsBarrelBlocker(to) ? baseCost : -1;
+	}
+	if (IsUnwantedStair(to))
+		return -1;                  // stepping on it would change the floor
+	int doorIndex = -1;
+	if (GetDoorIndex(to, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed)
+		return baseCost + 12;       // a shut door costs one extra action, not the route
+	if (IsBarrelBlocker(to))
+		return baseCost + 8;        // a barrel is smashed on the way
+	if (!PosOkPlayer(player, to))
+		return -1;                  // a wall, a live monster or another player
+	return baseCost;
+}
+
+uint16_t RouteDistance(Point a, Point b)
+{
+	const int dx = std::abs(a.x - b.x);
+	const int dy = std::abs(a.y - b.y);
+	return static_cast<uint16_t>(10 * (dx + dy) - 6 * std::min(dx, dy));
+}
+
+struct RouteNode {
+	uint16_t cost;
+	uint16_t estimate;
+	int32_t index;
+};
+
+/** @brief Binary min-heap over the A* frontier, with lazy duplicate removal. */
+struct RouteQueue {
+	std::array<RouteNode, RouteMaxNodes * 8> nodes {};
+	int size = 0;
+
+	void Clear() { size = 0; }
+	bool Empty() const { return size == 0; }
+	void Push(RouteNode node)
+	{
+		int at = size++;
+		nodes[static_cast<size_t>(at)] = node;
+		while (at > 0) {
+			const int parent = (at - 1) / 2;
+			if (nodes[static_cast<size_t>(parent)].estimate <= nodes[static_cast<size_t>(at)].estimate)
+				break;
+			std::swap(nodes[static_cast<size_t>(parent)], nodes[static_cast<size_t>(at)]);
+			at = parent;
+		}
+	}
+	RouteNode Pop()
+	{
+		const RouteNode top = nodes[0];
+		nodes[0] = nodes[static_cast<size_t>(--size)];
+		int at = 0;
+		while (true) {
+			const int left = at * 2 + 1;
+			const int right = left + 1;
+			int best = at;
+			if (left < size && nodes[static_cast<size_t>(left)].estimate < nodes[static_cast<size_t>(best)].estimate)
+				best = left;
+			if (right < size && nodes[static_cast<size_t>(right)].estimate < nodes[static_cast<size_t>(best)].estimate)
+				best = right;
+			if (best == at)
+				break;
+			std::swap(nodes[static_cast<size_t>(best)], nodes[static_cast<size_t>(at)]);
+			at = best;
+		}
+		return top;
+	}
+};
+
+std::array<uint16_t, MAXDUNX * MAXDUNY> routeCost {};
+std::array<int32_t, MAXDUNX * MAXDUNY> routeParent {};
+std::array<uint32_t, MAXDUNX * MAXDUNY> routeSeen {};
+uint32_t routeStamp = 0;
+RouteQueue routeQueue;
+/**
+ * @brief The last route, goal first, as tiles.
+ *
+ * It has to hold a whole-level path: a 25-tile stack buffer cut long detours (Tristram's
+ * river is one) and the reconstruction then failed with "chain" although A* had found the
+ * way - the hero stood in town while its errand tried counter sides one after another.
+ */
+std::array<Point, MAXDUNX * MAXDUNY> routeChain {};
+/** @brief Tiles the last search expanded: reported when a route fails. */
+int routeExpanded = 0;
+/** @brief Why the last search gave up (diagnostic only). */
+const char *routeFail = "?";
+
+} // namespace
+
+/**
+ * @brief A* from the hero's tile to @p goal (or next to it when @p endspace).
+ *
+ * Fills player.walkpath with the steps that can be walked right now and reports the tile the
+ * route stops at: the goal, or the first door/barrel on the way (the caller issues the action).
+ * @return false when there is no route at all.
+ */
+bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt)
+{
+	const Point start = player.position.tile;
+	stopAt = Point { -1, -1 };
+	if (!InDungeonBounds(start) || !InDungeonBounds(goal))
+		return false;
+	const auto index = [](Point p) { return static_cast<int32_t>(p.x + p.y * MAXDUNX); };
+	++routeStamp;
+	routeQueue.Clear();
+	routeCost[static_cast<size_t>(index(start))] = 0;
+	routeParent[static_cast<size_t>(index(start))] = -1;
+	routeSeen[static_cast<size_t>(index(start))] = routeStamp;
+	routeQueue.Push(RouteNode { 0, RouteDistance(start, goal), index(start) });
+	routeExpanded = 0;
+	Point reached { -1, -1 };
+	while (!routeQueue.Empty() && routeExpanded < RouteMaxNodes) {
+		const RouteNode node = routeQueue.Pop();
+		const auto at = static_cast<size_t>(node.index);
+		if (routeSeen[at] != routeStamp || routeCost[at] != node.cost)
+			continue;               // a better route to this tile was pushed since
+		const Point tile { static_cast<WorldTileCoord>(node.index % MAXDUNX), static_cast<WorldTileCoord>(node.index / MAXDUNX) };
+		++routeExpanded;
+		if (endspace ? tile.WalkingDistance(goal) <= 1 : tile == goal) {
+			reached = tile;
+			break;
+		}
+		for (const Direction dir : AllDirections) {
+			const Point next = tile + dir;
+			if (!InDungeonBounds(next))
+				continue;
+			const int cost = RouteStepCost(player, tile, next, goal);
+			if (cost < 0)
+				continue;
+			const auto nextIndex = static_cast<size_t>(index(next));
+			const uint16_t candidate = static_cast<uint16_t>(node.cost + cost);
+			if (routeSeen[nextIndex] == routeStamp && candidate >= routeCost[nextIndex])
+				continue;
+			routeSeen[nextIndex] = routeStamp;
+			routeCost[nextIndex] = candidate;
+			routeParent[nextIndex] = node.index;
+			routeQueue.Push(RouteNode { candidate, static_cast<uint16_t>(candidate + RouteDistance(next, goal)), index(next) });
+		}
+	}
+	if (reached.x < 0) {
+		routeFail = routeExpanded >= RouteMaxNodes ? "node cap" : "exhausted";
+		return false;
+	}
+	int length = 0;
+	for (int32_t at = index(reached); at >= 0 && length < static_cast<int>(routeChain.size()); at = routeParent[static_cast<size_t>(at)]) {
+		routeChain[static_cast<size_t>(length++)] = Point { static_cast<WorldTileCoord>(at % MAXDUNX), static_cast<WorldTileCoord>(at / MAXDUNX) };
+		if (at == index(start))
+			break;
+	}
+	if (length < 1 || routeChain[static_cast<size_t>(length - 1)] != start) {
+		routeFail = "chain";
+		return false;
+	}
+	std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+	Point from = start;
+	int count = 0;
+	for (int i = length - 2; i >= 0 && count < static_cast<int>(MaxPathLength) - 1; i--) {
+		const Point step = routeChain[static_cast<size_t>(i)];
+		const Direction dir = GetDirection(from, step);
+		if (dir == Direction::NoDirection)
+			break;
+		int doorIndex = -1;
+		const bool shutDoor = GetDoorIndex(step, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed;
+		const bool barrel = IsBarrelBlocker(step);
+		if (shutDoor || barrel) {
+			// The engine cannot walk onto it: stop the walkable part of the route here and
+			// report the tile so the caller can open/smash it.
+			stopAt = step;
+			break;
+		}
+		player.walkpath[count++] = WalkCode[static_cast<size_t>(dir)];
+		from = step;
+	}
+	player.walkpath[count] = WALK_NONE;
+	if (count == 0 && stopAt.x < 0)
+		return false;
+	if (stopAt.x < 0)
+		stopAt = count > 0 ? routeChain[static_cast<size_t>(length - 1 - count)] : start;
+	return true;
+}
+
 bool PathTo(Player &player, Point target, bool endspace)
 {
-	// The breadth-first search below costs several milliseconds and every caller asks again on
-	// the next tick, which is what capped the bot near 90 ticks/s. While the route already in
-	// walkpath still aims at the same tile, keep walking it instead of searching again - but
-	// only while its first step is still a step the hero can take. A monster that walked into
-	// that tile after the route was laid made the cache keep a dead route for ever: the hero
-	// repeated a refused step, and the chase branch below returned before any re-plan.
+	// A route that still starts with a legal step is kept: the search costs a few
+	// milliseconds and every caller asks again on the next tick. The first step is re-checked
+	// against the engine's own PlrDirOK() (inside CanStep) every tick, so a monster that
+	// walked into the way drops the cache instead of pinning the hero in place.
 	static Point routeTarget { -1, -1 };
-	if (player.walkpath[0] != WALK_NONE && target == routeTarget) {
+	static bool routeEndspace = false;
+	static int routeTick = 0;
+	if (target == routeTarget && routeEndspace == endspace && ticks - routeTick < 120 && player.walkpath[0] != WALK_NONE) {
 		const Direction first = DirectionForWalkCode(player.walkpath[0]);
-		if (first == Direction::NoDirection)
-			return false;
-		// The engine walks from position.tile, not from the future tile a pending step aims
-		// at, and it refuses an east/west step whose corner is solid (PlrDirOK). The old test
-		// read the *future* tile and only asked PosOkPlayer, so a corner-cutting step (the
-		// engine pathfinder cuts them) looked walkable for ever: the hero stood on one tile
-		// while the walk animation restarted every tick - the "walks in circles" report, with
-		// thousands of ticks and not one tile of progress.
 		const Point next = player.position.tile + first;
 		int doorIndex = -1;
 		const bool shutDoor = GetDoorIndex(next, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed;
-		// A shut door or a barrel on the first step needs an order, not a walk: fall through
-		// to the route builder below, which stops there and issues it. An ordinary legal step
-		// is simply kept, so the route does not get re-planned every tick.
-		if (!shutDoor && !IsBarrelBlocker(next) && CanStep(player, first)) {
+		if (first != Direction::NoDirection && (shutDoor || IsBarrelBlocker(next) || CanStep(player, first))) {
 			wantsMove = true;
 			return true;
 		}
 	}
 	routeTarget = Point { -1, -1 };
-
-	for (int8_t &step : player.walkpath)
-		step = WALK_NONE;
-	// Search the level ourselves first: the engine pathfinder has a node budget, cuts wall
-	// corners and walks straight over a staircase it was never told to take.
-	if (!RouteTo(player, target)) {
-		MakePlrPath(player, target, endspace);
-		PathBlockedByStair(player);
-		// The engine pathfinder cuts wall corners, and a route whose first step the engine's
-		// own PlrDirOK() refuses is a route the hero animates in place and never walks. Drop
-		// it so the waypoint fallbacks below look for a legal first step.
-		if (player.walkpath[0] != WALK_NONE) {
-			const Direction first = DirectionForWalkCode(player.walkpath[0]);
-			if (first == Direction::NoDirection || !CanStep(player, first))
-				std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
-		}
-	}
-	if (player.walkpath[0] == WALK_NONE) {
-		// FindPath gives up when the goal lies beyond its node budget, which is why a far
-		// staircase or vendor used to look unreachable: walk there in legs instead.
-		const Point start = player.position.future;
-		const int dx = target.x - start.x;
-		const int dy = target.y - start.y;
-		const int span = std::max(std::abs(dx), std::abs(dy));
-		for (int leg = std::min(span, 22); leg >= 3 && player.walkpath[0] == WALK_NONE; leg -= 2) {
-			const Point waypoint { start.x + (dx * leg) / span, start.y + (dy * leg) / span };
-			MakePlrPath(player, waypoint, true);
-			PathBlockedByStair(player);
-		}
-	}
-	if (player.walkpath[0] == WALK_NONE) {
-		// The legs above walk straight at the goal and only work in open space. In a
-		// labyrinth the route has to be searched: take a waypoint from the breadth-first
-		// route and let the engine cover that short leg.
-		for (const int steps : { 12, 5, 2 }) {
-			const Point waypoint = FloodWaypoint(player, target, steps);
-			if (waypoint.x < 0)
-				break;
-			MakePlrPath(player, waypoint, true);
-			PathBlockedByStair(player);
-			if (player.walkpath[0] != WALK_NONE)
-				break;
-		}
-	}
-	if (player.walkpath[0] == WALK_NONE) {
-		// Last resort: one greedy step that shortens the distance, so a wall is walked
-		// around leg by leg instead of the errand being declared impossible.
-		const Point start = player.position.future;
-		Point best {};
-		int bestDistance = start.WalkingDistance(target);
-		for (const Direction dir : AllDirections) {
-			const Point next = start + dir;
-			if (!PosOkPlayer(player, next))
-				continue;
-			if (IsUnwantedStair(next))
-				continue;
-			if (!devilution::CanStep(start, next))
-				continue;               // the engine refuses a step through a solid corner
-			const int distance = next.WalkingDistance(target);
-			if (distance < bestDistance) {
-				bestDistance = distance;
-				best = next;
-			}
-		}
-		if (bestDistance < start.WalkingDistance(target))
-			MakePlrPath(player, best, true);
-	}
-	if (player.walkpath[0] == WALK_NONE)
+	Point stopAt { -1, -1 };
+	if (!FindRoute(player, target, endspace, stopAt)) {
+		if (ticks % 60 == 0)
+			TraceFmt("bot: no route to (%d,%d) from (%d,%d): %s after %d tiles (goal walkable %d, start walkable %d)",
+			    target.x, target.y, player.position.tile.x, player.position.tile.y, routeFail, routeExpanded,
+			    IsTileWalkable(target) ? 1 : 0, IsTileWalkable(player.position.tile) ? 1 : 0);
 		return false;
-	routeTarget = target;
-
-	Point tile = player.position.future;
-	size_t length = 0;
-	for (const int8_t code : player.walkpath) {
-		if (code == WALK_NONE)
-			break;
-		const Direction dir = DirectionForWalkCode(code);
-		if (dir == Direction::NoDirection)
-			break;
-		tile += dir;
+	}
+	if (player.walkpath[0] == WALK_NONE) {
+		// The first move of the route is an action, not a step: open the door or smash the
+		// barrel, then let the next tick route again through the opening.
 		int doorIndex = -1;
-		// A shut door blocks the way even though PosOkPlayer() cannot see objects. The old
-		// test also required PosOkPlayer() to be false, so the walkpath kept the step onto
-		// the closed door, the engine refused it, the next plan produced the same route, and
-		// the hero paced in front of the door for ever. Stop at the first shut door and open
-		// it; an open door is ordinary floor.
-		if (GetDoorIndex(tile, doorIndex)) {
-			const bool shut = doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed;
-			if (shut) {
-				if (tile == doorIgnored && ticks < doorIgnoreUntil)
-					break;              // this door refuses to open: give up on the route
-				player.walkpath[length] = WALK_NONE;
-				if (length == 0) {
-					OperateDoor(player, tile, doorIndex);
-					return true;
-				}
-				break;
-			}
+		if (GetDoorIndex(stopAt, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed) {
+			OperateDoor(player, stopAt, doorIndex);
+			routeTarget = target;
+			routeEndspace = endspace;
+			routeTick = ticks;
+			return true;
 		}
-		// An unbroken barrel in the way: walk up to it, then smash it on the next order.
 		int barrelIndex = -1;
-		if (GetBarrelIndex(tile, barrelIndex)) {
-			player.walkpath[length] = WALK_NONE;
-			if (length == 0) {
-				SmashBarrel(player, tile, barrelIndex);
-				return true;
-			}
-			break;
+		if (GetBarrelIndex(stopAt, barrelIndex)) {
+			SmashBarrel(player, stopAt, barrelIndex);
+			routeTarget = target;
+			routeEndspace = endspace;
+			routeTick = ticks;
+			return true;
 		}
-		length++;
-	}
-	if (length == 0) {
-		// Log where the route died: without this the trace only showed "nothing happened".
-		if (ticks % 120 == 0)
-			TraceFmt("bot: no route to (%d,%d) from (%d,%d) (engine pathfinder and BFS both failed)", target.x, target.y, player.position.tile.x, player.position.tile.y);
 		return false;
 	}
+	int steps = 0;
+	while (steps < static_cast<int>(MaxPathLength) && player.walkpath[steps] != WALK_NONE)
+		steps++;
+	stepsTaken += steps;
 	wantsMove = true;
-	stepsTaken += static_cast<int>(length);
+	routeTarget = target;
+	routeEndspace = endspace;
+	routeTick = ticks;
 	return true;
 }
 

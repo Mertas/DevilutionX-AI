@@ -107,13 +107,15 @@ void TraceHeartbeat(const Player &player)
 {
 	if (heartbeat % 200 != 0)
 		return;
-	char line[384];
+	char line[512];
 	std::snprintf(line, sizeof(line),
-	    "bot: hb=%d tick=%d self=(%d,%d) level=%d plrlevel=%d active=%d pmode=%d act=%d walk0=%d frame=%d/%d tc=%d hp=%d steps=%d refused=%d attacks=%d descents=%d lvlT=%d quiet=%d cov=%d why=%s",
+	    "bot: hb=%d tick=%d self=(%d,%d) level=%d plrlevel=%d active=%d plractive=%d pmode=%d act=%d walk0=%d frame=%d/%d tpf=%d tc=%d tmp=(%d,%d) fut=(%d,%d) hp=%d steps=%d refused=%d attacks=%d descents=%d lvlT=%d quiet=%d cov=%d why=%s",
 	    heartbeat, ticks, player.position.tile.x, player.position.tile.y, currlevel, player.plrlevel,
-	    player.isOnActiveLevel() ? 1 : 0, static_cast<int>(player._pmode), static_cast<int>(player.destAction),
+	    player.isOnActiveLevel() ? 1 : 0, player.plractive ? 1 : 0, static_cast<int>(player._pmode), static_cast<int>(player.destAction),
 	    static_cast<int>(player.walkpath[0]), player.AnimInfo.currentFrame, player.AnimInfo.numberOfFrames,
-	    player.AnimInfo.tickCounterOfCurrentFrame, player._pHitPoints, stepsTaken, stepsRefused, attacksMade, descents,
+	    static_cast<int>(player.AnimInfo.ticksPerFrame), player.AnimInfo.tickCounterOfCurrentFrame,
+	    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y,
+	    player._pHitPoints, stepsTaken, stepsRefused, attacksMade, descents,
 	    levelTicks, quietTicks, VisitedTiles(), lastOrderWhy);
 	Trace(line);
 }

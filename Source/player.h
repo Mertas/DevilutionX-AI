@@ -916,6 +916,15 @@ inline bool IsInspectingPlayer()
 }
 extern bool MyPlayerIsDead;
 
+/**
+ * @brief Monster that last hit MyPlayer with an attack or a missile (-1 when none).
+ *
+ * A ranged monster behind a closed door is invisible to the bot's "nearest monster" scan,
+ * so the hero stood there being shot without ever opening the door. PlayerMHit() records the
+ * shooter here and the bot goes after it.
+ */
+extern int MyPlayerLastAttacker;
+
 Player *PlayerAtPosition(Point position, bool ignoreMovingPlayers = false);
 
 void LoadPlrGFX(Player &player, player_graphic graphic);

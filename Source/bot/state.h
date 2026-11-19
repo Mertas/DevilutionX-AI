@@ -46,6 +46,12 @@ constexpr int ShopVisitLimit = 3000;
 constexpr int ShopRetryDelay = 1200;
 constexpr int ShopKeyDelay = 4;
 
+/** @brief Loot and chests wait while a monster stands this close: fight first, collect after. */
+constexpr int LootSafeRadius = 3;
+
+/** @brief How long a monster that hit the hero stays the priority target. */
+constexpr int AttackerMemory = 900;
+
 constexpr int IdentifyCost = 100;
 constexpr int GoldReserve = 250;
 
@@ -181,7 +187,13 @@ constexpr int AttackLoopTicks = 240;
 
 extern int loopSince;
 
+/** @brief Tile the loop guard last saw the target on (a moving target resets the timer). */
+extern Point loopMonsterTile;
+
 extern int swingHitsBefore;
+
+/** @brief Tile the monster stood on when the swing was ordered (a moving target is not a miss). */
+extern Point swingTile;
 
 extern int swingAtTick;
 

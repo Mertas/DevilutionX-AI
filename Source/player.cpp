@@ -59,6 +59,7 @@ Player *MyPlayer;
 std::vector<Player> Players;
 Player *InspectPlayer;
 bool MyPlayerIsDead;
+int MyPlayerLastAttacker = -1;
 
 namespace {
 
@@ -100,6 +101,14 @@ void HandleWalkMode(Player &player, Direction dir)
 	const auto &dirModeParams = WalkSettings[static_cast<size_t>(dir)];
 	SetPlayerOld(player);
 	if (!PlrDirOK(player, dir)) {
+		// Diagnostic: the engine refused a step the bot believed in. Without this the only
+		// symptom is a hero walking on the spot with the walk animation restarting.
+		static int refusedLogs = 0;
+		if (++refusedLogs % 200 == 1) {
+			Log("plr: walk refused dir {} at ({},{}) pmode {} pdir {} temp ({},{}) future ({},{})",
+			    static_cast<int>(dir), player.position.tile.x, player.position.tile.y, static_cast<int>(player._pmode), static_cast<int>(player._pdir),
+			    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y);
+		}
 		return;
 	}
 
@@ -139,6 +148,11 @@ void StartWalk(Player &player, Direction dir, bool pmWillBeCalled)
 
 	StartWalkAnimation(player, dir, pmWillBeCalled);
 	HandleWalkMode(player, dir);
+	if (&player == MyPlayer) {
+		static int starts = 0;
+		if (++starts % 50 == 1)
+			Log("plr: walk start dir {} from ({},{}) pmode {} temp ({},{})", static_cast<int>(dir), player.position.tile.x, player.position.tile.y, static_cast<int>(player._pmode), player.position.temp.x, player.position.temp.y);
+	}
 }
 
 void ClearStateVariables(Player &player)
@@ -378,6 +392,11 @@ void InitLevelChange(Player &player)
  */
 bool DoWalk(Player &player)
 {
+	if (&player == MyPlayer) {
+		static int done = 0;
+		if (player.AnimInfo.isLastFrame() && ++done % 50 == 1)
+			Log("plr: walk last frame, moving from ({},{}) to temp ({},{})", player.position.tile.x, player.position.tile.y, player.position.temp.x, player.position.temp.y);
+	}
 	// Play walking sound effect on certain animation frames
 	if (*GetOptions().Audio.walkingSound && (leveltype != DTYPE_TOWN || sgGameInitInfo.bRunInTown == 0)) {
 		if (player.AnimInfo.currentFrame == 0
@@ -3724,6 +3743,19 @@ void ProcessPlayers()
 			player.previewCelSprite = std::nullopt;
 			if (player._pmode != PM_DEATH || player.AnimInfo.tickCounterOfCurrentFrame != 40)
 				player.AnimInfo.processAnimation();
+
+			if (&player == MyPlayer) {
+				// Diagnostic: a hero that is ordered to walk and stays on one tile can be seen
+				// here (pmode never becomes a walk mode) or in the walk start/done lines below.
+				static int probes = 0;
+				if (++probes % 100 == 0) {
+					Log("plr: pmode {} walk0 {} anim {}/{} tpf {} tmp ({},{}) fut ({},{}) tile ({},{})",
+					    static_cast<int>(player._pmode), static_cast<int>(player.walkpath[0]),
+					    player.AnimInfo.currentFrame, player.AnimInfo.numberOfFrames, static_cast<int>(player.AnimInfo.ticksPerFrame),
+					    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y,
+					    player.position.tile.x, player.position.tile.y);
+				}
+			}
 		}
 	}
 }

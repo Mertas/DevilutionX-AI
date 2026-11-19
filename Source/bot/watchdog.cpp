@@ -536,6 +536,10 @@ void UpdateSwingVerdict()
 			swingTarget = -1; // it died to something else: no verdict
 		} else if (swung.hitPoints > swingHitsBefore) {
 			swingTarget = -1; // it healed, the sample is spoiled
+		} else if (swung.position.tile != swingTile) {
+			// The monster stepped off the tile the blow was aimed at: a moving target is not a
+			// wide swing, and counting it as one wrote off healthy monsters after six blows.
+			swingTarget = -1;
 		} else if (ticks - swingAtTick > 40) {
 			// A full swing animation later the monster is untouched: the blow went wide.
 			// A monster that eats wide blow after wide blow is behind a railing or a diagonal

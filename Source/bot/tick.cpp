@@ -433,23 +433,6 @@ void Tick()
 		}
 	}
 
-	// Loot underfoot comes before the next fight: the hero should not leave gold lying a
-	// step away just because some monster three rooms over is still on the target list.
-	// Loot the hero is already standing on is free: take it even with a monster in sight -
-	// but not while a monster is close enough to swing: the hero used to step away from a
-	// monster in melee range to grab a potion and take blows for the whole walk.
-	if (ThreatWithin(*player, 1) < 0 && PickUpNearby(*player, 2)) {
-		NoteOrder("pickup-near");
-		return;
-	}
-	// Otherwise reach for loot only when no monster is close enough to break the walk there.
-	// The old 3-tile gate meant nearly every item was skipped: the dungeon almost always has
-	// something on the target list inside that radius.
-	if (ThreatWithin(*player, 9) < 0 && PickUpNearby(*player)) {
-		NoteOrder("pickup-far");
-		return;
-	}
-
 	int targetDistance = 1;
 	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
 	// The sticky target must obey the ignore list: a monster that was written off (it swings
@@ -474,6 +457,16 @@ void Tick()
 	if (AttackOrApproach(player, self, target, targetDistance))
 		return;
 
+	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,
+	// which made every coin in reach cut the chase short: the trace read fight, loot, fight,
+	// loot, work, loot for hours - the hero looked like it could not make up its mind, walked
+	// between monsters with its pack open and left fights half-finished. Monsters always come
+	// first; the room has to be quiet before the pack opens.
+	if (ThreatWithin(*player, LootSafeRadius) < 0 && PickUpNearby(*player)) {
+		NoteOrder("pickup");
+		return;
+	}
+
 	// A pending floor change is walked, never teleported: the hero goes to the stairs
 	// herself. Monsters within reach were handled above, so the trip is still safe.
 	if (StairErrand(*player)) {
@@ -482,13 +475,10 @@ void Tick()
 	}
 
 	// No monster in reach: sweep up whatever lies on the floor before moving on. After a town
-	// trip the floor is fresh and the sweep would be a waste: only the stairs matter.
+	// trip the floor is fresh and the sweep would be a waste: only the stairs matter. The sweep
+	// only runs while the room is quiet: walking into a pack to grab a coin is how the hero
+	// ended up threading between monsters with its pack open.
 	if (!skipSweepAfterTown) {
-		if (PickUpNearby(*player)) {
-			NoteOrder("pickup");
-			return;
-		}
-
 		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a detour
 		// before wandering off. This is what makes the sweep actually finish the level.
 		if (OperateNearbyObject(*player)) {

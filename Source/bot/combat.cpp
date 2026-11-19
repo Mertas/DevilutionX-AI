@@ -105,6 +105,30 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// bot state, so a tick that found nothing returned last tick's monster - usually the
 	// corpse the hero had just killed - and every swing after that went into empty air.
 	int target = -1;
+	// The monster that just shot the hero outranks everything, including the sticky target:
+	// a ranged attacker behind a closed door is invisible to the nearest-monster scan (the
+	// door tile is not walkable), so the hero used to collect loot while arrows came through
+	// the door. The chase walks to the door and opens it - the route treats a shut door as
+	// passable and StepTowards() issues the open.
+	static int recentAttacker = -1;
+	static int recentAttackerTick = 0;
+	if (MyPlayerLastAttacker != recentAttacker) {
+		recentAttacker = MyPlayerLastAttacker;
+		recentAttackerTick = ticks;
+		if (recentAttacker >= 0 && recentAttacker < static_cast<int>(MaxMonsters) && activeMonsterFlag[recentAttacker]
+		    && !IsMonsterDead(Monsters[recentAttacker])) {
+			TraceFmt("bot: monster %d hit the hero from (%d,%d), going after it", recentAttacker,
+			    Monsters[recentAttacker].position.tile.x, Monsters[recentAttacker].position.tile.y);
+		}
+	}
+	if (!escapeRun && recentAttacker >= 0 && recentAttacker < static_cast<int>(MaxMonsters) && ticks - recentAttackerTick < AttackerMemory) {
+		const Monster &shooter = Monsters[recentAttacker];
+		if (activeMonsterFlag[recentAttacker] && !IsMonsterDead(shooter) && !CanTalkToMonst(shooter)
+		    && !IsMonsterUnhittable(recentAttacker) && WalkReachable(*player, shooter.position.tile)) {
+			targetDistance = self.WalkingDistance(shooter.position.tile);
+			return recentAttacker;
+		}
+	}
 	// Closest living monster within walking reach.
 	// Stay on the monster that was hit last: one blow each into a pack kills nobody, which is
 	// exactly what the trace showed (a new target every swing, no experience for hours).
@@ -235,9 +259,15 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				// tiles, a monster shoved into a wall. Hammering it every tick froze the bot for
 				// thousands of ticks in builds 50-60, so count hits that actually land.
 				const int targetHits = Monsters[target].hitPoints;
-				if (loopMonster != target || loopMonsterHits != targetHits) {
+				// A monster that keeps moving is not a monster whose blows "never land": the swing
+				// resolves on the tile the hero faced at the hit frame, and a sidestepping target
+				// leaves it. Counting those as air swings wrote off healthy monsters ("attacks
+				// only some of them") and the give-up path then stepped away from the fight.
+				const Point targetTile = Monsters[target].position.tile;
+				if (loopMonster != target || loopMonsterHits != targetHits || loopMonsterTile != targetTile) {
 					loopMonster = target;
 					loopMonsterHits = targetHits;
+					loopMonsterTile = targetTile;
 					loopSince = ticks;
 				} else if (ticks - loopSince > AttackLoopTicks) {
 					// The blows really never land (inside a wall, a corner the engine cannot
@@ -309,6 +339,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 					swingTarget = target;
 					swingHitsBefore = targetHits;
 					swingAtTick = ticks;
+					swingTile = position;
 				}
 				attackedMonster = target;
 				lastCombatTick = ticks;

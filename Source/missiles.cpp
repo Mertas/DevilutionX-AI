@@ -999,6 +999,12 @@ bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, 
 		return false;
 	}
 
+	// Remember the shooter: a ranged monster behind a closed door never shows up as a target
+	// for the bot (closed doors are not walkable), so the hero was shot at from the dark and
+	// never opened the door to answer. The bot reads this and goes after the shooter.
+	if (&player == MyPlayer && monster != nullptr)
+		MyPlayerLastAttacker = static_cast<int>(monster - Monsters);
+
 	const MissileData &missileData = GetMissileData(mtype);
 
 	if (HasAnyOf(player._pSpellFlags, SpellFlag::Etherealize) && missileData.isArrow()) {

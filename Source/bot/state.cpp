@@ -123,7 +123,11 @@ int sweptSince = -1;
 
 int loopSince = 0;
 
+Point loopMonsterTile {};
+
 int swingHitsBefore = 0;
+
+Point swingTile {};
 
 int swingAtTick = 0;
 
