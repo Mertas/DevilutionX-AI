@@ -922,105 +922,11 @@ namespace bot {
 
 
 
-/** @brief First junk item in the pack, or -1 when there is nothing to sell. */
-int FindJunk(const Player &player)
-{
-	for (int i = 0; i < player._pNumInv; i++) {
-		if (IsJunk(player, player.InvList[i]))
-			return i;
-	}
-	return -1;
-}
 
-/** @brief What the smith would pay for everything the bot is willing to sell. */
-int JunkValue(const Player &player)
-{
-	int total = 0;
-	for (int i = 0; i < player._pNumInv; i++) {
-		if (IsJunk(player, player.InvList[i]))
-			total += SellPrice(player.InvList[i]);
-	}
-	return total;
-}
 
-bool HasUpgrade(const Player &player)
-{
-	bool found = false;
-	auto scan = [&](Item *stock, int count) {
-		for (int i = 0; i < count; i++) {
-			const Item &candidate = stock[i];
-			if (candidate.isEmpty() || !player.CanUseItem(candidate))
-				continue;               // not for this hero class or level
-			if (candidate._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
-				continue;               // a bow is not an upgrade for a warrior or a sorcerer
-			const int worn = WornValueFor(player, candidate);
-			if (worn < 0 || candidate._iIvalue <= worn)
-				continue;               // no better than what is already worn
-			// A weapon is not a luxury: an unarmed hero cannot fight at all, so the reserve
-			// does not apply to replacing one.
-			const int reserve = IsUnarmed(player) ? 0 : GoldReserve;
-			if (player._pGold < candidate._iIvalue + reserve)
-				continue;               // out of the budget, not out of the shop
-			if (!CanFitItemInInventory(player, candidate))
-				continue;               // no room in the pack or on the body
-			found = true;
-		}
-	};
-	scan(PremiumItems, SMITH_PREMIUM_ITEMS);
-	scan(SmithItems, SMITH_ITEMS);
-	return found;
-}
 
-/** @brief True when a worn or packed piece has lost durability and the smith should fix it. */
-bool HasRepairNeeded(const Player &player)
-{
-	for (const Item &item : player.InvBody) {
-		if (!item.isEmpty() && item._iMaxDur > 0 && item._iDurability < item._iMaxDur)
-			return true;
-	}
-	for (int i = 0; i < player._pNumInv; i++) {
-		const Item &item = player.InvList[i];
-		if (!item.isEmpty() && item._iMaxDur > 0 && item._iDurability < item._iMaxDur)
-			return true;
-	}
-	return false;
-}
 
-/**
- * @brief Next supply worth buying at Adria, or -1.
- *
- * Healing potions keep the hero alive and scrolls of town portal are what let it leave a
- * deep floor without the long climb; both are bought whenever the stock and the purse allow.
- */
-int FindSupply(const Player &player, bool heal, bool portal)
-{
-	// Healing potions are Pepin's trade: Adria's rack filters them out (WitchItemOk()), so
-	// looking for them in WitchItems found nothing and the potions errand never ran. Her
-	// rack is where the town-portal scrolls are.
-	const Item *rack = heal ? HealerItems : WitchItems;
-	const int count = heal ? static_cast<int>(sizeof(HealerItems) / sizeof(HealerItems[0])) : WITCH_ITEMS;
-	for (int i = 0; i < count; i++) {
-		const Item &stock = rack[i];
-		if (stock.isEmpty())
-			continue;
-		const bool matches = heal
-		    ? (stock._iMiscId == IMISC_HEAL || stock._iMiscId == IMISC_FULLHEAL)
-		    : stock.isScrollOf(SpellID::TownPortal);
-		if (!matches)
-			continue;
-		// Only the wanted item's price has to fit the purse. Bailing out on the first
-		// expensive piece of stock is what hid the cheap potions behind it.
-		if (player._pGold >= stock._iIvalue)
-			return i;
-	}
-	return -1;
-}
 
-/** @brief True when neither hand holds anything: an unarmed hero does almost no damage. */
-bool IsUnarmed(const Player &player)
-{
-	return player.InvBody[INVLOC_HAND_LEFT].isEmpty() && player.InvBody[INVLOC_HAND_RIGHT].isEmpty();
-}
 
 
 
