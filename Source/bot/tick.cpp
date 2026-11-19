@@ -422,8 +422,10 @@ void Tick()
 
 	// Loot underfoot comes before the next fight: the hero should not leave gold lying a
 	// step away just because some monster three rooms over is still on the target list.
-	// Loot the hero is already standing on is free: take it even with a monster in sight.
-	if (PickUpNearby(*player, 2)) {
+	// Loot the hero is already standing on is free: take it even with a monster in sight -
+	// but not while a monster is close enough to swing: the hero used to step away from a
+	// monster in melee range to grab a potion and take blows for the whole walk.
+	if (ThreatWithin(*player, 1) < 0 && PickUpNearby(*player, 2)) {
 		NoteOrder("pickup-near");
 		return;
 	}
@@ -440,7 +442,11 @@ void Tick()
 	// The sticky target must obey the ignore list: a monster that was written off (it swings
 	// back through a railing, it never makes contact) used to stay the chosen target, so the
 	// hero ordered the same hopeless attack for thousands of ticks and never moved on.
-	if (target >= 0 && (IsMonsterIgnored(target) || IsMonsterUnhittable(target)))
+	// A monster in melee range is the exception: the ignore list is a walking decision, and
+	// dropping an adjacent target sent the hero off to loot chests while the thing next to it
+	// kept swinging ("does not kill the monster right beside it").
+	if (target >= 0 && (IsMonsterIgnored(target) || IsMonsterUnhittable(target))
+	    && Monsters[target].position.tile.WalkingDistance(self) > 1)
 		target = -1;
 	if (StepOffOwnTile(player, self))
 		return;

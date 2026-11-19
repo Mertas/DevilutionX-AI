@@ -351,17 +351,23 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 			return;
 		}
 	}
-	// Experience watchdog: experience only comes from kills, so a hero whose experience has
-	// not moved for a couple of minutes is not fighting anything - the loop the player sees.
-	// The floor is written off and left for the stairs; a fresh floor brings new monsters.
+	// Kill watchdog: a hero that is not fighting anything is the loop the player sees. The
+	// floor is written off and left for the stairs; a fresh floor brings new monsters.
+	// Experience was the old signal and it lies for an over-levelled hero: the engine scales
+	// the gain by monsterLevel - playerLevel, so level 16 killing level-2 monsters every few
+	// seconds gains exactly zero xp and every floor looked stalled. The live monster count is
+	// honest - it falls on every kill and jumps when a new floor is generated.
 	{
 		static uint32_t lastExperience = 0;
+		static int lastLiveMonsters = -1;
 		static int experienceSince = 0;
-		if (player->_pExperience != lastExperience) {
+		const int liveMonsters = LiveMonsterCount();
+		if (player->_pExperience != lastExperience || liveMonsters != lastLiveMonsters) {
 			lastExperience = player->_pExperience;
+			lastLiveMonsters = liveMonsters;
 			experienceSince = ticks;
 		} else if (currlevel > 0 && !wantTown && !wantDescend && ticks - experienceSince > XpStallTicks) {
-			TraceFmt("bot: no experience for %d ticks (%u xp), writing off this floor", ticks - experienceSince, static_cast<unsigned>(lastExperience));
+			TraceFmt("bot: no kill for %d ticks (%u xp, %d monsters alive), writing off this floor", ticks - experienceSince, static_cast<unsigned>(lastExperience), liveMonsters);
 			experienceSince = ticks;
 			MarkBlockedRegion(self);
 			attackedMonster = -1;

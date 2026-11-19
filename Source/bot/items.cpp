@@ -160,9 +160,6 @@ bool WearIfBetter(Player &player, int slot)
 	if (loc == NUM_INVLOC)
 		return false;
 	const Item &worn = player.InvBody[loc];
-	const int wornValue = (!worn.isEmpty() && worn._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
-	    ? 0                             // any real weapon beats a bow in a warrior's hands
-	    : (worn.isEmpty() ? 0 : worn._iIvalue);
 	const int candidateScore = GearScore(player, candidate);
 	const int wornScore = WornScoreFor(player, candidate);
 	if (!worn.isEmpty() && wornScore >= candidateScore)
