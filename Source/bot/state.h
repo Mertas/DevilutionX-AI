@@ -185,6 +185,52 @@ extern int swingAtTick;
 
 extern int chaseTarget;
 
+constexpr int ConfineTicks = 1000;
+
+extern int airWatchBase;
+
+extern int airWatchTick;
+
+extern std::array<Point, 5> bounceTrail;
+
+extern int bounceTrailCount;
+
+extern int bounceHits;
+
+extern Point walkStuckPosition;
+
+extern int walkStuckTicks;
+
+constexpr int WalkStuckLimit = 40;
+
+extern int animFrozenFrame;
+
+extern int animFrozenCounter;
+
+extern int animFrozenSinceTick;
+
+extern Point circlingPosition;
+
+constexpr uint16_t VisitLimit = 40;
+
+constexpr int CircleBreakTicks = 300;
+
+extern int laps;
+
+extern int actionGuardTicks;
+
+extern Point actionGuardPosition;
+
+extern int pmodeGuardTicks;
+
+extern Point pmodeGuardPosition;
+
+constexpr int PModeGuardTicks = 480;
+
+constexpr int XpStallTicks = 6000;
+
+constexpr int StillLimit = 400;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

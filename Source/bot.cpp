@@ -113,6 +113,29 @@ using bot::FindBarrelToSmash;
 using bot::HasWorkLeft;
 using bot::OperateNearbyObject;
 using bot::PickUpNearby;
+using bot::StillLimit;
+using bot::XpStallTicks;
+using bot::PModeGuardTicks;
+using bot::pmodeGuardPosition;
+using bot::pmodeGuardTicks;
+using bot::actionGuardPosition;
+using bot::actionGuardTicks;
+using bot::laps;
+using bot::CircleBreakTicks;
+using bot::VisitLimit;
+using bot::circlingPosition;
+using bot::animFrozenSinceTick;
+using bot::animFrozenCounter;
+using bot::animFrozenFrame;
+using bot::WalkStuckLimit;
+using bot::walkStuckTicks;
+using bot::walkStuckPosition;
+using bot::bounceHits;
+using bot::bounceTrailCount;
+using bot::bounceTrail;
+using bot::airWatchTick;
+using bot::airWatchBase;
+using bot::ConfineTicks;
 using bot::chaseTarget;
 using bot::swingAtTick;
 using bot::swingHitsBefore;
@@ -441,10 +464,7 @@ constexpr int ChaseProgressTicks = 600;
  * dance - and waiting for the floor timer just circles for twenty minutes. The trap is broken
  * by ignoring every nearby monster and crawling out along a wall.
  */
-constexpr int ConfineTicks = 1000;
 /** @brief Air-swing watchdog window: the miss counter and when the window opened. */
-int airWatchBase = 0;
-int airWatchTick = 0;
 /**
  * @brief Direction the hero actually moved last tick, and the monster that walk served.
  *
@@ -461,9 +481,6 @@ int airWatchTick = 0;
  * hero stepped back. Spotting that pattern early is cheaper than the 40-visit circling
  * counter, which only fires after the floor has been circled for a long time.
  */
-std::array<Point, 5> bounceTrail {};
-int bounceTrailCount = 0;
-int bounceHits = 0;
 
 /** @brief How long one wall-follow run lasts before the trail is forgotten. */
 /** @brief Tiles one wall-follow run remembers before it starts over. */
@@ -478,12 +495,6 @@ int bounceHits = 0;
  * when it orders a move this tick, and the chase branch returns before that while a monster
  * is in sight, so this counter is the one that notices the frozen walk.
  */
-Point walkStuckPosition = { -1, -1 };
-int walkStuckTicks = 0;
-constexpr int WalkStuckLimit = 40;
-int animFrozenFrame = -1;
-int animFrozenCounter = -1;
-int animFrozenSinceTick = 0;
 /** @brief Heartbeat at which a level change was first seen pending (0 = none). */
 /**
  * @brief Swings that actually drained the monster they were aimed at.
@@ -493,9 +504,6 @@ int animFrozenSinceTick = 0;
  * blow went into empty floor: the monster had already stepped off the facing tile.
  */
 /** @brief How often each tile was entered on the current floor, to notice circling. */
-Point circlingPosition {-1, -1};
-constexpr uint16_t VisitLimit = 40;
-constexpr int CircleBreakTicks = 300;
 /**
  * @brief Pending floor change, carried out on foot.
  *
@@ -532,18 +540,11 @@ constexpr int CircleBreakTicks = 300;
 /** @brief Same object operated repeatedly without it reacting (a rack/body with no handler). */
 /** @brief Deaths survived in this run (the endless bot gets back up and keeps going). */
 /** @brief Full descents from level 16 back to level 1. */
-int laps = 0;
 /** @brief Set once the demo summary is written; the bot stops touching the player. */
 /** Number of ticks a pending action has stayed unresolved without moving the player. */
-int actionGuardTicks = 0;
-Point actionGuardPosition;
 /** @brief Animation the engine never finishes (stalled chop, walk into a corner), and for how long. */
-int pmodeGuardTicks = 0;
-Point pmodeGuardPosition {};
 /** @brief Adjacent monster whose attacks never land, and the hit points the fight started with. */
 /** Ticks of standing still inside one animation before the bot breaks it off. */
-constexpr int PModeGuardTicks = 480;
-constexpr int StillLimit = 400;         // ticks standing on one tile with a walk order pending
 /** Ticks of hammering one adjacent monster without a single hit point lost. */
 /**
  * @brief Ticks without any experience before the floor is written off.
@@ -552,7 +553,6 @@ constexpr int StillLimit = 400;         // ticks standing on one tile with a wal
  * player sees (circling, fighting nothing that dies, a stuck shop errand). At the bot's pace
  * this is roughly two minutes.
  */
-constexpr int XpStallTicks = 6000;
 
 // ===== Strategy learning =====
 /** @brief Tiles the bot has already walked over on the current level. */

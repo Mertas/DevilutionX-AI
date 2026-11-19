@@ -131,6 +131,38 @@ int swingAtTick = 0;
 
 int chaseTarget = -1;
 
+int airWatchBase = 0;
+
+int airWatchTick = 0;
+
+std::array<Point, 5> bounceTrail {};
+
+int bounceTrailCount = 0;
+
+int bounceHits = 0;
+
+Point walkStuckPosition = { -1, -1 };
+
+int walkStuckTicks = 0;
+
+int animFrozenFrame = -1;
+
+int animFrozenCounter = -1;
+
+int animFrozenSinceTick = 0;
+
+Point circlingPosition {-1, -1};
+
+int laps = 0;
+
+int actionGuardTicks = 0;
+
+Point actionGuardPosition;
+
+int pmodeGuardTicks = 0;
+
+Point pmodeGuardPosition {};
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;
