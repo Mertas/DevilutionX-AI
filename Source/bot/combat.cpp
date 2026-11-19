@@ -143,19 +143,30 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// passable and StepTowards() issues the open.
 	static int recentAttacker = -1;
 	static int recentAttackerTick = 0;
-	if (MyPlayerLastAttacker != recentAttacker) {
-		recentAttacker = MyPlayerLastAttacker;
-		recentAttackerTick = ticks;
-		if (recentAttacker >= 0 && recentAttacker < static_cast<int>(MaxMonsters) && activeMonsterFlag[recentAttacker]
-		    && !IsMonsterDead(Monsters[recentAttacker])) {
+	static int lastHitterSeen = -1;
+	const auto liveAttacker = [](int index) {
+		return index >= 0 && index < static_cast<int>(MaxMonsters) && activeMonsterFlag[index]
+		    && !IsMonsterDead(Monsters[index]) && !CanTalkToMonst(Monsters[index]);
+	};
+	if (MyPlayerLastAttacker != lastHitterSeen) {
+		lastHitterSeen = MyPlayerLastAttacker;
+		// A line of archers all shoot, and every hit used to switch the target to the newest
+		// shooter: the hero ran along the shooting gallery without ever finishing one - "it
+		// gets lost among the shooters". A new attacker is only adopted once the current one
+		// is dead or its memory expired; while it lives, its clock is kept fresh.
+		const bool keep = liveAttacker(recentAttacker) && ticks - recentAttackerTick < AttackerMemory;
+		if (keep) {
+			recentAttackerTick = ticks;
+		} else if (liveAttacker(lastHitterSeen)) {
+			recentAttacker = lastHitterSeen;
+			recentAttackerTick = ticks;
 			TraceFmt("bot: monster %d hit the hero from (%d,%d), going after it", recentAttacker,
 			    Monsters[recentAttacker].position.tile.x, Monsters[recentAttacker].position.tile.y);
 		}
 	}
-	if (!escapeRun && recentAttacker >= 0 && recentAttacker < static_cast<int>(MaxMonsters) && ticks - recentAttackerTick < AttackerMemory) {
+	if (!escapeRun && liveAttacker(recentAttacker) && ticks - recentAttackerTick < AttackerMemory) {
 		const Monster &shooter = Monsters[recentAttacker];
-		if (activeMonsterFlag[recentAttacker] && !IsMonsterDead(shooter) && !CanTalkToMonst(shooter)
-		    && !IsMonsterUnhittable(recentAttacker) && WalkReachable(*player, shooter.position.tile)) {
+		if (!IsMonsterUnhittable(recentAttacker) && WalkReachable(*player, shooter.position.tile)) {
 			targetDistance = self.WalkingDistance(shooter.position.tile);
 			return recentAttacker;
 		}
