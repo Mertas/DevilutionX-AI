@@ -25,4 +25,6 @@ int8_t FindScrollSlot(const Player &player, SpellID spell);
 
 std::array<CharacterAttribute, 5> StatPlanFor(HeroClass heroClass);
 
+bool DropSurplusPotions(Player &player);
+
 } // namespace devilution::bot

@@ -6,6 +6,9 @@
  */
 #pragma once
 
+#include <array>
+
+#include "bot/state.h"
 #include "engine/point.hpp"
 #include "player.h"
 
@@ -54,5 +57,29 @@ bool WalkReachable(const Player &player, Point target);
 
 /** @brief True when the bot plays a real game (town, shops, saves). */
 bool NormalMode();
+
+void RememberStair(bool toTown, Point stair);
+
+bool RememberedStair(bool toTown, Point &stair);
+
+Point TownPortalInTown();
+
+bool PathBlockedByStair(Player &player);
+
+bool RouteTo(Player &player, Point goal);
+
+bool PathTo(Player &player, Point target, bool endspace);
+
+bool ReachableTo(Player &player, Point goal);
+
+Point FloodWaypoint(Player &player, Point target, int steps);
+
+extern std::array<Point, MaxDungeonLevel + 1> downStairMemory;
+
+extern std::array<Point, MaxDungeonLevel + 1> upStairMemory;
+
+extern std::array<bool, MaxDungeonLevel + 1> downStairKnown;
+
+extern std::array<bool, MaxDungeonLevel + 1> upStairKnown;
 
 } // namespace devilution::bot

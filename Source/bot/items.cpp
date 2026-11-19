@@ -393,4 +393,30 @@ bool BeltHasRoom(const Player &player)
 	return false;
 }
 
+/**
+ * @brief Drop healing flasks the pack does not need, so a stale hoard stops clogging it.
+ *
+ * Adria does not buy potions and the belt holds eight; everything beyond a small pack reserve
+ * is dropped in town, where the hero stands.
+ */
+bool DropSurplusPotions(Player &player)
+{
+	if (PackPotionCount(player) <= 3)
+		return false;
+	for (int i = player._pNumInv - 1; i >= 0; i--) {
+		const Item &item = player.InvList[i];
+		if (item.isEmpty() || (item._iMiscId != IMISC_HEAL && item._iMiscId != IMISC_FULLHEAL))
+			continue;
+		if (InvDropItem(player, i + INVITEM_INV_FIRST)) {
+			TraceFmt("bot: dropped a surplus healing potion (%d left in the pack)", PackPotionCount(player));
+			return true;
+		}
+		// No free tile beside the hero (a crowded town corner): the flask is surplus either way.
+		player.RemoveInvItem(i);
+		TraceFmt("bot: discarded a surplus healing potion (%d left in the pack)", PackPotionCount(player));
+		return true;
+	}
+	return false;
+}
+
 } // namespace devilution::bot

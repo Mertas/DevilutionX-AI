@@ -9,6 +9,7 @@
 #include <array>
 
 #include "engine/direction.hpp"
+#include "engine/point.hpp"
 
 namespace devilution::bot {
 
