@@ -121,8 +121,6 @@ bool holdReported = false;
 
 int sweptSince = -1;
 
-int target = -1;
-
 int loopSince = 0;
 
 int swingHitsBefore = 0;

@@ -101,6 +101,10 @@ int ThreatWithin(const Player &player, int radius)
 /** @brief Score the monsters and return the closest one worth attacking (-1 when none). */
 int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance)
 {
+	// Local, never a carried-over global: the old code wrote `target` straight into the
+	// bot state, so a tick that found nothing returned last tick's monster - usually the
+	// corpse the hero had just killed - and every swing after that went into empty air.
+	int target = -1;
 	// Closest living monster within walking reach.
 	// Stay on the monster that was hit last: one blow each into a pack kills nobody, which is
 	// exactly what the trace showed (a new target every swing, no experience for hours).
@@ -197,10 +201,15 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 /** @brief Swing at an adjacent monster, or walk up to a far one, guarding against empty swings. */
 bool AttackOrApproach(Player *player, Point self, int target, int targetDistance)
 {
+	// The target can die between ChooseTarget() and this call (a trap, a stray blow, another
+	// monster killing it). Swinging at the corpse is exactly the "attacks never land" loop
+	// the engine log shows, so re-check the slot here as well.
+	if (target >= 0 && (target >= static_cast<int>(MaxMonsters) || !activeMonsterFlag[target] || IsMonsterDead(Monsters[target])))
+		return false;
 	// The action is already ordered: re-ordering it every tick restarted the swing animation
 	// and the hit frame never arrived (7000 orders, no kills). Trust the engine to play the
 	// swing out; the mode check is deliberately narrow because PM_ATTACK lingers on its own.
-	if (player->destAction == ACTION_ATTACKMON)
+	if (player->destAction == ACTION_ATTACKMON || player->destAction == ACTION_ATTACK)
 		return true;
 	if (target >= 0) {
 		const Point position = Monsters[target].position.tile;
@@ -290,8 +299,9 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 					player->Stop();
 				std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
 				NoteOrder("attack", position);
-				player->destAction = ACTION_ATTACKMON;
-				player->destParam1 = target;
+				player->destAction = ACTION_ATTACK;
+				player->destParam1 = position.x;
+				player->destParam2 = position.y;
 				attacksMade++;
 				if (swingTarget < 0) {
 					// Take one blood sample per swing: the resolution check at the top of

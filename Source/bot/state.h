@@ -172,8 +172,6 @@ extern bool holdReported;
 
 extern int sweptSince;
 
-extern int target;
-
 constexpr int AttackRadius = 40;
 
 constexpr int AttackLoopTicks = 240;
