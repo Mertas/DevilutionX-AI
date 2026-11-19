@@ -330,11 +330,15 @@ void WearBestGear(Player &player)
 			const Item &item = player.InvList[i];
 			if (!item.isEquipment() || !item._iStatFlag)
 				continue;
-						const int worn = WornValueFor(player, item);
-			if (worn < 0 || item._iIvalue <= worn)
-				continue;
-			if (item._iIvalue - worn > bestGain) {
-				bestGain = item._iIvalue - worn;
+			// Price is not quality. The old test kept whatever cost more on the hero, so a
+			// plain sword with more damage than an expensive magic one stayed in the pack for
+			// ever and the hero fought with the weaker piece. Compare the gear score instead:
+			// the same number the smith's shelf and the junk filter are judged by.
+			if (WornValueFor(player, item) < 0)
+				continue;               // no slot on the doll it could take
+			const int gain = GearScore(player, item) - WornScoreFor(player, item);
+			if (gain > bestGain) {
+				bestGain = gain;
 				bestSlot = i;
 			}
 		}

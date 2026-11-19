@@ -18,6 +18,7 @@
 #include "diablo.h"
 #include "itemdat.h"
 #include "inv.h"
+#include "qol/stash.h"
 #include "spells.h"
 
 namespace devilution::bot {
@@ -148,13 +149,13 @@ inv_body_loc TargetSlotFor(const Player &player, const Item &item)
 	case ILOC_RING: {
 		const Item &left = player.InvBody[INVLOC_RING_LEFT];
 		const Item &right = player.InvBody[INVLOC_RING_RIGHT];
-		const int leftValue = (left.isEmpty() || !left.isJewelry()) ? -1 : left._iIvalue;
-		const int rightValue = (right.isEmpty() || !right.isJewelry()) ? -1 : right._iIvalue;
-		if (leftValue < 0)
+		const int leftScore = (left.isEmpty() || !left.isJewelry()) ? -1 : GearScore(player, left);
+		const int rightScore = (right.isEmpty() || !right.isJewelry()) ? -1 : GearScore(player, right);
+		if (leftScore < 0)
 			return INVLOC_RING_LEFT;
-		if (rightValue < 0)
+		if (rightScore < 0)
 			return INVLOC_RING_RIGHT;
-		return leftValue <= rightValue ? INVLOC_RING_LEFT : INVLOC_RING_RIGHT;
+		return leftScore <= rightScore ? INVLOC_RING_LEFT : INVLOC_RING_RIGHT;
 	}
 	case ILOC_ONEHAND: {
 		const Item &left = player.InvBody[INVLOC_HAND_LEFT];
@@ -178,7 +179,7 @@ inv_body_loc TargetSlotFor(const Player &player, const Item &item)
 		if (rightFit == 0)
 			return INVLOC_HAND_RIGHT;
 		if (leftFit > 0 && rightFit > 0)
-			return left._iIvalue <= right._iIvalue ? INVLOC_HAND_LEFT : INVLOC_HAND_RIGHT;
+			return GearScore(player, left) <= GearScore(player, right) ? INVLOC_HAND_LEFT : INVLOC_HAND_RIGHT;
 		if (leftFit > 0)
 			return INVLOC_HAND_LEFT;
 		if (rightFit > 0)
@@ -309,10 +310,12 @@ bool IsJunk(const Player &player, const Item &item)
 		return true;                        // a crowded pack keeps magic, not ordinary spares
 	if (!player.CanUseItem(item))
 		return true;                        // the hero can never use it: it is luggage
-	const int worn = WornValueFor(player, item);
-	if (worn < 0)
+	const int wornValue = WornValueFor(player, item);
+	if (wornValue < 0)
 		return true;                        // there is no slot it could even go into
-	return item._iIvalue <= worn;           // a spare if it does not beat the worn piece
+	if (item.isEquipment() && item._iStatFlag && GearScore(player, item) > WornScoreFor(player, item) + UpgradeMargin)
+		return false;                       // a real upgrade is worn, not sold, whatever it cost
+	return item._iIvalue <= wornValue;      // a spare if it does not beat the worn piece
 }
 
 bool IsMiscJunk(const Player &player, const Item &item)
@@ -400,7 +403,11 @@ bool WantsLootItem(const Player &player, const Item &item)
 	}
 	if (item._iMagical != ITEM_QUALITY_NORMAL && !item._iIdentified)
 		return item.isEquipment() || item._iIvalue >= 300;
-	if (item.isEquipment() && item._iIdentified && GearScore(player, item) > WornScoreFor(player, item))
+	// Normal (white) gear is never flagged identified by the engine (SetupItem only sets the
+	// flag for magic items), and the old test read the raw flag: a plain sword with more damage
+	// than the worn magic one was carried only when its price tag was higher, which it never is.
+	const bool named = item._iIdentified || item._iMagical == ITEM_QUALITY_NORMAL;
+	if (item.isEquipment() && named && GearScore(player, item) > WornScoreFor(player, item))
 		return true;                        // a real upgrade, whatever its price tag says
 	if (IsJunk(player, item))
 		return item._iIvalue >= 100;        // cheap junk only clogs the pack on a deep dive
@@ -429,9 +436,19 @@ int JunkValue(const Player &player)
 	return total;
 }
 
-bool HasUpgrade(const Player &player)
+/**
+ * @brief The best upgrade on the smith's racks, scored the way the bot scores worn gear.
+ *
+ * The old test compared price tags (`_iIvalue`): a cheap but strong piece never beat an
+ * expensive but weak one, so the hero kept a starter weapon for ever while the shelves held
+ * better. The score is the same one WearBestGear() uses on the pack, so "better in the shop"
+ * and "better in the pack" cannot disagree any more.
+ * @return price of the best-scoring usable upgrade, -1 when the racks hold none.
+ */
+int BestUpgradePrice(const Player &player)
 {
-	bool found = false;
+	int bestPrice = -1;
+	int bestScore = 0;
 	auto scan = [&](Item *stock, int count) {
 		for (int i = 0; i < count; i++) {
 			const Item &candidate = stock[i];
@@ -439,22 +456,36 @@ bool HasUpgrade(const Player &player)
 				continue;               // not for this hero class or level
 			if (candidate._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
 				continue;               // a bow is not an upgrade for a warrior or a sorcerer
-			const int worn = WornValueFor(player, candidate);
-			if (worn < 0 || candidate._iIvalue <= worn)
+			if (WornValueFor(player, candidate) < 0)
+				continue;               // no slot on the doll this item could take
+			const int score = GearScore(player, candidate);
+			if (score <= WornScoreFor(player, candidate) + UpgradeMargin)
 				continue;               // no better than what is already worn
-			// A weapon is not a luxury: an unarmed hero cannot fight at all, so the reserve
-			// does not apply to replacing one.
-			const int reserve = IsUnarmed(player) ? 0 : GoldReserve;
-			if (player._pGold < candidate._iIvalue + reserve)
-				continue;               // out of the budget, not out of the shop
 			if (!CanFitItemInInventory(player, candidate))
 				continue;               // no room in the pack or on the body
-			found = true;
+			if (bestPrice < 0 || score > bestScore) {
+				bestPrice = candidate._iIvalue;
+				bestScore = score;
+			}
 		}
 	};
 	scan(PremiumItems, SMITH_PREMIUM_ITEMS);
 	scan(SmithItems, SMITH_ITEMS);
-	return found;
+	return bestPrice;
+}
+
+bool HasUpgrade(const Player &player)
+{
+	const int price = BestUpgradePrice(player);
+	if (price < 0)
+		return false;
+	// The counters are paid from the purse and the stash is the bank: a piece the purse cannot
+	// cover right now is still worth the trip, because the town loop fills the purse from the
+	// stash before it walks to the smith. A weapon is not a luxury - an unarmed hero cannot
+	// fight - so the reserve does not apply to replacing one.
+	const int reserve = IsUnarmed(player) ? 0 : GoldReserve;
+	const int budget = player._pGold + static_cast<int>(Stash.gold);
+	return budget >= price + reserve;
 }
 
 /** @brief True when a worn or packed piece has lost durability and the smith should fix it. */

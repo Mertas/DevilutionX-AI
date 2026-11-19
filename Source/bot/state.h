@@ -49,6 +49,9 @@ constexpr int ShopKeyDelay = 4;
 constexpr int IdentifyCost = 100;
 constexpr int GoldReserve = 250;
 
+/** @brief Gear-score gain a shop piece must show before it is worth a purchase. */
+constexpr int UpgradeMargin = 15;
+
 extern bool wantTown;
 extern bool wantDescend;
 extern int townStartTick;

@@ -630,9 +630,19 @@ bool ShopUpgradeRackStep(Player &player)
 	if (index >= 0 && index < count && !stock[index].isEmpty()) {
 		Item &candidate = stock[index];
 		const int worn = WornValueFor(player, candidate);
-		if (player.CanUseItem(candidate) && worn >= 0 && candidate._iIvalue > worn
-		    && player._pGold >= candidate._iIvalue + GoldReserve
-		    && CanFitItemInInventory(player, candidate)) {
+		const int score = GearScore(player, candidate);
+		const int wornScore = WornScoreFor(player, candidate);
+		const bool better = player.CanUseItem(candidate) && worn >= 0 && score > wornScore + UpgradeMargin;
+		const bool affordable = player._pGold >= candidate._iIvalue + GoldReserve;
+		const bool fits = CanFitItemInInventory(player, candidate);
+		// One line per shelf piece looked at: the trace then shows why nothing was bought
+		// (score too low, no gold, no room) instead of a silent "shop done, bought 0".
+		if (shop.lastCursor != cursor || better) {
+			TraceFmt("bot: smith rack %s: score %d worn %d, price %d purse %d, usable %d better %d fits %d", candidate._iIName,
+			    score, wornScore, candidate._iIvalue, player._pGold, player.CanUseItem(candidate) ? 1 : 0, better ? 1 : 0, fits ? 1 : 0);
+		}
+		if (better && affordable && fits) {
+			TraceFmt("bot: buying %s (score %d beats worn %d), price %d of purse %d", candidate._iIName, score, wornScore, candidate._iIvalue, player._pGold);
 			shop.buyLine = index;
 			shop.buyPrice = candidate._iIvalue;
 			StoreEnter();

@@ -491,6 +491,11 @@ void RestoreHeroFromSave(Player &player)
 	player._pManaBase = player._pMaxManaBase;
 	TraceFmt("bot: restored the saved hero into the new game (class %d, level %d, hp %d/%d, gold %d)",
 	    static_cast<int>(player._pClass), player.getCharacterLevel(), player._pHitPoints, player._pMaxHP, player._pGold);
+	// The town was built for the throwaway level-1 hero the new game creates, so Griswold's
+	// racks and the rest of the shelf hold level-1 stock. Rebuild them for the character that
+	// actually woke up: a level-16 hero could otherwise buy nothing but starter gear.
+	if (leveltype == DTYPE_TOWN)
+		SetupTownStores();
 }
 
 } // namespace devilution::bot

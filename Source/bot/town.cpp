@@ -5,6 +5,8 @@
  */
 #include "bot/town.h"
 
+#include <algorithm>
+
 #include "gamemenu.h"
 
 #include "diablo.h"
@@ -314,12 +316,32 @@ bool TownErrand(Player &player)
 			    static_cast<int>(item._itype), static_cast<int>(item._iMiscId), static_cast<int>(item._iSpell), item._iIvalue,
 			    player.CanUseItem(item) ? 1 : 0, IsMiscJunk(player, item) ? 1 : 0, item._iIdentified ? 1 : 0);
 		}
+		// What is on the smith's shelves this visit, judged exactly the way the purchase logic
+		// judges it: score against the worn piece, price, and whether it can be worn at all.
+		// "shop done, bought 0" plus these lines answers "why is my gear still bad".
+		for (int i = 0; i < SMITH_ITEMS; i++) {
+			const Item &item = SmithItems[i];
+			if (item.isEmpty())
+				continue;
+			TraceFmt("bot: smith %d: %s score %d worn %d price %d usable %d fits %d", i, item._iIName, GearScore(player, item),
+			    WornScoreFor(player, item), item._iIvalue, player.CanUseItem(item) ? 1 : 0, CanFitItemInInventory(player, item) ? 1 : 0);
+		}
+		for (int i = 0; i < SMITH_PREMIUM_ITEMS; i++) {
+			const Item &item = PremiumItems[i];
+			if (item.isEmpty())
+				continue;
+			TraceFmt("bot: premium %d: %s score %d worn %d price %d usable %d fits %d", i, item._iIName, GearScore(player, item),
+			    WornScoreFor(player, item), item._iIvalue, player.CanUseItem(item) ? 1 : 0, CanFitItemInInventory(player, item) ? 1 : 0);
+		}
 	}
 	// The stash holds the gold this run banked, and the counters are paid from the purse:
 	// take money back out before the errands pick a task, so a visit is not wasted standing
-	// at a counter the purse cannot afford.
-	if (player._pGold < StashWithdrawTarget && Stash.gold > 0)
-		WithdrawGoldFromStash(player, StashWithdrawTarget - player._pGold);
+	// at a counter the purse cannot afford. The target is the usual float or the price of the
+	// best piece on the smith's shelf, whichever is bigger: a 6000-gold upgrade is worthless
+	// to a purse that is topped up to 2500 every visit, and the stash holds tens of thousands.
+	const int shoppingGoal = std::max(StashWithdrawTarget, BestUpgradePrice(player) + GoldReserve);
+	if (player._pGold < shoppingGoal && Stash.gold > 0)
+		WithdrawGoldFromStash(player, shoppingGoal - player._pGold);
 	// Not a single sip in town: Pepin mends wounds for nothing and the belt is meant for the
 	// dungeon. Drinking here is what sent the hero home with two empty flasks and straight
 	// back down again.

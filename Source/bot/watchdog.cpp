@@ -612,14 +612,16 @@ void UpdateHeroUpkeep(Player *player, Point self)
 	if (ticks % 20 == 0)
 		MarkSeenTiles();
 	if (ticks % 600 == 0) {
-		char body[200] = "";
+		// type/quality/statflag/durability/gear-score/value: the score is the same number the
+		// smith's rack is judged by, so "why was that not bought" is answerable from one line.
+		char body[320] = "";
 		for (int slot = 0; slot < NUM_INVLOC; slot++) {
 			const Item &worn = player->InvBody[slot];
-			char one[24];
+			char one[40];
 			if (worn.isEmpty())
 				std::snprintf(one, sizeof(one), " %d:-", slot);
 			else
-				std::snprintf(one, sizeof(one), " %d:%d/%d/f%d/d%d", slot, static_cast<int>(worn._itype), worn._iMagical, worn._iStatFlag ? 1 : 0, worn._iDurability);
+				std::snprintf(one, sizeof(one), " %d:%d/%d/f%d/d%d/s%d/v%d", slot, static_cast<int>(worn._itype), worn._iMagical, worn._iStatFlag ? 1 : 0, worn._iDurability, GearScore(*player, worn), worn._iIvalue);
 			std::strncat(body, one, sizeof(body) - std::strlen(body) - 1);
 		}
 		TraceFmt("bot: body%s%s", body, IsUnarmed(*player) ? " | UNARMED" : "");

@@ -63,6 +63,10 @@ bool HasUnidentifiedWorn(const Player &player);
 
 int FindJunk(const Player &player);
 int JunkValue(const Player &player);
+
+/** @brief Price of the best piece in the smith's racks that beats what is worn, -1 when none. */
+int BestUpgradePrice(const Player &player);
+
 bool HasUpgrade(const Player &player);
 bool HasRepairNeeded(const Player &player);
 int FindSupply(const Player &player, bool heal, bool portal);
