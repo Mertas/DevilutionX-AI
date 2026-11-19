@@ -65,6 +65,34 @@ constexpr int StairHardLimit = 9000;
 
 extern int stairIssuedTick;
 
+extern int stepsTaken;
+
+extern int stepsRefused;
+
+extern int heartbeat;
+
+extern int attacksMade;
+
+extern int descents;
+
+extern int levelTicks;
+
+extern int quietTicks;
+
+extern int lastCoveredTiles;
+
+extern Point orderAt;
+
+extern int swingsLanded;
+
+extern int swingsIntoAir;
+
+extern bool demoFinished;
+
+extern const char *orderKind;
+
+extern const char *lastOrderWhy;
+
 extern int ticks;
 
 /** @brief Deaths this run: the strategy score is punished for them. */

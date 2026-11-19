@@ -19,6 +19,34 @@ bool goalReached = false;
 
 int stairIssuedTick = 0;    // tick the walk order was given: hard safety cap
 
+int stepsTaken = 0;
+
+int stepsRefused = 0;
+
+int heartbeat = 0;
+
+int attacksMade = 0;
+
+int descents = 0;
+
+int levelTicks = 0;
+
+int quietTicks = 0;
+
+int lastCoveredTiles = -1;   // highest cov seen on this floor
+
+Point orderAt = { -1, -1 };
+
+int swingsLanded = 0;
+
+int swingsIntoAir = 0;
+
+bool demoFinished = false;
+
+const char *orderKind = "idle";
+
+const char *lastOrderWhy = "start";
+
 int ticks = 0;
 int deaths = 0;
 bool gearSaleWanted = false;

@@ -5,6 +5,10 @@
  */
 #include "bot/level.h"
 
+#include "levels/trigs.h"
+
+#include "bot/explore.h"
+
 #include <cstdio>
 
 #include "bot/combat.h"
@@ -51,6 +55,32 @@ void Autosave(bool force)
 	char line[96];
 	std::snprintf(line, sizeof(line), "bot: saved (level %d, tick %d, slot %u)", currlevel, ticks, static_cast<unsigned>(gSaveNumber));
 	Trace(line);
+}
+
+/**
+ * @brief Nearest staircase that carries one of the given level-change messages.
+ * @return false when this floor has no such stairs at all.
+ */
+bool FindStair(const Player &player, const int *messages, int count, Point &result)
+{
+	int bestDistance = 1 << 20;
+	for (int i = 0; i < numtrigs; i++) {
+		bool matches = false;
+		for (int m = 0; m < count; m++) {
+			if (trigs[i]._tmsg == messages[m]) {
+				matches = true;
+				break;
+			}
+		}
+		if (!matches)
+			continue;
+		const int distance = player.position.tile.WalkingDistance(trigs[i].position);
+		if (distance >= bestDistance)
+			continue;
+		bestDistance = distance;
+		result = trigs[i].position;
+	}
+	return bestDistance < (1 << 20);
 }
 
 } // namespace devilution::bot
