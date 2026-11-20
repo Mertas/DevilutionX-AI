@@ -15,6 +15,9 @@ constexpr int PickupForgetTicks = 900;
 constexpr int PickupReach = 200;
 
 bool PickUpNearby(Player &player, int reach = PickupReach);
+
+/** @brief Nearest wanted pile, without touching the sticky target (a distance probe). */
+bool FindBestLoot(const Player &player, Point &at, int reach = PickupReach);
 bool LootLeft(const Player &player);
 void IgnorePickup(int index, Point at);
 

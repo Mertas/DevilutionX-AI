@@ -30,6 +30,37 @@ Point pickupIgnoredAt { -1, -1 };
 int pickupIgnoreUntil = 0;
 int pickupNoRoomUntil = 0;
 
+/**
+ * @brief Nearest pile worth walking to, without side effects.
+ *
+ * The sweep compares this distance with the nearest chest, bookcase or barrel and does
+ * whichever is closer, so the hero no longer finishes every coin on the floor before walking
+ * to the chest standing next to it.
+ */
+bool FindBestLoot(const Player &player, Point &at, int reach)
+{
+	const Point self = player.position.tile;
+	int bestDistance = reach;
+	bool found = false;
+	for (int i = 0; i < ActiveItemCount; i++) {
+		const int ii = ActiveItems[i];
+		if ((ii == pickupIgnored || Items[ii].position == pickupIgnoredAt) && ticks < pickupIgnoreUntil)
+			continue;
+		const Item &item = Items[ii];
+		if (item.isEmpty() || dItem[item.position.x][item.position.y] == 0)
+			continue;
+		if (!WantsLootItem(player, item))
+			continue;
+		const int distance = std::abs(item.position.x - self.x) + std::abs(item.position.y - self.y);
+		if (distance >= bestDistance)
+			continue;
+		bestDistance = distance;
+		at = item.position;
+		found = true;
+	}
+	return found;
+}
+
 bool PickUpNearby(Player &player, int reach)
 {
 	// Nothing on this floor fits the pack right now: do not spend ticks walking to piles

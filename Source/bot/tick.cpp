@@ -542,36 +542,43 @@ void Tick()
 	// only runs while the room is quiet: walking into a pack to grab a coin is how the hero
 	// ended up threading between monsters with its pack open.
 	if (!skipSweepAfterTown) {
-		// One kind of work at a time. The nearest pile of loot and the nearest chest usually
-		// sit in opposite corners of the room, so re-picking both every tick walked the hero
-		// from one to the other and back: the trace read pickup, object, pickup, object with
-		// the position flipping 58,70 / 48,81. The focus lasts until that kind of work is
-		// done (the picker returns false) or the window runs out.
-		static int sweepFocus = 0;      // 0 none, 1 loot, 2 furniture
-		static int sweepFocusUntil = 0;
-		if (ticks >= sweepFocusUntil)
-			sweepFocus = 0;
-		if (sweepFocus != 2) {
-			if (ThreatWithin(*player, LootSafeRadius) < 0 && PickUpNearby(*player)) {
-				sweepFocus = 1;
-				sweepFocusUntil = ticks + SweepFocusTicks;
-				NoteOrder("pickup");
+		// Whatever is closest wins: a pile of loot, a chest, a bookcase or a barrel. Doing one
+		// kind of work to exhaustion first sent the hero past the chest standing next to it
+		// and back across the room for the coin it had left behind.
+		int lootDistance = 1 << 20;
+		Point lootAt {};
+		if (ThreatWithin(*player, LootSafeRadius) < 0 && FindBestLoot(*player, lootAt))
+			lootDistance = self.WalkingDistance(lootAt);
+		Point objectAt {};
+		Point standOn {};
+		int objectDistance = 1 << 20;
+		if (FindLootableObject(*player, 200, objectAt, standOn))
+			objectDistance = self.WalkingDistance(standOn);
+		Point barrelAt {};
+		int barrelDistance = 1 << 20;
+		if (FindBarrelToSmash(*player, 200, barrelAt))
+			barrelDistance = self.WalkingDistance(barrelAt);
+		const int furnitureDistance = objectDistance < barrelDistance ? objectDistance : barrelDistance;
+		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
+		// detour before wandering off. This is what makes the sweep finish the level.
+		if (lootDistance <= furnitureDistance) {
+			if (PickUpNearby(*player)) {
+				NoteOrder("pickup", lootAt);
 				return;
 			}
-			if (sweepFocus == 1)
-				sweepFocus = 0;          // nothing left to pick: the focus is done
-		}
-		if (sweepFocus != 1) {
-			// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
-			// detour before wandering off. This is what makes the sweep finish the level.
 			if (OperateNearbyObject(*player)) {
-				sweepFocus = 2;
-				sweepFocusUntil = ticks + SweepFocusTicks;
 				NoteOrder("object");
 				return;
 			}
-			if (sweepFocus == 2)
-				sweepFocus = 0;
+		} else {
+			if (OperateNearbyObject(*player)) {
+				NoteOrder("object");
+				return;
+			}
+			if (PickUpNearby(*player)) {
+				NoteOrder("pickup", lootAt);
+				return;
+			}
 		}
 	}
 
