@@ -66,7 +66,7 @@ bool IsLootableObject(const Object &object)
 	case OBJ_TCHEST1:
 	case OBJ_TCHEST2:
 	case OBJ_TCHEST3:
-	case OBJ_SIGNCHEST:
+	case OBJ_SIGNCHEST:             // Ogden's sign: opens once Snotspill has been spoken to
 	case OBJ_SARC:
 	case OBJ_L5SARC:
 	case OBJ_BOOKCASEL:

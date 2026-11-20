@@ -457,6 +457,11 @@ void Tick()
 	if (AttackOrApproach(player, self, target, targetDistance))
 		return;
 
+	// Quest work on the floor outranks the sweep: Ogden's sign chamber only opens once
+	// Snotspill has been spoken to, and the level's way down is inside that set piece.
+	if (QuestFloorErrand(*player, self))
+		return;
+
 	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,
 	// which made every coin in reach cut the chase short: the trace read fight, loot, fight,
 	// loot, work, loot for hours - the hero looked like it could not make up its mind, walked

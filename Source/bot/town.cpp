@@ -172,6 +172,7 @@ bool ReadBook(Player &player)
 
 /** @brief Every decision that happens in town: errands, healing, the visit clock, the way down. */
 constexpr QuestDelivery QuestDeliveries[] = {
+	{ IDI_BANNER, TOWN_TAVERN, TalkID::Tavern, "sign", "Ogden's sign" },
 	{ IDI_ROCK, TOWN_SMITH, TalkID::Smith, "anvil", "the magic rock" },
 	{ IDI_MUSHROOM, TOWN_WITCH, TalkID::Witch, "mushroom", "the black mushroom" },
 	{ IDI_FUNGALTM, TOWN_WITCH, TalkID::Witch, "tome", "the fungal tome" },

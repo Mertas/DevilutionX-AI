@@ -29,6 +29,9 @@ void HandleLevelChange(Player *player, Point self);
 
 bool OpenTownPortal(Player &player);
 
+/** @brief Walk to Snotspill and talk to him (Ogden's sign quest gate), true when it acted. */
+bool QuestFloorErrand(Player &player, Point self);
+
 void RestoreHeroFromSave(Player &player);
 
 constexpr uint32_t RestoreSaveSlot = 9;

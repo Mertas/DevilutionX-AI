@@ -21,6 +21,9 @@
 
 #include "gamemenu.h"
 
+#include "monster.h"
+#include "quests.h"
+
 #include "bot/pickup.h"
 
 #include "bot/town.h"
@@ -383,6 +386,42 @@ void HandleLevelChange(Player *player, Point self)
 		}
 		TracePerception(*player);
 	}
+}
+
+/**
+ * @brief Quest work on the current floor: talk to Snotspill so the sign chamber opens.
+ *
+ * Ogden's sign sits in a set piece whose wall only opens when the hero has spoken to
+ * Snotspill (TalktoMonster() sets Quests[Q_LTBANNER]._qvar1 = 2 and redraws the map). The bot
+ * treats talkable monsters as non-targets, so this one is walked to on purpose and "attacked"
+ * once: CheckNewPath() turns an ACTION_ATTACKMON on a monster with a talk message into
+ * TalktoMonster() instead of a blow.
+ */
+bool QuestFloorErrand(Player &player, Point self)
+{
+	if (!Quests[Q_LTBANNER].IsAvailable() || Quests[Q_LTBANNER]._qvar1 >= 2)
+		return false;
+	const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
+	if (snotspill == nullptr || (snotspill->hitPoints >> 6) <= 0)
+		return false;
+	const int index = static_cast<int>(snotspill - Monsters);
+	if (!activeMonsterFlag[index])
+		return false;
+	const Point tile = snotspill->position.tile;
+	if (self.WalkingDistance(tile) <= 1) {
+		std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+		player.destAction = ACTION_ATTACKMON;
+		player.destParam1 = index;
+		player.destParam2 = 0;
+		NoteOrder("talk", tile);
+		TraceFmt("bot: asking Snotspill about the tavern sign");
+		return true;
+	}
+	if (PathTo(player, tile, true)) {
+		NoteOrder("quest", tile);
+		return true;
+	}
+	return false;
 }
 
 /** @brief Cast a town portal in front of the hero, if a scroll is at hand. */
