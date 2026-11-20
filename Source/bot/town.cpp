@@ -37,6 +37,7 @@
 #include "bot/shops.h"
 #include "bot/stash.h"
 #include "bot/state.h"
+#include "bot/pickup.h"
 #include "bot/trace.h"
 #include "minitext.h"
 
@@ -291,6 +292,18 @@ bool TownErrand(Player &player)
 			Trace("bot: dropped the magic rock (a quest piece the bot never hands in)");
 		else
 			player.RemoveInvItem(i);
+		return true;
+	}
+	// In town the floor was ignored completely: the reward Ogden drops when the sign is handed
+	// over (the Harlequin Crest) lay in the street for ever. Pick up what is worth carrying
+	// first - the stash stop later in the route banks the unique.
+	if (!IsBusy(player) && PickUpNearby(player)) {
+		// A unique picked up in town belongs in the stash: run that stop again in this visit.
+		if (HasStashableItem(player)) {
+			townStashDone = false;
+			townStop = TownStop::Stash;
+		}
+		NoteOrder("pickup");
 		return true;
 	}
 	if (QuestErrand(player))
