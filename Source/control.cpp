@@ -295,6 +295,46 @@ void SetPanelObjectPosition(UiPanels panel, Rectangle &button)
 	button.position = GetPanelPosition(panel, button.position);
 }
 
+
+/** @brief Break a bot status line at word boundaries so it fits the info field. */
+std::string WrapInfoText(std::string_view text, int maxWidth)
+{
+	std::string out;
+	size_t start = 0;
+	int lines = 0;
+	while (start < text.size() && lines < 3) {
+		size_t lastFit = std::string_view::npos;
+		size_t pos = start;
+		while (pos <= text.size()) {
+			const size_t space = text.find(' ', pos);
+			const size_t candidateEnd = (space == std::string_view::npos) ? text.size() : space;
+			const std::string_view candidate = text.substr(start, candidateEnd - start);
+			if (GetLineWidth(candidate, GameFont12, 2) > maxWidth)
+				break;
+			lastFit = candidateEnd;
+			if (space == std::string_view::npos)
+				break;
+			pos = space + 1;
+		}
+		if (lastFit == std::string_view::npos) {
+			// A single word wider than the box: hard break so it cannot push the rest out.
+			lastFit = text.find(' ', start);
+			if (lastFit == std::string_view::npos)
+				lastFit = text.size();
+		}
+		out.append(text.substr(start, lastFit - start));
+		start = lastFit;
+		while (start < text.size() && text[start] == ' ')
+			start++;
+		++lines;
+		if (start < text.size() && lines < 3)
+			out.push_back('\n');
+		else if (start < text.size())
+			out.append("...");
+	}
+	return out;
+}
+
 void PrintInfo(const Surface &out)
 {
 	if (ChatFlag)
@@ -1284,8 +1324,16 @@ void DrawInfoBox(const Surface &out)
 	// Nothing under the cursor and no panel open: the same black field shows what the bot is
 	// doing right now. Hovering an item, monster or object still wins - that is what the field
 	// is for - and the bot line only fills the otherwise empty line.
-	if (InfoString.empty() && bot::IsEnabled() && bot::IsNormalMode())
-		InfoString = bot::CurrentStatusText();
+	if (InfoString.empty() && bot::IsEnabled() && bot::IsNormalMode()) {
+		const std::string_view status = bot::CurrentStatusText();
+		if (!status.empty()) {
+			// The field is narrow: wrap the bot line at word boundaries (at most three lines)
+			// instead of letting the renderer squeeze the characters to fit.
+			static std::string wrapped;
+			wrapped = WrapInfoText(status, InfoBoxRect.size.width);
+			InfoString = std::string_view(wrapped);
+		}
+	}
 	if (!InfoString.empty())
 		PrintInfo(out);
 }
