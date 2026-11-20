@@ -370,10 +370,21 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			Log("bot: attack monster {} at ({}, {})", target, monsterTile.x, monsterTile.y);
 			return true;
 		}
+		// Close in and in the open: walk straight at it. The tie-break shortcut below is for
+		// long routes round a wall, and in the open it flipped the step north-south beside a
+		// monster that stood two tiles east - the hero danced between (67,32) and (67,33)
+		// while the route east was re-planned every other tick.
+		if (liveDistance <= 3 && StepTowards(*player, monsterTile)) {
+			NoteOrder("chase-raw", monsterTile);
+			attackedMonster = target;
+			chaseTarget = target;
+			lastCombatTick = ticks;
+			return true;
+		}
 		// Keep the side of the wall the hero already picked. The two ways round are the
 		// same length, so a fresh plan from the next tile breaks the tie the other way and
 		// the hero paces in front of the door for thousands of ticks.
-		if (chaseTarget == target && lastMovedDir != Direction::NoDirection) {
+		if (liveDistance > 3 && chaseTarget == target && lastMovedDir != Direction::NoDirection) {
 			const Point step = self + lastMovedDir;
 			if (PosOkPlayer(*player, step) && step.WalkingDistance(monsterTile) <= self.WalkingDistance(monsterTile)
 			    && StepTowards(*player, step)) {
