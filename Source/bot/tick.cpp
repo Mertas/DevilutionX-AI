@@ -470,6 +470,27 @@ void Tick()
 		}
 	}
 
+	// A door the bot already ordered open is left to the engine. CheckNewPath() runs the
+	// action as soon as the hero is in PM_STAND, and a combat step ordered in between simply
+	// replaced it - the door never opened while the bot counted three failed attempts and
+	// then wrote the door off ("this door will not open, taking another route"). Give the
+	// action a moment to play out; the fight takes over again if it does not.
+	static int operatePendingTarget = -1;
+	static int operatePendingSince = 0;
+	if (player->destAction == ACTION_OPERATE && player->destParam1 >= 0 && player->destParam1 < MAXOBJECTS
+	    && Objects[player->destParam1].isDoor() && Objects[player->destParam1]._oVar4 == DoorClosed) {
+		if (operatePendingTarget != player->destParam1) {
+			operatePendingTarget = player->destParam1;
+			operatePendingSince = ticks;
+		}
+		if (ticks - operatePendingSince < 60) {
+			NoteOrder("door", Objects[player->destParam1].position);
+			return;
+		}
+	} else {
+		operatePendingTarget = -1;
+	}
+
 	int targetDistance = 1;
 	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
 	// The sticky target must obey the ignore list: a monster that was written off (it swings

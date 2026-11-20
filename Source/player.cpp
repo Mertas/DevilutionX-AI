@@ -1308,6 +1308,14 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 			StartSpell(player, d, target->position.future.x, target->position.future.y);
 			break;
 		case ACTION_OPERATE:
+			if (&player == MyPlayer) {
+				static int operateProbes = 0;
+				if (++operateProbes % 3 == 1)
+					Log("plr: operate object {} type {} at ({},{}) player ({},{}) adjacent {} walk0 {}",
+					    static_cast<int>(object - Objects), static_cast<int>(object->_otype), object->position.x, object->position.y,
+					    player.position.tile.x, player.position.tile.y, IsPlayerAdjacentToObject(player, *object) ? 1 : 0,
+					    static_cast<int>(player.walkpath[0]));
+			}
 			if (IsPlayerAdjacentToObject(player, *object)) {
 				if (object->_oBreak == 1) {
 					d = GetDirection(player.position.tile, object->position);
