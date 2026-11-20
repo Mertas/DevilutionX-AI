@@ -73,4 +73,66 @@ void NoteOrder(const char *kind, Point at)
 	orderAt = at;
 }
 
+
+namespace {
+
+/** @brief Short human phrase for an order kind, as shown in the panel info field. */
+const char *ActionPhrase(std::string_view kind)
+{
+	if (kind == "pickup")
+		return "looting";
+	if (kind == "object")
+		return "opening a container";
+	if (kind == "door")
+		return "opening a door";
+	if (kind == "attack")
+		return "fighting";
+	if (kind == "chase" || kind == "chase-same" || kind == "chase-raw")
+		return "chasing a monster";
+	if (kind == "stairs")
+		return "walking to the stairs";
+	if (kind == "quest")
+		return "walking to the quest";
+	if (kind == "talk")
+		return "talking to someone";
+	if (kind == "sector")
+		return "sweeping the next area";
+	if (kind == "wander")
+		return "exploring";
+	if (kind == "potion")
+		return "drinking a potion";
+	if (kind == "heal-scroll")
+		return "reading a healing scroll";
+	if (kind == "read")
+		return "reading a book";
+	if (kind == "flee")
+		return "retreating";
+	return "thinking";
+}
+
+char statusText[160] = "";
+
+} // namespace
+
+std::string_view CurrentStatusText()
+{
+	return statusText;
+}
+
+void SetStatusText(std::string_view text)
+{
+	std::snprintf(statusText, sizeof(statusText), "%.*s", static_cast<int>(text.size()), text.data());
+}
+
+void UpdateStatusText()
+{
+	if (orderKind == nullptr)
+		return;
+	if (orderAt.x >= 0 && orderAt.y >= 0) {
+		std::snprintf(statusText, sizeof(statusText), "bot: %s (%d, %d)", ActionPhrase(orderKind), orderAt.x, orderAt.y);
+	} else {
+		std::snprintf(statusText, sizeof(statusText), "bot: %s", ActionPhrase(orderKind));
+	}
+}
+
 } // namespace devilution::bot

@@ -6,6 +6,8 @@
  */
 #pragma once
 
+#include <string_view>
+
 #include "engine/point.hpp"
 
 namespace devilution::bot {
@@ -25,5 +27,14 @@ void TraceFmt(const char *format, ...)
 
 /** @brief Stamp the order the bot just gave, and trace a change of it. */
 void NoteOrder(const char *kind, Point at = Point { -1, -1 });
+
+/** @brief Refresh the one-line "what the bot is doing" text shown in the panel info field. */
+void UpdateStatusText();
+
+/** @brief That line, empty until the bot has given its first order. */
+std::string_view CurrentStatusText();
+
+/** @brief Replace the line with a fixed message (manual control, paused). */
+void SetStatusText(std::string_view text);
 
 } // namespace devilution::bot

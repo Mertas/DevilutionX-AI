@@ -190,12 +190,16 @@ void Tick()
 			player->destAction = ACTION_NONE;
 			Trace("bot: auto-play switched off, manual control");
 		}
+		SetStatusText("bot: manual control (auto-play off)");
 		return;
 	}
 	if (manualControl) {
 		manualControl = false;
 		Trace("bot: auto-play switched on, taking the hero back");
 	}
+	// The panel info field shows what the previous tick decided, then the slate is wiped for
+	// the new decision (the player asked to see the bot's current action on screen).
+	UpdateStatusText();
 	orderKind = "idle";
 	orderAt = { -1, -1 };
 	heartbeat++;

@@ -17,6 +17,8 @@
 
 #include "DiabloUI/text_input.hpp"
 #include "automap.h"
+#include "bot.h"
+#include "bot/trace.h"
 #include "controls/modifier_hints.h"
 #include "controls/plrctrls.h"
 #include "cursor.h"
@@ -1279,6 +1281,11 @@ void DrawInfoBox(const Surface &out)
 			AddInfoBoxString(fmt::format(fmt::runtime(_("Hit Points {:d} of {:d}")), target._pHitPoints >> 6, target._pMaxHP >> 6));
 		}
 	}
+	// Nothing under the cursor and no panel open: the same black field shows what the bot is
+	// doing right now. Hovering an item, monster or object still wins - that is what the field
+	// is for - and the bot line only fills the otherwise empty line.
+	if (InfoString.empty() && bot::IsEnabled() && bot::IsNormalMode())
+		InfoString = bot::CurrentStatusText();
 	if (!InfoString.empty())
 		PrintInfo(out);
 }
