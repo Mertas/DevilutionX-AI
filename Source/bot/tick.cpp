@@ -576,6 +576,17 @@ void OnFirstTick(Player *player)
 				}
 			}
 		}
+		// The save remembers which floors the hero has been on; the bot's "deepest floor" is
+		// memory only, so a restart after a town save walked the hero down from level 1 again
+		// (and a death loop restart did it over and over). Take the depth from the character.
+		if (NormalMode() && savedLevel <= 0) {
+			for (int level = 1; level < NUMLEVELS; level++) {
+				if (player->_pLvlVisited[level])
+					savedLevel = level;
+			}
+			if (savedLevel > 0)
+				TraceFmt("bot: the character has already been down to level %d, going back there", savedLevel);
+		}
 		LoadMemory();
 		currentArm = ChooseArm(currlevel);
 		ResetEpoch(*player);
