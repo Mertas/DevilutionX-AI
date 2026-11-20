@@ -521,6 +521,24 @@ void Tick()
 		operatePendingTarget = -1;
 	}
 
+	// A closed door right next to the hero, with a fight going on: open it. A monster behind
+	// that door is the only reason the chase is here, and the route search kept ending on the
+	// door tile while the hero paced in front of it (the trace read chase, chase-same, chase,
+	// chase-same at the same two tiles).
+	if (player->getCharacterLevel() >= 10 && !IsBusy(*player) && player->destAction != ACTION_OPERATE && ThreatWithin(*player, 8) >= 0) {
+		for (const Direction dir : AllDirections) {
+			const Point next = self + dir;
+			int doorIndex = -1;
+			if (!GetDoorIndex(next, doorIndex) || doorIndex < 0)
+				continue;
+			if (OperateDoor(*player, next, doorIndex)) {
+				NoteOrder("door", next);
+				return;
+			}
+			break;
+		}
+	}
+
 	int targetDistance = 1;
 	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
 	// The sticky target must obey the ignore list: a monster that was written off (it swings
