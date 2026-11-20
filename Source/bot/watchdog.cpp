@@ -27,6 +27,14 @@
 
 namespace devilution::bot {
 
+namespace {
+/** @brief Ticks a first step may sit in the walkpath without the engine starting it. */
+constexpr int PathStartLimit = 8;
+Point pathStuckTile { -1, -1 };
+int pathStuckStep = -1;
+int pathStuckTicks = 0;
+} // namespace
+
 /** @brief Count the stalls: refused steps, doubled tiles, chases that stop closing.
  *  * Each one leaves the hero pacing while every order looks successful. */
 void UpdateMovementWatchdogs(Player *player, Point self)
@@ -91,6 +99,33 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 		Trace("bot: stalled, ignoring current monster");
 	} else if (stallTicks >= StallLimit) {
 		stallTicks = 0;         // the errand is in charge: do not carry a stale verdict
+	}
+
+	// A route the engine never starts. The hero stands in PM_STAND with a first step in the
+	// walkpath, and the engine's CheckNewPath keeps that step queued while its own
+	// PosOkPlayer() refuses the tile (the engine log shows dMonster on it). Re-planning the
+	// same target rebuilds the same first step, so the hero stands there until a watchdog
+	// wipes the route - and then stands again. Mark the tile the engine will not enter as
+	// blocked, so the next route walks around it, and drop the dead step.
+	if (player->_pmode == PM_STAND && player->walkpath[0] != WALK_NONE) {
+		if (self != pathStuckTile || player->walkpath[0] != pathStuckStep) {
+			pathStuckTile = self;
+			pathStuckStep = player->walkpath[0];
+			pathStuckTicks = 0;
+		} else if (++pathStuckTicks > PathStartLimit) {
+			pathStuckTicks = 0;
+			const Direction first = DirectionForWalkCode(player->walkpath[0]);
+			const Point next = self + first;
+			if (first != Direction::NoDirection && InDungeonBounds(next)) {
+				MarkBlocked(next);
+				TraceFmt("bot: the engine never started step %d at (%d,%d), marking (%d,%d) blocked",
+				    static_cast<int>(player->walkpath[0]), self.x, self.y, next.x, next.y);
+			}
+			player->Stop();
+			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+		}
+	} else {
+		pathStuckTicks = 0;
 	}
 
 	// The hero is walking but the tile never changes: the step is refused because something

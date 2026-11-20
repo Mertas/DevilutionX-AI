@@ -112,9 +112,18 @@ void HandleWalkMode(Player &player, Direction dir)
 		if (player.position.tile != lastRefusedTile || static_cast<int>(dir) != lastRefusedDir || refusedLogs % 600 == 1) {
 			lastRefusedTile = player.position.tile;
 			lastRefusedDir = static_cast<int>(dir);
-			Log("plr: walk refused dir {} at ({},{}) pmode {} pdir {} temp ({},{}) future ({},{}) count {}",
+			const Point next = player.position.tile + dir;
+			const bool posOk = InDungeonBounds(next) && PosOkPlayer(player, next);
+			const bool cornerOk = (dir == Direction::East) ? !IsTileSolid(player.position.tile + Direction::SouthEast)
+			    : (dir == Direction::West)            ? !IsTileSolid(player.position.tile + Direction::SouthWest)
+			                                          : true;
+			Log("plr: walk refused dir {} at ({},{}) pmode {} pdir {} temp ({},{}) future ({},{}) count {} posok {} corner {} dMon {} dPlr {} dObj {}",
 			    static_cast<int>(dir), player.position.tile.x, player.position.tile.y, static_cast<int>(player._pmode), static_cast<int>(player._pdir),
-			    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y, refusedLogs);
+			    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y, refusedLogs,
+			    posOk ? 1 : 0, cornerOk ? 1 : 0,
+			    InDungeonBounds(next) ? static_cast<int>(dMonster[next.x][next.y]) : -99,
+			    InDungeonBounds(next) ? static_cast<int>(dPlayer[next.x][next.y]) : -99,
+			    InDungeonBounds(next) ? static_cast<int>(dObject[next.x][next.y]) : -99);
 		}
 		return;
 	}
