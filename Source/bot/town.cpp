@@ -185,6 +185,8 @@ bool QuestErrand(Player &player)
 	static int keyTick = 0;
 	static int enterCount = 0;
 	static _item_indexes lastItem = IDI_NONE;
+	static _item_indexes questGiveUpItem = IDI_NONE;
+	static int questGiveUpUntil = 0;
 	// Ogden (and the other quest towners) answer with a quest text screen, not a store menu:
 	// the first talk shows the request, and while that text is up StartStore() never opens a
 	// counter, so the bot stood at the tavern re-opening the same words for ever. Close the
@@ -196,6 +198,8 @@ bool QuestErrand(Player &player)
 		return true;
 	}
 	for (const QuestDelivery &delivery : QuestDeliveries) {
+		if (delivery.item == questGiveUpItem && ticks < questGiveUpUntil)
+			continue;
 		if (FindQuestItem(player, delivery.item) < 0) {
 			if (lastItem == delivery.item) {
 				lastItem = IDI_NONE;
@@ -207,6 +211,10 @@ bool QuestErrand(Player &player)
 		// (_pLvlVisited[3] or [4]). Carrying the stolen sign proves the visit; a hero restored
 		// after death used to come back with those flags cleared and the quest could never be
 		// handed in - the bot stood at the tavern while the towner talked about the weather.
+		if (delivery.item == IDI_BANNER && ticks % 300 == 0)
+			TraceFmt("bot: sign quest active=%d qvar1=%d qvar2=%d visited3=%d visited4=%d",
+			    static_cast<int>(Quests[Q_LTBANNER]._qactive), static_cast<int>(Quests[Q_LTBANNER]._qvar1),
+			    static_cast<int>(Quests[Q_LTBANNER]._qvar2), player._pLvlVisited[3] ? 1 : 0, player._pLvlVisited[4] ? 1 : 0);
 		if (delivery.item == IDI_BANNER && !player._pLvlVisited[3] && !player._pLvlVisited[4]) {
 			player._pLvlVisited[3] = true;
 			player._pLvlVisited[4] = true;
@@ -232,9 +240,15 @@ bool QuestErrand(Player &player)
 			return true;
 		}
 		if (enterCount >= 3) {
-			TraceFmt("bot: the towner will not take %s, leaving it", delivery.name);
+			// The counter will not take it (the quest may already be finished in this game, or
+			// the towner's menu has no such line). Stop hammering the same conversation and carry
+			// on with the town route; the errand comes back after a long cooldown.
+			TraceFmt("bot: the towner will not take %s, leaving it for now", delivery.name);
 			StoreESC();
 			enterCount = 0;
+			questGiveUpItem = delivery.item;
+			questGiveUpUntil = ticks + 6000;
+			lastItem = IDI_NONE;
 			return true;
 		}
 		if (ticks - keyTick < 20)
