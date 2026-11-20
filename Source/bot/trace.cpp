@@ -7,6 +7,7 @@
 
 #include <cstring>
 
+#include "bot/log.h"
 #include "bot/state.h"
 
 #include <cstdarg>
@@ -23,6 +24,7 @@ bool IsEnabled()
 
 void Trace(const char *message)
 {
+	RecordEvent(message);
 	static const char *path = std::getenv("DEVX_BOT_TRACE");
 	if (path == nullptr)
 		return;
@@ -42,6 +44,7 @@ void TraceFmt(const char *format, ...)
 	va_start(args, format);
 	std::vsnprintf(line, sizeof(line), format, args);
 	va_end(args);
+	RecordEvent(line);
 	if (FILE *file = std::fopen(path, "a")) {
 		std::fprintf(file, "%s\n", line);
 		std::fclose(file);

@@ -20,7 +20,10 @@ namespace devilution::bot {
 /** @brief True when the pack carries an unreadable book or a unique that belongs in the stash. */
 bool HasStashableItem(const Player &player)
 {
-	if (player._pGold > StashGoldReserve)
+	// Gold alone earns the walk only when there is a real surplus to bank: with a purse barely
+	// over the reserve the hero walked to Gillian to deposit nothing, which the player saw as
+	// "0 items and 0 gold".
+	if (player._pGold > StashGoldReserve + 500)
 		return true;
 	for (int i = 0; i < player._pNumInv; i++) {
 		const Item &item = player.InvList[i];
@@ -111,6 +114,9 @@ void DepositToStash(Player &player)
 		else
 			std::snprintf(summary, sizeof(summary), "stashed %d gold", gold);
 		SetStatusHold(summary, 240);
+	} else {
+		// Nothing moved: say so instead of leaving the last line standing.
+		SetStatusHold("nothing to stash", 180);
 	}
 }
 

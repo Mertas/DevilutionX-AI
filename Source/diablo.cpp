@@ -23,6 +23,8 @@
 #include "appfat.h"
 #include "automap.h"
 #include "bot.h"
+#include "bot/logpanel.h"
+#include "bot/trace.h"
 
 // DEVX_BOT_TRACE: the bot build is a GUI-subsystem binary, so the startup stages
 // are logged to a file instead of stdout. Defined at global scope so that the
@@ -364,6 +366,16 @@ void LeftMouseDown(uint16_t modState)
 
 	if (PauseMode == 2) {
 		return;
+	}
+	// The bot status field is clickable: it opens the event log panel, and while that panel is
+	// open it takes the clicks (the Copy button, or a click outside to close it).
+	if (bot::IsEnabled()) {
+		if (bot::HandleLogPanelClick(MousePosition))
+			return;
+		if (bot::IsInfoFieldClick(MousePosition)) {
+			bot::ToggleLogPanel();
+			return;
+		}
 	}
 	if (DoomFlag) {
 		doom_close();
