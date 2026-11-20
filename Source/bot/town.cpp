@@ -38,6 +38,7 @@
 #include "bot/stash.h"
 #include "bot/state.h"
 #include "bot/trace.h"
+#include "minitext.h"
 
 namespace devilution::bot {
 
@@ -184,6 +185,16 @@ bool QuestErrand(Player &player)
 	static int keyTick = 0;
 	static int enterCount = 0;
 	static _item_indexes lastItem = IDI_NONE;
+	// Ogden (and the other quest towners) answer with a quest text screen, not a store menu:
+	// the first talk shows the request, and while that text is up StartStore() never opens a
+	// counter, so the bot stood at the tavern re-opening the same words for ever. Close the
+	// text like a player would; the next talk is the one that takes the item.
+	if (qtextflag) {
+		qtextflag = false;
+		keyTick = ticks;
+		Trace("bot: closed the quest text");
+		return true;
+	}
 	for (const QuestDelivery &delivery : QuestDeliveries) {
 		if (FindQuestItem(player, delivery.item) < 0) {
 			if (lastItem == delivery.item) {
