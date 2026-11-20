@@ -599,17 +599,28 @@ void Tick()
 		// the engine could walk it. A different kind of work has to be clearly closer (three
 		// tiles) before the bot switches.
 		static int workKind = 0;        // 0 none, 1 loot, 2 furniture
+		static int workUntil = 0;       // the chosen kind is kept until this tick
 		int choose = 0;
-		if (lootDistance < (1 << 20) && furnitureDistance < (1 << 20)) {
+		const bool lootOffered = lootDistance < (1 << 20);
+		const bool furnitureOffered = furnitureDistance < (1 << 20);
+		// The chosen kind is held for SweepFocusTicks even if the other one is a little closer:
+		// when both targets are unreachable each attempt fails on its own tick, and re-choosing
+		// every tick made the hero visibly alternate between "picking up the sign" and "opening
+		// a chest" without doing either.
+		if (workKind == 1 && ticks < workUntil && lootOffered) {
+			choose = 1;
+		} else if (workKind == 2 && ticks < workUntil && furnitureOffered) {
+			choose = 2;
+		} else if (lootOffered && furnitureOffered) {
 			if (workKind == 1 && lootDistance <= furnitureDistance + 3)
 				choose = 1;
 			else if (workKind == 2 && furnitureDistance <= lootDistance + 3)
 				choose = 2;
 			else
 				choose = lootDistance <= furnitureDistance ? 1 : 2;
-		} else if (lootDistance < (1 << 20)) {
+		} else if (lootOffered) {
 			choose = 1;
-		} else if (furnitureDistance < (1 << 20)) {
+		} else if (furnitureOffered) {
 			choose = 2;
 		}
 		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
@@ -617,22 +628,26 @@ void Tick()
 		if (choose == 1) {
 			if (PickUpNearby(*player)) {
 				workKind = 1;
+				workUntil = ticks + SweepFocusTicks;
 				NoteOrder("pickup", lootAt);
 				return;
 			}
 			if (OperateNearbyObject(*player)) {
 				workKind = 2;
+				workUntil = ticks + SweepFocusTicks;
 				NoteOrder("object");
 				return;
 			}
 		} else if (choose == 2) {
 			if (OperateNearbyObject(*player)) {
 				workKind = 2;
+				workUntil = ticks + SweepFocusTicks;
 				NoteOrder("object");
 				return;
 			}
 			if (PickUpNearby(*player)) {
 				workKind = 1;
+				workUntil = ticks + SweepFocusTicks;
 				NoteOrder("pickup", lootAt);
 				return;
 			}
