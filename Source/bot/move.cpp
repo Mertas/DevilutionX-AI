@@ -791,6 +791,8 @@ int RouteStepCost(const Player &player, Point from, Point to, Point goal)
 		return baseCost + 12;       // a shut door costs one extra action, not the route
 	if (IsBarrelBlocker(to))
 		return baseCost + 8;        // a barrel is smashed on the way
+	if (IsBlocked(to))
+		return -1;                  // the bot wrote this tile off (a step the engine never started)
 	if (!PosOkPlayer(player, to))
 		return -1;                  // a wall, a live monster or another player
 	return baseCost;
@@ -985,7 +987,7 @@ bool PathTo(Player &player, Point target, bool endspace)
 		const Point next = player.position.tile + first;
 		int doorIndex = -1;
 		const bool shutDoor = GetDoorIndex(next, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed;
-		if (first != Direction::NoDirection && (shutDoor || IsBarrelBlocker(next) || CanStep(player, first))) {
+		if (first != Direction::NoDirection && !IsBlocked(next) && (shutDoor || IsBarrelBlocker(next) || CanStep(player, first))) {
 			wantsMove = true;
 			return true;
 		}

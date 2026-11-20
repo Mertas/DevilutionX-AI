@@ -434,6 +434,7 @@ void HandleLevelChange(Player *player, Point self)
 		lastCombatTick = ticks;
 		visitedMap.fill(0);
 		blockedMap.fill(0);
+		blockedUntil.fill(0);
 		ResetSweepSectors();
 		exploreGoal = { -1, -1 };
 		exploreGoalTries = 0;

@@ -117,7 +117,9 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 			const Direction first = DirectionForWalkCode(player->walkpath[0]);
 			const Point next = self + first;
 			if (first != Direction::NoDirection && InDungeonBounds(next)) {
-				MarkBlocked(next);
+				// Timed, not permanent: usually a monster walked into the step, and the tile is
+				// fine a moment later. A permanent block made the bot wall itself into a corner.
+				MarkBlockedFor(next, 1800);
 				TraceFmt("bot: the engine never started step %d at (%d,%d), marking (%d,%d) blocked",
 				    static_cast<int>(player->walkpath[0]), self.x, self.y, next.x, next.y);
 			}

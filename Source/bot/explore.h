@@ -17,6 +17,8 @@ namespace devilution::bot {
 
 extern std::array<uint8_t, MAXDUNX * MAXDUNY> visitedMap;
 extern std::array<uint8_t, MAXDUNX * MAXDUNY> blockedMap;
+/** @brief Tick until which a tile stays out of the plans (temporary blocks). */
+extern std::array<int, MAXDUNX * MAXDUNY> blockedUntil;
 /** @brief How often the hero stepped on each tile: the circling detector. */
 extern std::array<uint16_t, MAXDUNX * MAXDUNY> tileVisits;
 
@@ -24,6 +26,8 @@ bool IsVisited(Point position);
 void MarkVisited(Point position);
 bool IsBlocked(Point position);
 void MarkBlocked(Point position);
+/** @brief Keep a tile out of the plans for a while: a monster in the way is not a wall. */
+void MarkBlockedFor(Point position, int duration);
 void MarkBlockedRegion(Point seed);
 int VisitedTiles();
 

@@ -31,6 +31,7 @@ namespace devilution::bot {
 
 std::array<uint8_t, MAXDUNX * MAXDUNY> visitedMap {};
 std::array<uint8_t, MAXDUNX * MAXDUNY> blockedMap {};
+std::array<int, MAXDUNX * MAXDUNY> blockedUntil {};
 std::array<uint16_t, MAXDUNX * MAXDUNY> tileVisits {};
 
 bool IsVisited(Point position)
@@ -51,7 +52,10 @@ bool IsBlocked(Point position)
 {
 	if (!InDungeonBounds(position))
 		return true;
-	return blockedMap[static_cast<size_t>(position.x + position.y * MAXDUNX)] != 0;
+	const size_t index = static_cast<size_t>(position.x + position.y * MAXDUNX);
+	if (blockedMap[index] != 0)
+		return true;
+	return blockedUntil[index] > ticks;
 }
 
 void MarkBlocked(Point position)
@@ -59,6 +63,13 @@ void MarkBlocked(Point position)
 	if (!InDungeonBounds(position))
 		return;
 	blockedMap[static_cast<size_t>(position.x + position.y * MAXDUNX)] = 1;
+}
+
+void MarkBlockedFor(Point position, int duration)
+{
+	if (!InDungeonBounds(position))
+		return;
+	blockedUntil[static_cast<size_t>(position.x + position.y * MAXDUNX)] = ticks + duration;
 }
 
 /**
