@@ -120,6 +120,8 @@ bool PickUpNearby(Player &player, int reach)
 		pickupSince = ticks;
 		pickupFrom = self;
 	}
+	// The panel says what is being picked up, not just "looting".
+	SetOrderDetail(Items[best]._itype == ItemType::Gold ? std::string_view("gold") : std::string_view(Items[best].getName()));
 	// The sticky choice may be farther than the fresh nearest; the arrival test below must
 	// measure the pile actually being walked to.
 	bestDistance = std::abs(Items[best].position.x - self.x) + std::abs(Items[best].position.y - self.y);

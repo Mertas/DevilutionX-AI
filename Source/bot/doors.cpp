@@ -141,6 +141,7 @@ bool OperateDoor(Player &player, Point position, int objectIndex)
 	player.destParam1 = objectIndex;
 	player.destParam2 = 0;
 	usefulActions++;
+	SetOrderDetail("a door");
 	TraceFmt("bot: opening door at (%d,%d)", position.x, position.y);
 	return true;
 }

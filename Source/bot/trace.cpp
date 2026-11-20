@@ -76,63 +76,86 @@ void NoteOrder(const char *kind, Point at)
 
 namespace {
 
-/** @brief Short human phrase for an order kind, as shown in the panel info field. */
-const char *ActionPhrase(std::string_view kind)
+struct StatusPhrase {
+	const char *verb;       // with a detail: "<verb> <detail>"
+	const char *fallback;   // without one
+};
+
+/** @brief How an order reads in the panel: what the hero is doing, never a bare "thinking". */
+StatusPhrase PhraseFor(std::string_view kind)
 {
-	if (kind == "pickup")
-		return "looting";
-	if (kind == "object")
-		return "opening a container";
-	if (kind == "door")
-		return "opening a door";
 	if (kind == "attack")
-		return "fighting";
+		return { "attacking", "attacking a monster" };
 	if (kind == "chase" || kind == "chase-same" || kind == "chase-raw")
-		return "chasing a monster";
+		return { "chasing", "chasing a monster" };
+	if (kind == "pickup")
+		return { "picking up", "picking up loot" };
+	if (kind == "object")
+		return { "opening", "opening a container" };
+	if (kind == "door")
+		return { "opening", "opening a door" };
 	if (kind == "stairs")
-		return "walking to the stairs";
+		return { "walking to", "walking to the stairs" };
 	if (kind == "quest")
-		return "walking to the quest";
+		return { "walking to", "walking to the quest" };
 	if (kind == "talk")
-		return "talking to someone";
+		return { "talking to", "talking to someone" };
 	if (kind == "sector")
-		return "sweeping the next area";
+		return { "walking to", "moving to the next area" };
 	if (kind == "wander")
-		return "exploring";
+		return { "walking to", "exploring" };
 	if (kind == "potion")
-		return "drinking a potion";
+		return { "drinking", "drinking a potion" };
 	if (kind == "heal-scroll")
-		return "reading a healing scroll";
+		return { "reading", "reading a healing scroll" };
 	if (kind == "read")
-		return "reading a book";
+		return { "reading", "reading a book" };
 	if (kind == "flee")
-		return "retreating";
-	return "thinking";
+		return { "retreating from", "retreating" };
+	return { "walking to", "walking" };
 }
 
-char statusText[160] = "";
+char statusLive[160] = "";
+char statusHold[160] = "";
+int statusHoldUntil = 0;
+char orderDetail[64] = "";
 
 } // namespace
 
 std::string_view CurrentStatusText()
 {
-	return statusText;
+	if (statusHold[0] != '\0' && ticks < statusHoldUntil)
+		return statusHold;
+	return statusLive;
+}
+
+void SetOrderDetail(std::string_view detail)
+{
+	std::snprintf(orderDetail, sizeof(orderDetail), "%.*s", static_cast<int>(detail.size()), detail.data());
+}
+
+void SetStatusHold(std::string_view text, int holdTicks)
+{
+	std::snprintf(statusHold, sizeof(statusHold), "%.*s", static_cast<int>(text.size()), text.data());
+	statusHoldUntil = ticks + holdTicks;
 }
 
 void SetStatusText(std::string_view text)
 {
-	std::snprintf(statusText, sizeof(statusText), "%.*s", static_cast<int>(text.size()), text.data());
+	SetStatusHold(text, 1200);
 }
 
 void UpdateStatusText()
 {
-	if (orderKind == nullptr)
-		return;
-	if (orderAt.x >= 0 && orderAt.y >= 0) {
-		std::snprintf(statusText, sizeof(statusText), "bot: %s (%d, %d)", ActionPhrase(orderKind), orderAt.x, orderAt.y);
+	const StatusPhrase phrase = PhraseFor(orderKind != nullptr ? std::string_view(orderKind) : std::string_view {});
+	if (orderDetail[0] != '\0') {
+		std::snprintf(statusLive, sizeof(statusLive), "bot: %s %s", phrase.verb, orderDetail);
 	} else {
-		std::snprintf(statusText, sizeof(statusText), "bot: %s", ActionPhrase(orderKind));
+		std::snprintf(statusLive, sizeof(statusLive), "bot: %s", phrase.fallback);
 	}
+	orderDetail[0] = '\0';
 }
+
+
 
 } // namespace devilution::bot

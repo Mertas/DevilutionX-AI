@@ -352,6 +352,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			if (player->position.future != player->position.tile)
 				player->Stop();
 			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+			SetOrderDetail(Monsters[target].name());
 			NoteOrder("attack", monsterTile);
 			player->destAction = ACTION_ATTACK;
 			player->destParam1 = monsterTile.x;
@@ -375,6 +376,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// monster that stood two tiles east - the hero danced between (67,32) and (67,33)
 		// while the route east was re-planned every other tick.
 		if (liveDistance <= 3 && StepTowards(*player, monsterTile)) {
+			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase-raw", monsterTile);
 			attackedMonster = target;
 			chaseTarget = target;
@@ -388,6 +390,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			const Point step = self + lastMovedDir;
 			if (PosOkPlayer(*player, step) && step.WalkingDistance(monsterTile) <= self.WalkingDistance(monsterTile)
 			    && StepTowards(*player, step)) {
+				SetOrderDetail(Monsters[target].name());
 				NoteOrder("chase-same", step);
 				lastCombatTick = ticks;
 				return true;
@@ -395,6 +398,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		}
 		// Far away: route the whole way to the tile the monster is heading for.
 		if (PathTo(*player, monsterTile, false)) {
+			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase", monsterTile);
 			attackedMonster = target;
 			chaseTarget = target;
@@ -402,6 +406,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			return true;
 		}
 		if (StepTowards(*player, monsterTile)) {
+			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase-raw", monsterTile);
 			attackedMonster = target;
 			chaseTarget = target;

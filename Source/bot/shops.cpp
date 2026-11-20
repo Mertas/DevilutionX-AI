@@ -32,6 +32,44 @@
 
 namespace devilution::bot {
 
+/** @brief Vendor the errand is walking to, as the panel calls him. */
+const char *VendorName(ShopTask task)
+{
+	switch (task) {
+	case ShopTask::Sell:
+	case ShopTask::Repair:
+	case ShopTask::Upgrade:
+		return "the smith";
+	case ShopTask::Potions:
+	case ShopTask::Heal:
+		return "Pepin";
+	case ShopTask::SellMisc:
+		return "Adria";
+	case ShopTask::Identify:
+		return "Cain";
+	case ShopTask::Stash:
+		return "Gillian";
+	default:
+		return "the counter";
+	}
+}
+
+/** @brief What the errand is doing once the counter is open. */
+const char *TaskAction(ShopTask task)
+{
+	switch (task) {
+	case ShopTask::Sell: return "selling loot";
+	case ShopTask::SellMisc: return "selling flasks and scrolls";
+	case ShopTask::Repair: return "repairing gear";
+	case ShopTask::Upgrade: return "looking for an upgrade";
+	case ShopTask::Potions: return "buying potions";
+	case ShopTask::Identify: return "identifying items";
+	case ShopTask::Heal: return "being healed";
+	case ShopTask::Stash: return "sorting the stash";
+	default: return "at the counter";
+	}
+}
+
 /** @brief Book-keeping once the hero is done at a counter. */
 void FinishShopVisit()
 {
@@ -39,6 +77,39 @@ void FinishShopVisit()
 	std::snprintf(line, sizeof(line), "bot: shop done, sold %d bought %d earned %d spent %d, purse %d",
 	    shop.sold, shop.bought, shop.goldEarned, shop.spent, MyPlayer->_pGold);
 	Trace(line);
+	// A one-line summary in the panel: what the visit actually produced, no coordinates.
+	char summary[176];
+	switch (shop.task) {
+	case ShopTask::Sell:
+	case ShopTask::SellMisc:
+		if (shop.sold > 0)
+			std::snprintf(summary, sizeof(summary), "sold %d item%s for %d gold", shop.sold, shop.sold == 1 ? "" : "s", shop.goldEarned);
+		else
+			std::snprintf(summary, sizeof(summary), "nothing to sell here");
+		break;
+	case ShopTask::Potions:
+		std::snprintf(summary, sizeof(summary), "bought %d potion%s for %d gold", shop.bought, shop.bought == 1 ? "" : "s", shop.spent);
+		break;
+	case ShopTask::Upgrade:
+		std::snprintf(summary, sizeof(summary), "bought an upgrade for %d gold", shop.spent);
+		break;
+	case ShopTask::Identify:
+		std::snprintf(summary, sizeof(summary), "identified gear for %d gold", shop.spent);
+		break;
+	case ShopTask::Repair:
+		std::snprintf(summary, sizeof(summary), "repaired gear for %d gold", shop.spent);
+		break;
+	case ShopTask::Heal:
+		std::snprintf(summary, sizeof(summary), "healed at Pepin");
+		break;
+	case ShopTask::Stash:
+		std::snprintf(summary, sizeof(summary), "stashed %d item%s and %d gold", shop.sold, shop.sold == 1 ? "" : "s", shop.spent);
+		break;
+	default:
+		std::snprintf(summary, sizeof(summary), "counter closed");
+		break;
+	}
+	SetStatusHold(summary, 240);
 	// Remember that this counter is done, so the bot walks away instead of turning back.
 	shop.goalSet = false;
 	if (shop.task == ShopTask::Sell) {
@@ -257,6 +328,9 @@ bool ShopStep(Player &player)
 	// tile is chosen once per visit: re-picking the nearest free tile on every tick made
 	// the hero trade places around the vendor and pace in a circle for ever.
 	if (ActiveStore == TalkID::None && player.position.tile.WalkingDistance(vendor) > 2 && player.position.tile != shop.goal) {
+		char walking[96];
+		std::snprintf(walking, sizeof(walking), "walking to %s", VendorName(shop.task));
+		SetStatusHold(walking, 60);
 		WalkToCounter(player, vendor);
 		return true;
 	}
@@ -283,6 +357,12 @@ bool ShopStep(Player &player)
 			StartStore(TalkID::Smith);
 		return true;
 	}
+
+	// The counter is open: the panel says what the errand is doing there.
+	if (stash)
+		SetStatusHold(IsStashOpen ? "putting things in the stash" : "sorting the stash", 60);
+	else
+		SetStatusHold(TaskAction(shop.task), 60);
 
 	// Pepin mends the hero inside StartHealer() the moment the counter opens, so the Heal
 	// errand only has to close the window again. The potions errand buys at his counter.

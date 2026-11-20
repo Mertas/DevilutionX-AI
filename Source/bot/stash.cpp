@@ -6,6 +6,7 @@
 #include "bot/stash.h"
 
 #include <algorithm>
+#include <cstdio>
 
 #include "bot/state.h"
 #include "bot/trace.h"
@@ -101,6 +102,15 @@ void DepositToStash(Player &player)
 		player._pGold = CalculateGold(player);
 		Stash.dirty = true;
 		TraceFmt("bot: stash deposit %d item(s) and %d gold, purse %d, stash gold %d", items, gold, player._pGold, Stash.gold);
+		// Panel summary: what the stash stop actually moved, no coordinates.
+		char summary[128];
+		if (items > 0 && gold > 0)
+			std::snprintf(summary, sizeof(summary), "stashed %d item%s and %d gold", items, items == 1 ? "" : "s", gold);
+		else if (items > 0)
+			std::snprintf(summary, sizeof(summary), "stashed %d item%s", items, items == 1 ? "" : "s");
+		else
+			std::snprintf(summary, sizeof(summary), "stashed %d gold", gold);
+		SetStatusHold(summary, 240);
 	}
 }
 

@@ -37,4 +37,10 @@ std::string_view CurrentStatusText();
 /** @brief Replace the line with a fixed message (manual control, paused). */
 void SetStatusText(std::string_view text);
 
+/** @brief Show @p text for @p holdTicks ticks (a summary; the live action takes over after). */
+void SetStatusHold(std::string_view text, int holdTicks);
+
+/** @brief What the current order is about (a monster, an item, an object), shown after the verb. */
+void SetOrderDetail(std::string_view detail);
+
 } // namespace devilution::bot

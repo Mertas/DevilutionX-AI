@@ -195,6 +195,9 @@ bool OperateNearbyObject(Player &player)
 	// forth" report was about as much as the loot/chest flip.
 	const bool local = FindLootableObject(player, LocalWorkRadius, objectPos, standOn);
 	if (local || FindLootableObject(player, 200, objectPos, standOn)) {
+		// The panel names the furniture, not just "a container".
+		const Object *named = FindObjectAtPosition(objectPos);
+		SetOrderDetail(named != nullptr ? std::string_view(named->name()) : std::string_view("a container"));
 		if (player.position.tile.WalkingDistance(objectPos) <= 1) {
 			Object *object = FindObjectAtPosition(objectPos);
 			if (object == nullptr || !object->canInteractWith()) {
@@ -237,6 +240,7 @@ bool OperateNearbyObject(Player &player)
 	}
 	Point barrel {};
 	if (FindBarrelToSmash(player, LocalWorkRadius, barrel) || FindBarrelToSmash(player, 200, barrel)) {
+		SetOrderDetail("a barrel");
 		if (PathTo(player, barrel, true))
 			return true;
 		MarkBlocked(barrel);
