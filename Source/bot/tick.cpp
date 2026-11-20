@@ -165,6 +165,13 @@ void Tick()
 
 	if (!IsEnabled())
 		return;
+	// A paused game runs no world ticks: the hero cannot move, no monster moves and no action
+	// is consumed. The bot used to keep thinking through the pause anyway, so the movement
+	// watchdogs counted the pause as "no progress" and covered the map with blocked tiles - a
+	// walkable spot the hero stood on while the player was reading the screen came back as a
+	// wall, and the route after the pause went the other way. Nothing happens until resume.
+	if (PauseMode != 0)
+		return;
 	if (demoFinished)
 		return;
 
