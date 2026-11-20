@@ -30,6 +30,30 @@ Point pickupIgnoredAt { -1, -1 };
 int pickupIgnoreUntil = 0;
 int pickupNoRoomUntil = 0;
 
+/** @brief Drop the cheapest non-quest item carried, to make room for a quest piece. */
+bool DropCheapestItem(Player &player)
+{
+	int cheapest = -1;
+	int cheapestValue = 1 << 20;
+	for (int i = 0; i < player._pNumInv; i++) {
+		const Item &item = player.InvList[i];
+		if (item.isEmpty() || item.isGold() || item._iClass == ICLASS_QUEST)
+			continue;
+		if (item._iIvalue >= cheapestValue)
+			continue;
+		cheapest = i;
+		cheapestValue = item._iIvalue;
+	}
+	if (cheapest < 0)
+		return false;
+	const std::string name { player.InvList[cheapest].getName() };
+	if (!InvDropItem(player, cheapest + INVITEM_INV_FIRST))
+		return false;
+	TraceFmt("bot: dropped %s (value %d) to make room", name.c_str(), cheapestValue);
+	usefulActions++;
+	return true;
+}
+
 /**
  * @brief Nearest pile worth walking to, without side effects.
  *
@@ -144,7 +168,14 @@ bool PickUpNearby(Player &player, int reach)
 		// fragmented pack AutoGetItem() cannot place a bow or a suit of armour, the hero says
 		// "I can't carry anymore" and the pile lands back on the same tile; asking first keeps
 		// the speech and the pointless call out of the loop.
-		if (!gold && Items[best]._itype != ItemType::Misc && !CanFitItemInInventory(player, Items[best])) {
+		if (!gold && !CanFitItemInInventory(player, Items[best])) {
+			// A quest piece never gets left behind: the Tavern Sign is a multi-cell item and a
+			// fragmented pack has no hole for it, so the hero stood over it and "could not pick it
+			// up". Drop the cheapest thing carried instead, then walk over it again.
+			if (Items[best]._iClass == ICLASS_QUEST && DropCheapestItem(player)) {
+				TraceFmt("bot: made room in the pack for the quest piece %s", Items[best].getName());
+				return true;            // retry on the next tick, the pack just changed
+			}
 			TraceFmt("bot: no room in the pack for item %d (type %d) at (%d, %d), leaving it", best, type, at.x, at.y);
 			pickupNoRoomUntil = ticks + PickupForgetTicks;
 			packFull = true;
