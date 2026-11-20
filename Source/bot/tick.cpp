@@ -559,26 +559,50 @@ void Tick()
 		if (FindBarrelToSmash(*player, 200, barrelAt))
 			barrelDistance = self.WalkingDistance(barrelAt);
 		const int furnitureDistance = objectDistance < barrelDistance ? objectDistance : barrelDistance;
+		// Whatever is closest wins, but the choice is sticky: two targets a tile apart made the
+		// sweep order "object" and "pickup" on alternating ticks, which rewrote the route before
+		// the engine could walk it. A different kind of work has to be clearly closer (three
+		// tiles) before the bot switches.
+		static int workKind = 0;        // 0 none, 1 loot, 2 furniture
+		int choose = 0;
+		if (lootDistance < (1 << 20) && furnitureDistance < (1 << 20)) {
+			if (workKind == 1 && lootDistance <= furnitureDistance + 3)
+				choose = 1;
+			else if (workKind == 2 && furnitureDistance <= lootDistance + 3)
+				choose = 2;
+			else
+				choose = lootDistance <= furnitureDistance ? 1 : 2;
+		} else if (lootDistance < (1 << 20)) {
+			choose = 1;
+		} else if (furnitureDistance < (1 << 20)) {
+			choose = 2;
+		}
 		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
 		// detour before wandering off. This is what makes the sweep finish the level.
-		if (lootDistance <= furnitureDistance) {
+		if (choose == 1) {
 			if (PickUpNearby(*player)) {
+				workKind = 1;
 				NoteOrder("pickup", lootAt);
 				return;
 			}
 			if (OperateNearbyObject(*player)) {
+				workKind = 2;
 				NoteOrder("object");
+				return;
+			}
+		} else if (choose == 2) {
+			if (OperateNearbyObject(*player)) {
+				workKind = 2;
+				NoteOrder("object");
+				return;
+			}
+			if (PickUpNearby(*player)) {
+				workKind = 1;
+				NoteOrder("pickup", lootAt);
 				return;
 			}
 		} else {
-			if (OperateNearbyObject(*player)) {
-				NoteOrder("object");
-				return;
-			}
-			if (PickUpNearby(*player)) {
-				NoteOrder("pickup", lootAt);
-				return;
-			}
+			workKind = 0;
 		}
 	}
 

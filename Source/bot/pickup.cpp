@@ -51,7 +51,9 @@ bool FindBestLoot(const Player &player, Point &at, int reach)
 			continue;
 		if (!WantsLootItem(player, item))
 			continue;
-		const int distance = std::abs(item.position.x - self.x) + std::abs(item.position.y - self.y);
+		// Same metric the furniture comparison uses, or the two "closest" answers are not
+		// comparable and the sweep flips between a pile and a chest on every tick.
+		const int distance = self.WalkingDistance(item.position);
 		if (distance >= bestDistance)
 			continue;
 		bestDistance = distance;
