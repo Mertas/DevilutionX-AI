@@ -33,6 +33,12 @@
 #include "bot/explore.h"
 
 #include <cstdio>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "utils/paths.h"
+#include "utils/str_cat.hpp"
 
 #include "bot/combat.h"
 #include "bot/loot.h"
@@ -52,6 +58,85 @@ namespace devilution::bot {
  * seconds - three loads, three deaths, new game. A checkpoint is only taken in town, or on a
  * floor with no monster hunting within 8 tiles and enough health to fight.
  */
+
+// ===== Service saves =====
+//
+// The engine addresses characters by slot number and writes single_N.sv, and the hero-select
+// menu lists every single_N.sv it can read (pfile_ui_set_hero_infos, pfile.cpp). The bot's
+// checkpoint copies therefore showed up in the menu as extra agents next to the player's own
+// heroes. They live as bot-*.sv files now and are put back as single_N.sv only for the moment
+// the engine needs to read one - the menu never sees them.
+
+namespace {
+
+/** @brief Hidden file that mirrors an engine save slot, nullptr when the slot is not ours. */
+const char *ServiceSaveName(int slot)
+{
+	switch (slot) {
+	case ArmedSaveSlot:
+		return "bot-armed.sv";
+	case BackupSaveSlot:
+		return "bot-backup.sv";
+	case RestoreSaveSlot:
+		return "bot-restore.sv";
+	default:
+		return nullptr;
+	}
+}
+
+std::string SlotSavePath(int slot)
+{
+	return StrCat(paths::PrefPath(), "single_", slot, ".sv");
+}
+
+std::string ServiceSavePath(int slot)
+{
+	return StrCat(paths::PrefPath(), ServiceSaveName(slot));
+}
+
+bool CopyFileContents(const std::string &from, const std::string &to)
+{
+	std::ifstream in(from, std::ios::binary);
+	if (!in)
+		return false;
+	const std::vector<char> bytes { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	in.close();
+	std::ofstream out(to, std::ios::binary | std::ios::trunc);
+	if (!out)
+		return false;
+	out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+	return out.good();
+}
+
+} // namespace
+
+/** @brief Move the engine-written single_N.sv out of the hero slots after a checkpoint save. */
+void HideServiceSave(int slot)
+{
+	if (ServiceSaveName(slot) == nullptr)
+		return;
+	const std::string hidden = ServiceSavePath(slot);
+	std::remove(hidden.c_str());
+	std::rename(SlotSavePath(slot).c_str(), hidden.c_str());
+}
+
+/** @brief Put the hidden copy in place as single_N.sv so OpenSaveArchive() can read it. */
+bool ShowServiceSave(int slot)
+{
+	if (ServiceSaveName(slot) == nullptr)
+		return false;
+	std::remove(SlotSavePath(slot).c_str());
+	return CopyFileContents(ServiceSavePath(slot), SlotSavePath(slot));
+}
+
+/** @brief Remove the temporary single_N.sv once the engine has read it. */
+void DropServiceSaveCopy(int slot)
+{
+	if (ServiceSaveName(slot) == nullptr)
+		return;
+	std::remove(SlotSavePath(slot).c_str());
+}
+
 bool SafeToSave(const Player &player)
 {
 	if (currlevel == 0)
@@ -73,6 +158,7 @@ void Autosave(bool force)
 		gSaveNumber = ArmedSaveSlot;
 		SaveGame();
 		gSaveNumber = previous;
+		HideServiceSave(ArmedSaveSlot);
 	}
 	gbValidSaveFile = true;
 	char line[96];
@@ -443,8 +529,9 @@ bool OpenTownPortal(Player &player)
  */
 void RestoreHeroFromSave(Player &player)
 {
-	if (!OpenSaveArchive(RestoreSaveSlot)) {
-		Trace("bot: restore hero: slot 9 has no save, keeping the new hero");
+	if (!ShowServiceSave(RestoreSaveSlot) || !OpenSaveArchive(RestoreSaveSlot)) {
+		DropServiceSaveCopy(RestoreSaveSlot);
+		Trace("bot: restore hero: no saved hero copy, keeping the new hero");
 		return;
 	}
 	// The new world decides where the hero stands and what floor she is on; only the character
@@ -461,7 +548,7 @@ void RestoreHeroFromSave(Player &player)
 	// A hero who died is stripped of the worn pieces before the death save is written: the
 	// previous session's save still has them, so an empty body is worth a fallback - but only
 	// when the backup is not a weaker character. The levels matter more than the gear.
-	if (IsUnarmed(player) && OpenSaveArchive(ArmedSaveSlot)) {
+	if (IsUnarmed(player) && ShowServiceSave(ArmedSaveSlot) && OpenSaveArchive(ArmedSaveSlot)) {
 		static Player armed {};
 		const uint32_t previous = gSaveNumber;
 		gSaveNumber = ArmedSaveSlot;
@@ -480,7 +567,7 @@ void RestoreHeroFromSave(Player &player)
 			gSaveNumber = previous;
 		}
 	}
-	if (IsUnarmed(player) && OpenSaveArchive(BackupSaveSlot)) {
+	if (IsUnarmed(player) && ShowServiceSave(BackupSaveSlot) && OpenSaveArchive(BackupSaveSlot)) {
 		static Player backup {};
 		gSaveNumber = BackupSaveSlot;
 		pfile_read_player_from_save(BackupSaveSlot, backup);
@@ -493,6 +580,9 @@ void RestoreHeroFromSave(Player &player)
 	}
 	gSaveNumber = previousSaveNumber;
 	gbValidSaveFile = hadSave;
+	DropServiceSaveCopy(RestoreSaveSlot);
+	DropServiceSaveCopy(ArmedSaveSlot);
+	DropServiceSaveCopy(BackupSaveSlot);
 	{
 		int worn = 0;
 		for (const Item &item : player.InvBody)

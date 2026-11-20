@@ -563,18 +563,19 @@ void OnFirstTick(Player *player)
 			// hero in slot 0. Losing a levelled character to a stale save is not acceptable, so
 			// the stronger of the two is played.
 			static Player saved {};
-			if (OpenSaveArchive(RestoreSaveSlot)) {
+			if (ShowServiceSave(RestoreSaveSlot) && OpenSaveArchive(RestoreSaveSlot)) {
 				const uint32_t previous = gSaveNumber;
 				gSaveNumber = RestoreSaveSlot;
 				pfile_read_player_from_save(RestoreSaveSlot, saved);
 				gSaveNumber = previous;
 				if (saved.getCharacterLevel() > player->getCharacterLevel() && (saved._pHitPoints >> 6) > 0) {
-					TraceFmt("bot: slot %d holds a stronger hero (level %d, %u xp) than the loaded one (level %d, %u xp), taking it",
+					TraceFmt("bot: the saved hero copy is stronger (level %d, %u xp) than the loaded one (level %d, %u xp), taking it",
 					    static_cast<int>(RestoreSaveSlot), saved.getCharacterLevel(), static_cast<unsigned>(saved._pExperience),
 					    player->getCharacterLevel(), static_cast<unsigned>(player->_pExperience));
 					RestoreHeroFromSave(*player);
 				}
 			}
+			DropServiceSaveCopy(RestoreSaveSlot);
 		}
 		// The save remembers which floors the hero has been on; the bot's "deepest floor" is
 		// memory only, so a restart after a town save walked the hero down from level 1 again

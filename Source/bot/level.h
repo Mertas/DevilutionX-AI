@@ -34,6 +34,17 @@ bool QuestFloorErrand(Player &player, Point self);
 
 void RestoreHeroFromSave(Player &player);
 
+// ===== Service saves =====
+// The checkpoint copies are hidden bot-*.sv files, not character slots: the hero-select menu
+// lists every single_N.sv it can read, so the copies used to show up as extra heroes.
+
+/** @brief Move the engine-written single_N.sv out of the hero slots. */
+void HideServiceSave(int slot);
+/** @brief Put the hidden copy in place as single_N.sv so the engine can read it. */
+bool ShowServiceSave(int slot);
+/** @brief Remove the temporary single_N.sv once the engine has read it. */
+void DropServiceSaveCopy(int slot);
+
 constexpr uint32_t RestoreSaveSlot = 9;
 constexpr uint32_t BackupSaveSlot = 8;
 
