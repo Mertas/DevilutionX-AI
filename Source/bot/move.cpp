@@ -772,7 +772,7 @@ bool WalkStepAllowed(Point from, Point to)
 }
 
 /** @brief Cost of one step, or -1 when the step cannot be walked at all. */
-int RouteStepCost(const Player &player, Point from, Point to, Point goal)
+int RouteStepCost(const Player &player, Point from, Point to, Point goal, bool ignoreBlocked)
 {
 	const int dx = std::abs(to.x - from.x);
 	const int dy = std::abs(to.y - from.y);
@@ -791,7 +791,7 @@ int RouteStepCost(const Player &player, Point from, Point to, Point goal)
 		return baseCost + 12;       // a shut door costs one extra action, not the route
 	if (IsBarrelBlocker(to))
 		return baseCost + 8;        // a barrel is smashed on the way
-	if (IsBlocked(to))
+	if (!ignoreBlocked && IsBlocked(to))
 		return -1;                  // the bot wrote this tile off (a step the engine never started)
 	if (!PosOkPlayer(player, to))
 		return -1;                  // a wall, a live monster or another player
@@ -879,7 +879,7 @@ const char *routeFail = "?";
  * route stops at: the goal, or the first door/barrel on the way (the caller issues the action).
  * @return false when there is no route at all.
  */
-bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt)
+bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt, bool ignoreBlocked = false)
 {
 	const Point start = player.position.tile;
 	stopAt = Point { -1, -1 };
@@ -909,7 +909,7 @@ bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt)
 			const Point next = tile + dir;
 			if (!InDungeonBounds(next))
 				continue;
-			const int cost = RouteStepCost(player, tile, next, goal);
+			const int cost = RouteStepCost(player, tile, next, goal, ignoreBlocked);
 			if (cost < 0)
 				continue;
 			const auto nextIndex = static_cast<size_t>(index(next));
@@ -994,7 +994,17 @@ bool PathTo(Player &player, Point target, bool endspace)
 	}
 	routeTarget = Point { -1, -1 };
 	Point stopAt { -1, -1 };
-	if (!FindRoute(player, target, endspace, stopAt)) {
+	// The blocked map is advice, not a wall: the bot can mark the very pocket it stands in
+	// ("no progress three times, leaving this area"), and then the search expands two tiles and
+	// gives up. A second pass that ignores the blocked map guarantees the hero can always move.
+	bool routed = FindRoute(player, target, endspace, stopAt);
+	if (!routed) {
+		routed = FindRoute(player, target, endspace, stopAt, true);
+		if (routed && ticks % 60 == 0)
+			TraceFmt("bot: no route to (%d,%d) from (%d,%d) through the blocked map; routing without it",
+			    target.x, target.y, player.position.tile.x, player.position.tile.y);
+	}
+	if (!routed) {
 		if (ticks % 60 == 0)
 			TraceFmt("bot: no route to (%d,%d) from (%d,%d): %s after %d tiles (goal walkable %d, start walkable %d)",
 			    target.x, target.y, player.position.tile.x, player.position.tile.y, routeFail, routeExpanded,

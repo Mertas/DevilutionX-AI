@@ -342,6 +342,11 @@ bool WallFollowStep(Player &player)
 		if (!CanStep(player, dir))
 			continue;
 		const Point next = from + dir;
+		// A shut door on the crawl's path is opened, not walked around: the wall-following
+		// fallback used to slide past the door and keep hugging the wall in the same room.
+		int doorIndex = -1;
+		if (GetDoorIndex(next, doorIndex) && doorIndex >= 0 && OperateDoor(player, next, doorIndex))
+			return true;
 		const size_t spot = static_cast<size_t>(next.x + next.y * MAXDUNX);
 		if (wallTrail[spot] != 0)
 			continue;                   // this run has already been there
