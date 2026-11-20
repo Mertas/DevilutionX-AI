@@ -570,6 +570,8 @@ struct GameplayOptions : OptionCategoryBase {
 	OptionEntryInt<int> tickRate;
 	/** @brief Enable double walk speed when in town. */
 	OptionEntryBoolean runInTown;
+	/** @brief Let the bot play the hero (ESC menu switch between auto and manual control). */
+	OptionEntryBoolean botAuto;
 	/** @brief Do not let the mouse leave the application window. */
 	OptionEntryBoolean grabInput;
 	/** @brief Pause the game when focus is lost. */

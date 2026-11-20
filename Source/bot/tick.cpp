@@ -39,6 +39,7 @@
 #include "bot/trace.h"
 #include "bot/watchdog.h"
 #include "diablo.h"
+#include "options.h"
 #include "menu.h"
 #include "player.h"
 #include "utils/log.hpp"
@@ -159,6 +160,24 @@ void Tick()
 	Player *player = MyPlayer;
 	if (player == nullptr)
 		return;
+	// ESC -> Options -> Gameplay -> "Auto-play (bot)" hands the hero to the player: while it is
+	// off the bot issues no orders at all. On the first tick after the switch it also clears
+	// what it had already issued, so a half-issued walk does not carry the hero along.
+	static bool manualControl = false;
+	if (!*GetOptions().Gameplay.botAuto) {
+		if (!manualControl) {
+			manualControl = true;
+			player->Stop();
+			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+			player->destAction = ACTION_NONE;
+			Trace("bot: auto-play switched off, manual control");
+		}
+		return;
+	}
+	if (manualControl) {
+		manualControl = false;
+		Trace("bot: auto-play switched on, taking the hero back");
+	}
 	orderKind = "idle";
 	orderAt = { -1, -1 };
 	heartbeat++;
