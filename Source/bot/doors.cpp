@@ -61,8 +61,9 @@ bool FindClosedDoor(const Player &player, Point &door, Point &standOn)
 		// _oSolidFlag is static for every door; only _oVar4 says whether this one is shut.
 		if (object._oDelFlag || !object.isDoor() || object._oVar4 != DoorClosed)
 			continue;
-		if (IsBlocked(object.position))
-			continue;
+		// A door is a passage, not ground: the blocked map (written for tiles the bot could not
+		// walk to once) must not hide it, or the room behind it becomes unreachable for ever.
+		// The door has its own ignore window (doorIgnored) for doors that really do not open.
 		// A door right next to the Butcher or Leoric is the door into their room: do not open
 		// it before the hero is level 10, or the bot walks straight into a fight it was told
 		// to avoid.

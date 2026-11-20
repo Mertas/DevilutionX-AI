@@ -39,6 +39,8 @@
 #include "bot/trace.h"
 #include "bot/watchdog.h"
 #include "diablo.h"
+#include "gamemenu.h"
+#include "gmenu.h"
 #include "options.h"
 #include "menu.h"
 #include "player.h"
@@ -170,7 +172,10 @@ void Tick()
 	// watchdogs counted the pause as "no progress" and covered the map with blocked tiles - a
 	// walkable spot the hero stood on while the player was reading the screen came back as a
 	// wall, and the route after the pause went the other way. Nothing happens until resume.
-	if (PauseMode != 0)
+	// Paused: the ESC game menu sets PauseMode in single player, but a menu opened on top of
+	// the game (and the multiplayer pause path) leaves the world frozen with PauseMode 0, so
+	// the menu is checked as well. Nothing ticks while the player is reading the screen.
+	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active()))
 		return;
 	if (demoFinished)
 		return;

@@ -408,7 +408,8 @@ bool WanderStep(Player &player)
 			return true;
 		} else {
 			TraceFmt("bot: door at (%d,%d) cannot be reached, leaving it", door.x, door.y);
-			MarkBlocked(door);
+			// Only the ignore window: marking the door tile blocked hid the passage from the
+			// route search and from FindClosedDoor(), so the room behind it was lost for good.
 			doorIgnored = door;
 			doorIgnoreUntil = ticks + 1800;
 		}
