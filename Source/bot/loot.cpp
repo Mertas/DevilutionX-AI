@@ -330,8 +330,10 @@ bool IsMiscJunk(const Player &player, const Item &item)
 	if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
 		return player._pClass == HeroClass::Warrior;
 	if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL) {
-		// The belt is full of them and the pack keeps a reserve: the rest is sold, not dropped.
-		return PackPotionCount(player) > 3 && CountHealingPotions(player) > 8;
+		// The same number the town visit stocks up to: selling below it turned the Adria stop
+		// into an undo of Pepin's counter (buy seven, sell four, buy them again next visit).
+		// Only a real surplus is sold, and the pack keeps a small reserve besides.
+		return PackPotionCount(player) > 3 && CountHealingPotions(player) > PotionStockGoal;
 	}
 	// Rejuvenation flasks are gold, not belt stock: the hero asked for them to be sold, and
 	// Adria buys them whether they sit in the pack or on the belt.

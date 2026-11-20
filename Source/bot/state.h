@@ -52,6 +52,9 @@ constexpr int LootSafeRadius = 3;
 /** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
 constexpr int SweepFocusTicks = 150;
 
+/** @brief Healing potions the town visit stocks up to (belt and pack together). */
+constexpr int PotionStockGoal = 15;
+
 /** @brief Furniture this close is finished before the rest of the floor is searched. */
 constexpr int LocalWorkRadius = 12;
 

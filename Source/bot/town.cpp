@@ -79,8 +79,8 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 		case TownStop::Healer:
 			if (!townHealDone && player._pHitPoints * 10 < player._pMaxHP * 7)
 				BeginShopTask(ShopTask::Heal);
-			else if (!savingForIdentify && !townPotionsDone && CountHealingPotions(player) < 15 && FindSupply(player, true, false) >= 0)
-				BeginShopTask(ShopTask::Potions, 15);
+			else if (!savingForIdentify && !townPotionsDone && CountHealingPotions(player) < PotionStockGoal && FindSupply(player, true, false) >= 0)
+				BeginShopTask(ShopTask::Potions, PotionStockGoal);
 			else
 				townStop = TownStop::Witch;
 			break;
