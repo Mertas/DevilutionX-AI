@@ -232,63 +232,48 @@ bool QuestErrand(Player &player)
 		Point towner {};
 		if (!TownerTile(delivery.towner, towner))
 			continue;
-		if (ActiveStore != delivery.store) {
-			if (player.position.tile.WalkingDistance(towner) > 2) {
-				if (!PathTo(player, towner, true))
-					StepTowards(player, towner);
-				return true;
-			}
-			if (ActiveStore != TalkID::None)
-				StoreESC();
-			StartStore(delivery.store);
-			if (lastItem != delivery.item) {
-				lastItem = delivery.item;
-				enterCount = 0;
-			}
-			TraceFmt("bot: talking to the towner about %s", delivery.name);
-			return true;
-		}
-		if (enterCount >= 3) {
-			// The counter will not take it (the quest may already be finished in this game, or
-			// the towner's menu has no such line). Stop hammering the same conversation and carry
-			// on with the town route; the errand comes back after a long cooldown.
-			TraceFmt("bot: the towner will not take %s, leaving it for now", delivery.name);
-			StoreESC();
-			enterCount = 0;
-			questGiveUpItem = delivery.item;
-			questGiveUpUntil = ticks + 6000;
-			lastItem = IDI_NONE;
-			return true;
-		}
-		if (ticks - keyTick < 20)
-			return true;
-		keyTick = ticks;
-		int targetLine = -1;
-		for (int line = 0; line < 60; line++) {
-			const std::string_view text = GetStoreLineText(line);
-			if (!text.empty() && LineMentions(text, delivery.keyword)) {
-				targetLine = line;
+		int townerIndex = -1;
+		for (int i = 0; i < NUM_TOWNERS; i++) {
+			if (Towners[i]._ttype == delivery.towner) {
+				townerIndex = i;
 				break;
 			}
 		}
-		if (targetLine < 0) {
-			if (ticks % 60 == 0)
-				TraceFmt("bot: no line about %s in the towner menu", delivery.keyword);
+		if (townerIndex < 0)
+			continue;
+		if (player.position.tile.WalkingDistance(towner) > 2) {
+			if (!PathTo(player, towner, true))
+				StepTowards(player, towner);
 			return true;
 		}
-		const int line = StoreBotLine();
-		if (line < targetLine)
-			StoreDown();
-		else if (line > targetLine)
-			StoreUp();
-		else {
-			StoreEnter();
-			enterCount++;
-			if (FindQuestItem(player, delivery.item) < 0) {
-				TraceFmt("bot: handed over %s", delivery.name);
-				StoreESC();
-				enterCount = 0;
-			}
+		if (ActiveStore != TalkID::None) {
+			StoreESC();
+			return true;
+		}
+		if (ticks - keyTick < 30)
+			return true;
+		keyTick = ticks;
+		// Talk the way the player does (clicking the towner). StartStore() opens the shop
+		// counter straight away and skips the quest dialogue - which is exactly why Ogden never
+		// asked for his sign and the errand stood at the tavern for ever.
+		TalkToTowner(player, townerIndex);
+		if (lastItem != delivery.item) {
+			lastItem = delivery.item;
+			enterCount = 0;
+		}
+		++enterCount;
+		if (FindQuestItem(player, delivery.item) < 0) {
+			TraceFmt("bot: handed over %s", delivery.name);
+			StoreESC();
+			enterCount = 0;
+			lastItem = IDI_NONE;
+		} else if (enterCount >= 4) {
+			TraceFmt("bot: the towner will not take %s, leaving it for now", delivery.name);
+			StoreESC();
+			enterCount = 0;
+			lastItem = IDI_NONE;
+			questGiveUpItem = delivery.item;
+			questGiveUpUntil = ticks + 6000;
 		}
 		return true;
 	}
