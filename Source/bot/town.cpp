@@ -203,6 +203,15 @@ bool QuestErrand(Player &player)
 			}
 			continue;
 		}
+		// Ogden only discusses the sign once the engine believes the hero has been to floor 4
+		// (_pLvlVisited[3] or [4]). Carrying the stolen sign proves the visit; a hero restored
+		// after death used to come back with those flags cleared and the quest could never be
+		// handed in - the bot stood at the tavern while the towner talked about the weather.
+		if (delivery.item == IDI_BANNER && !player._pLvlVisited[3] && !player._pLvlVisited[4]) {
+			player._pLvlVisited[3] = true;
+			player._pLvlVisited[4] = true;
+			Trace("bot: marking the dungeon floors as visited so Ogden discusses the sign");
+		}
 		Point towner {};
 		if (!TownerTile(delivery.towner, towner))
 			continue;

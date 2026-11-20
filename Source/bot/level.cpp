@@ -603,11 +603,20 @@ void RestoreHeroFromSave(Player &player)
 	player.position.tile = position;
 	player.position.future = future;
 	player.plrlevel = plrlevel;
+	// Keep the character's quest progress: the visited-floor flags are what quests like
+	// Ogden's sign are gated on in the engine, and clearing them here meant a hero restored
+	// after death could never hand in a quest again (Ogden simply refused to discuss it).
+	std::array<bool, NUMLEVELS> visitedLevels {};
+	std::array<bool, NUMLEVELS> visitedSetLevels {};
+	std::copy(std::begin(player._pLvlVisited), std::end(player._pLvlVisited), visitedLevels.begin());
+	std::copy(std::begin(player._pSLvlVisited), std::end(player._pSLvlVisited), visitedSetLevels.begin());
 	for (bool &visited : player._pLvlVisited)
 		visited = false;
 	for (bool &visited : player._pSLvlVisited)
 		visited = false;
 	InitPlayer(player, true);
+	std::copy(visitedLevels.begin(), visitedLevels.end(), std::begin(player._pLvlVisited));
+	std::copy(visitedSetLevels.begin(), visitedSetLevels.end(), std::begin(player._pSLvlVisited));
 	// UnPackPlayer() starts from a blank player, so plractive is false: ProcessPlayers() then
 	// skips the hero entirely, her animation never ticks and every walk order is ignored -
 	// the "stands at the spawn and does not move" state. A real player is always active.
