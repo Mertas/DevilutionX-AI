@@ -490,7 +490,7 @@ bool StairErrand(Player &player)
 	// Exactly how a player clicks the stairs: one step into the tile, the trigger fires.
 	// This has to be checked before any give-up logic, or a hero already standing next to
 	// the stairs would still be teleported down instead of taking the last step.
-	if (stairDistance == 1 && PosOkPlayer(player, stair)) {
+	if (stairDistance == 1 && !IsBusy(player) && PosOkPlayer(player, stair)) {
 		const Direction dir = GetDirection(player.position.tile, stair);
 		if (dir != Direction::NoDirection) {
 			player.walkpath[0] = WalkCode[static_cast<size_t>(dir)];
@@ -964,6 +964,15 @@ bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt)
 
 bool PathTo(Player &player, Point target, bool endspace)
 {
+	// Never lay a route while a step is in progress. The hero's tile only changes at the end
+	// of the step, so a route planned now starts from the tile she is already leaving; the
+	// engine then evaluates its first step from the new tile, refuses it, and the hero stands
+	// with a route that can never run. The trace of the level-2 pocket read exactly like that:
+	// "newpath at (25,27) pmode 1 step 3 ... future (25,27)", then "walk refused dir 6 at
+	// (25,27)" and a hero frozen for twelve hundred ticks. Planning resumes on the next tick,
+	// from the tile the step actually landed on.
+	if (player._pmode != PM_STAND)
+		return true;
 	// A route that still starts with a legal step is kept: the search costs a few
 	// milliseconds and every caller asks again on the next tick. The first step is re-checked
 	// against the engine's own PlrDirOK() (inside CanStep) every tick, so a monster that
