@@ -95,15 +95,15 @@ StatusPhrase PhraseFor(std::string_view kind)
 	if (kind == "door")
 		return { "opening", "opening a door" };
 	if (kind == "stairs")
-		return { "walking to", "walking to the stairs" };
+		return wantTown ? StatusPhrase { "walking to", "walking back to town" } : StatusPhrase { "walking to", "walking to the stairs down" };
 	if (kind == "quest")
 		return { "walking to", "walking to the quest" };
 	if (kind == "talk")
 		return { "talking to", "talking to someone" };
 	if (kind == "sector")
-		return { "walking to", "moving to the next area" };
+		return { "walking to", "the next unexplored area" };
 	if (kind == "wander")
-		return { "walking to", "exploring" };
+		return { "walking to", "exploring the rest of the floor" };
 	if (kind == "potion")
 		return { "drinking", "drinking a potion" };
 	if (kind == "heal-scroll")
@@ -112,7 +112,7 @@ StatusPhrase PhraseFor(std::string_view kind)
 		return { "reading", "reading a book" };
 	if (kind == "flee")
 		return { "retreating from", "retreating" };
-	return { "walking to", "walking" };
+	return { "walking to", "exploring the rest of the floor" };
 }
 
 char statusLive[160] = "";
@@ -147,7 +147,16 @@ void SetStatusText(std::string_view text)
 
 void UpdateStatusText()
 {
-	const StatusPhrase phrase = PhraseFor(orderKind != nullptr ? std::string_view(orderKind) : std::string_view {});
+	// A tick that gave no order (the hero is busy walking out the last one) must not replace the
+	// line with a generic "walking": the previous sentence already says where and why.
+	const std::string_view kind = orderKind != nullptr ? std::string_view(orderKind) : std::string_view {};
+	const bool idle = kind.empty() || kind == "idle";
+	if (idle && orderDetail[0] == '\0') {
+		if (statusLive[0] == '\0')
+			std::snprintf(statusLive, sizeof(statusLive), "bot: exploring the rest of the floor");
+		return;
+	}
+	const StatusPhrase phrase = PhraseFor(kind);
 	if (orderDetail[0] != '\0') {
 		std::snprintf(statusLive, sizeof(statusLive), "bot: %s %s", phrase.verb, orderDetail);
 	} else {
