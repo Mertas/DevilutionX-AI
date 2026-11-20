@@ -556,7 +556,11 @@ void Tick()
 		// and back across the room for the coin it had left behind.
 		int lootDistance = 1 << 20;
 		Point lootAt {};
-		if (ThreatWithin(*player, LootSafeRadius) < 0 && FindBestLoot(*player, lootAt))
+		// A pack that cannot take anything (a just-refused pickup) must not keep offering loot as
+		// the closest work: the sweep picked a pile, PickUpNearby() refused it, the chase of the
+		// nearest monster failed, and the status flipped between "chasing" and "picking up"
+		// until the town trip finally won.
+		if (ThreatWithin(*player, LootSafeRadius) < 0 && ticks >= pickupNoRoomUntil && FindBestLoot(*player, lootAt))
 			lootDistance = self.WalkingDistance(lootAt);
 		Point objectAt {};
 		Point standOn {};

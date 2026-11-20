@@ -607,7 +607,7 @@ void UpdateSwingVerdict()
 				airCount = 0;
 				airTarget = -1;
 			}
-			Log("bot: swing at monster {} never landed", wideTarget);
+			TraceFmt("bot: swing at monster %d never landed", wideTarget);
 			swingTarget = -1;
 		}
 	}

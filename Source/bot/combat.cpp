@@ -317,7 +317,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				loopMonster = -1;
 				attackedMonster = -1;
 				swingTarget = -1;
-				Log("bot: attacks on monster {} at ({}, {}) never land, giving up", target, monsterTile.x, monsterTile.y);
+				TraceFmt("bot: attacks on monster %d at (%d,%d) never land, giving up", target, monsterTile.x, monsterTile.y);
 				StepAway(*player, monsterTile);
 				return true;
 			}
@@ -368,7 +368,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			}
 			attackedMonster = target;
 			lastCombatTick = ticks;
-			Log("bot: attack monster {} at ({}, {})", target, monsterTile.x, monsterTile.y);
+			TraceFmt("bot: attack monster %d at (%d,%d)", target, monsterTile.x, monsterTile.y);
 			return true;
 		}
 		// Close in and in the open: walk straight at it. The tie-break shortcut below is for
@@ -418,7 +418,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// pocket. Retrying every 200 ticks made the hero pace the same four tiles for
 		// thousands of ticks; a long timeout lets exploration find the way in instead.
 		IgnoreMonster(target, ticks + 1200);
-		Log("bot: monster {} at ({}, {}) has no path to it, leaving it for a while", target, monsterTile.x, monsterTile.y);
+		TraceFmt("bot: monster %d at (%d,%d) has no path to it, leaving it for a while", target, monsterTile.x, monsterTile.y);
 	}
 
 	return false;
