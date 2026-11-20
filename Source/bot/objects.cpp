@@ -138,8 +138,11 @@ bool FindBarrelToSmash(const Player &player, int maxDistance, Point &barrel)
 		const Object &object = Objects[i];
 		if (object._oDelFlag || !object.IsBreakable() || !object._oSolidFlag)
 			continue;
-		if (IsBlocked(object.position))
-			continue;                   // already written off: no route to it
+		// A barrel the bot failed to reach once is still a passage: the blocked map must not
+		// hide it (that is how a corridor behind a barrel became unreachable for good). The
+		// temporary ignore window set by the caller is the only filter here.
+		if (object.position == containerIgnored && ticks < containerIgnoreUntil)
+			continue;
 		const int distance = player.position.tile.WalkingDistance(object.position);
 		if (distance >= bestDistance)
 			continue;
@@ -241,9 +244,14 @@ bool OperateNearbyObject(Player &player)
 	Point barrel {};
 	if (FindBarrelToSmash(player, LocalWorkRadius, barrel) || FindBarrelToSmash(player, 200, barrel)) {
 		SetOrderDetail("a barrel");
-		if (PathTo(player, barrel, true))
+		// The route ends ON the barrel (endspace=false) so PathTo() stops at it and smashes it,
+		// the same way it opens a shut door in the way. Ending next to it left the hero standing
+		// beside the barrel while this branch re-issued the walk every tick.
+		if (PathTo(player, barrel, false))
 			return true;
-		MarkBlocked(barrel);
+		// A barrel is a passage once smashed, not a wall: only skip it for a while.
+		containerIgnored = barrel;
+		containerIgnoreUntil = ticks + 900;
 		return false;
 	}
 	return false;

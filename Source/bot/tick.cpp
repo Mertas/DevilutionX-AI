@@ -272,9 +272,30 @@ void Tick()
 		return;
 	}
 
+	// A high-level hero does not sweep the shallow floors any more: from level 15 the bot rushes
+	// down (doing only what lies on the way) until it reaches RushStopLevel, where the normal
+	// sweeping resumes. Work that happens to lie on the way is still done - the walk pauses for
+	// a pile, a chest or a barrel within a few tiles - but nothing is chased across the level.
+	const bool rush = currlevel > 0 && currlevel < RushStopLevel && player->getCharacterLevel() >= RushLevel && !wantTown;
+	if (rush && !wantDescend && !IsBusy(*player)) {
+		wantDescend = true;
+		stairOrderTick = ticks;
+		stairIssuedTick = ticks;
+		stairBestDist = 1 << 20;
+		stairGoal = Point { -1, -1 };
+		TraceFmt("bot: hero is level %d on floor %d, rushing down to floor %d", player->getCharacterLevel(), currlevel, RushStopLevel);
+	}
+	bool rushLocalWork = false;
+	if (rush && !IsBusy(*player)) {
+		Point lootAt {};
+		Point objectAt {};
+		Point standOn {};
+		rushLocalWork = (ThreatWithin(*player, LootSafeRadius) < 0 && ticks >= pickupNoRoomUntil && FindBestLoot(*player, lootAt, RushLocalRadius))
+		    || FindLootableObject(*player, RushLocalRadius, objectAt, standOn) || FindBarrelToSmash(*player, RushLocalRadius, lootAt);
+	}
 	// A pending walk to the stairs is serviced before any clearing logic: otherwise the
 	// order would sit unnoticed while the bot keeps fighting or saving.
-	if (StairErrand(*player)) {
+	if (!rushLocalWork && StairErrand(*player)) {
 		NoteOrder("stairs");
 		return;
 	}
@@ -560,16 +581,17 @@ void Tick()
 		// the closest work: the sweep picked a pile, PickUpNearby() refused it, the chase of the
 		// nearest monster failed, and the status flipped between "chasing" and "picking up"
 		// until the town trip finally won.
-		if (ThreatWithin(*player, LootSafeRadius) < 0 && ticks >= pickupNoRoomUntil && FindBestLoot(*player, lootAt))
+		if (ThreatWithin(*player, LootSafeRadius) < 0 && ticks >= pickupNoRoomUntil
+		    && FindBestLoot(*player, lootAt, rush ? RushLocalRadius : PickupReach))
 			lootDistance = self.WalkingDistance(lootAt);
 		Point objectAt {};
 		Point standOn {};
 		int objectDistance = 1 << 20;
-		if (FindLootableObject(*player, 200, objectAt, standOn))
+		if (FindLootableObject(*player, rush ? RushLocalRadius : 200, objectAt, standOn))
 			objectDistance = self.WalkingDistance(standOn);
 		Point barrelAt {};
 		int barrelDistance = 1 << 20;
-		if (FindBarrelToSmash(*player, 200, barrelAt))
+		if (FindBarrelToSmash(*player, rush ? RushLocalRadius : 200, barrelAt))
 			barrelDistance = self.WalkingDistance(barrelAt);
 		const int furnitureDistance = objectDistance < barrelDistance ? objectDistance : barrelDistance;
 		// Whatever is closest wins, but the choice is sticky: two targets a tile apart made the
@@ -624,7 +646,7 @@ void Tick()
 	// zig-zags between two half-finished corners for the whole floor (the "runs back and
 	// forth" report). The sector is only a movement plan: monsters, loot and furniture are
 	// still handled by the rules above, which are all local.
-	if (currlevel > 0 && !skipSweepAfterTown && !wantTown && !wantDescend && !IsBusy(*player)) {
+	if (currlevel > 0 && !rush && !skipSweepAfterTown && !wantTown && !wantDescend && !IsBusy(*player)) {
 		if (sweepSector.x < 0 || SectorOf(self) != sweepSector) {
 			sweepSector = SectorOf(self);
 			sweepSectorSince = ticks;

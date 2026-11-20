@@ -55,6 +55,13 @@ constexpr int SweepFocusTicks = 150;
 /** @brief Healing potions the town visit stocks up to (belt and pack together). */
 constexpr int PotionStockGoal = 15;
 
+/** @brief From this character level the bot rushes down instead of sweeping. */
+constexpr int RushLevel = 15;
+/** @brief The floor the rush stops at: from here on the floors are swept normally again. */
+constexpr int RushStopLevel = 4;
+/** @brief In a rush only work this close to the hero is worth stopping for. */
+constexpr int RushLocalRadius = 4;
+
 /** @brief Furniture this close is finished before the rest of the floor is searched. */
 constexpr int LocalWorkRadius = 12;
 
