@@ -71,6 +71,11 @@ bool IsLootableObject(const Object &object)
 	case OBJ_L5SARC:
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
+	// The "Library Book" stand and the skeleton tome drop a spell book or a scroll when
+	// operated (OperateBookStand). They were missing from this list, so the bot walked past
+	// the book the player was pointing at.
+	case OBJ_BOOKSTAND:
+	case OBJ_SKELBOOK:
 	// No corpse objects here. Operating a body looks exactly like swinging at a corpse and
 	// the engine has several body-like objects whose handlers do nothing; the few coins in
 	// them are not worth the "trying to kill a corpse" confusion.
