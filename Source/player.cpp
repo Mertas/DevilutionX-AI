@@ -103,11 +103,18 @@ void HandleWalkMode(Player &player, Direction dir)
 	if (!PlrDirOK(player, dir)) {
 		// Diagnostic: the engine refused a step the bot believed in. Without this the only
 		// symptom is a hero walking on the spot with the walk animation restarting.
+		// One line per (tile, direction): a hero stuck on one refused step retries it every
+		// frame, and flooding the log with the same line hides the one tile that is the problem.
+		static Point lastRefusedTile { -1, -1 };
+		static int lastRefusedDir = -1;
 		static int refusedLogs = 0;
-		if (++refusedLogs % 200 == 1) {
-			Log("plr: walk refused dir {} at ({},{}) pmode {} pdir {} temp ({},{}) future ({},{})",
+		++refusedLogs;
+		if (player.position.tile != lastRefusedTile || static_cast<int>(dir) != lastRefusedDir || refusedLogs % 600 == 1) {
+			lastRefusedTile = player.position.tile;
+			lastRefusedDir = static_cast<int>(dir);
+			Log("plr: walk refused dir {} at ({},{}) pmode {} pdir {} temp ({},{}) future ({},{}) count {}",
 			    static_cast<int>(dir), player.position.tile.x, player.position.tile.y, static_cast<int>(player._pmode), static_cast<int>(player._pdir),
-			    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y);
+			    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y, refusedLogs);
 		}
 		return;
 	}
@@ -1103,6 +1110,22 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 	Item *item;
 
 	int targetId = player.destParam1;
+
+	// Diagnostic: a walkpath the bot wrote but the engine never starts is invisible otherwise -
+	// pmode stays PM_STAND and the hero stands still with a route in hand. One line per
+	// (tile, first step) so a stuck tile shows up without flooding the log.
+	if (&player == MyPlayer && player.walkpath[0] != WALK_NONE) {
+		static Point lastPathTile { -1, -1 };
+		static int lastPathStep = -1;
+		if (player.position.tile != lastPathTile || static_cast<int>(player.walkpath[0]) != lastPathStep) {
+			lastPathTile = player.position.tile;
+			lastPathStep = static_cast<int>(player.walkpath[0]);
+			Log("plr: newpath at ({},{}) pmode {} step {} act {} dest {} temp ({},{}) future ({},{})",
+			    player.position.tile.x, player.position.tile.y, static_cast<int>(player._pmode), lastPathStep,
+			    static_cast<int>(player.destAction), static_cast<int>(player.destParam1),
+			    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y);
+		}
+	}
 
 	switch (player.destAction) {
 	case ACTION_ATTACKMON:

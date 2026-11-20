@@ -196,7 +196,13 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// rusher skips deep fights, hunter sweeps the whole floor. Once the floor has no work
 	// left except the remaining monsters, the radius stops mattering: hunt them everywhere
 	// instead of wandering in circles while the last stragglers keep the stairs closed.
-	const int reach = swept ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
+	// On the way to the stairs only what stands in the way is worth a fight. Hunting the
+	// whole floor with the descent already decided is how the hero ran from one side of a
+	// pocket to the other instead of walking around the wall to the steps.
+	const bool errandPending = wantTown || wantDescend;
+	int reach = swept ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
+	if (errandPending)
+		reach = std::min(reach, 6);
 	targetDistance = (target >= 0) ? 1 : reach + 1;
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
 		const Monster &monster = Monsters[i];

@@ -74,7 +74,13 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 		stallTicks++;
 	}
 	wantsMove = false;
-	if (stallTicks >= StallLimit) {
+	// A walk to the stairs is not a stall. The hero may stand for a moment while the route
+	// around a wall is planned, and wiping that route every forty ticks is exactly what kept
+	// her pong-ponging in a pocket while the steps never got closer (the trace showed
+	// "stalled, ignoring current monster" over and over at one tile). The errand has its own
+	// give-up clock, so the watchdog steps aside while one is pending.
+	const bool errandPending = wantTown || wantDescend || (stairIssuedTick > 0 && ticks - stairIssuedTick < 1200);
+	if (stallTicks >= StallLimit && !errandPending) {
 		stallTicks = 0;
 		wanderDir = Direction::NoDirection;
 		if (attackedMonster >= 0) {
@@ -83,6 +89,8 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 		}
 		player->Stop();
 		Trace("bot: stalled, ignoring current monster");
+	} else if (stallTicks >= StallLimit) {
+		stallTicks = 0;         // the errand is in charge: do not carry a stale verdict
 	}
 
 	// The hero is walking but the tile never changes: the step is refused because something
