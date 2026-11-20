@@ -211,6 +211,15 @@ bool QuestErrand(Player &player)
 		// (_pLvlVisited[3] or [4]). Carrying the stolen sign proves the visit; a hero restored
 		// after death used to come back with those flags cleared and the quest could never be
 		// handed in - the bot stood at the tavern while the towner talked about the weather.
+		// The quest is already finished in this game (active=2): Ogden skips the sign dialogue
+		// entirely and no counter will ever take the item. The sign in the pack is a leftover -
+		// a second banner from a reloaded level - so drop it instead of circling the tavern.
+		if (delivery.item == IDI_BANNER && Quests[Q_LTBANNER]._qactive == QUEST_DONE) {
+			const int slot = FindQuestItem(player, IDI_BANNER);
+			if (slot < 0 || InvDropItem(player, slot + INVITEM_INV_FIRST))
+				Trace("bot: the sign quest is already done, dropping the leftover sign");
+			continue;
+		}
 		if (delivery.item == IDI_BANNER && ticks % 300 == 0)
 			TraceFmt("bot: sign quest active=%d qvar1=%d qvar2=%d visited3=%d visited4=%d",
 			    static_cast<int>(Quests[Q_LTBANNER]._qactive), static_cast<int>(Quests[Q_LTBANNER]._qvar1),
