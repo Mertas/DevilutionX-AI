@@ -640,8 +640,12 @@ bool GetRunGameLoop(bool &drawGame, bool &processInput)
 {
 	if (CurrentDemoMessage == std::nullopt && DemoFile != nullptr)
 		CurrentDemoMessage = ReadDemoMessage();
-	if (CurrentDemoMessage == std::nullopt)
-		app_fatal("Demo queue empty");
+	if (CurrentDemoMessage == std::nullopt) {
+		// The demo file ran out: that is the normal end of a replay, not a crash. It used to
+		// abort the process with "Demo queue empty", which looked like a game failure.
+		printInConsole("Demo finished");
+		diablo_quit(0);
+	}
 
 	const DemoMsg &dmsg = *CurrentDemoMessage;
 
