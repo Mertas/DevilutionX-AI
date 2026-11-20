@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 #include <SDL.h>
 
@@ -23,12 +24,39 @@ namespace devilution::bot {
 
 namespace {
 bool panelOpen = false;
-int copiedUntilTick = 0;
 int copyFlashTick = 0;
 
+/** @brief Width of the column: the whole left side, up to the bottom panel's left edge. */
 int PanelWidth()
 {
-	return std::min(320, gnScreenWidth / 2);
+	const int panelLeft = GetMainPanel().position.x;
+	const int width = panelLeft > gnScreenWidth / 4 ? panelLeft : gnScreenWidth / 2;
+	return std::min<int>(width, gnScreenWidth);
+}
+
+/** @brief Break one log line at word boundaries so the column shows all of it. */
+void WrapLogLine(std::string_view text, int maxWidth, std::vector<std::string> &out)
+{
+	std::string current;
+	size_t pos = 0;
+	while (pos < text.size()) {
+		while (pos < text.size() && text[pos] == ' ')
+			pos++;
+		if (pos >= text.size())
+			break;
+		const size_t space = text.find(' ', pos);
+		const std::string_view word = text.substr(pos, (space == std::string_view::npos ? text.size() : space) - pos);
+		const std::string candidate = current.empty() ? std::string(word) : current + " " + std::string(word);
+		if (!current.empty() && GetLineWidth(candidate, GameFont12, 2) > maxWidth) {
+			out.push_back(current);
+			current = std::string(word);
+		} else {
+			current = candidate;
+		}
+		pos = (space == std::string_view::npos) ? text.size() : space + 1;
+	}
+	if (!current.empty())
+		out.push_back(current);
 }
 } // namespace
 
@@ -94,25 +122,26 @@ void DrawLogPanel(const Surface &out)
 		for (int column = 0; column < width; column++)
 			dst[column] = tbl[dst[column]];
 	}
-	const auto entries = RecentEvents(300);
 	const int lineHeight = 12;
+	const int textWidth = width - 16;
+	// Wrap the whole buffer once, then show the tail of it: an entry that does not fit on one
+	// line continues on the next one instead of being cut at the edge of the column.
+	std::vector<std::string> lines;
+	for (const std::string &entry : RecentEvents(300))
+		WrapLogLine(entry, textWidth, lines);
 	const int listTop = 26;
 	const int listBottom = height - 30;
 	const int visible = std::max(0, (listBottom - listTop) / lineHeight);
-	const int first = std::max(0, static_cast<int>(entries.size()) - visible);
-	DrawString(out, "bot log", { { 8, 6 }, { width - 16, 14 } }, { .flags = UiFlags::ColorWhitegold | UiFlags::FontSize12, .lineHeight = lineHeight });
+	const int first = std::max(0, static_cast<int>(lines.size()) - visible);
+	DrawString(out, "bot log", { { 8, 6 }, { textWidth, 14 } }, { .flags = UiFlags::ColorWhitegold | UiFlags::FontSize12, .lineHeight = lineHeight });
 	int y = listTop;
-	for (int i = first; i < static_cast<int>(entries.size()) && y + lineHeight <= listBottom; i++) {
-		std::string line = entries[i];
-		// The field is narrow: cut long lines rather than let the renderer squeeze them.
-		if (line.size() > 48)
-			line = line.substr(0, 45) + "...";
-		DrawString(out, line, { { 8, y }, { width - 16, lineHeight } }, { .flags = UiFlags::ColorWhite | UiFlags::FontSize12, .lineHeight = lineHeight });
+	for (int i = first; i < static_cast<int>(lines.size()) && y + lineHeight <= listBottom; i++) {
+		DrawString(out, lines[static_cast<size_t>(i)], { { 8, y }, { textWidth, lineHeight } }, { .flags = UiFlags::ColorWhite | UiFlags::FontSize12, .lineHeight = lineHeight });
 		y += lineHeight;
 	}
 	const bool copied = ticks < copyFlashTick;
 	const char *button = !IsEnabled() ? "Start bot" : (copied ? "copied 300 lines" : "Copy last 300");
-	DrawString(out, button, { { 8, height - 24 }, { width - 16, 14 } },
+	DrawString(out, button, { { 8, height - 24 }, { textWidth, 14 } },
 	    { .flags = (copied ? UiFlags::ColorWhite : UiFlags::ColorWhitegold) | UiFlags::FontSize12, .lineHeight = lineHeight });
 }
 
