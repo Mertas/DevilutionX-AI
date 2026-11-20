@@ -67,6 +67,14 @@ constexpr int GoldReserve = 250;
 /** @brief Gear-score gain a shop piece must show before it is worth a purchase. */
 constexpr int UpgradeMargin = 15;
 
+/** @brief The bot was started from the in-game panel instead of the DEVX_BOT variable. */
+extern bool runtimeBotActive;
+/** @brief ...and it wants a real game (hero, saves, town), like DEVX_BOT=normal. */
+extern bool runtimeNormalMode;
+
+/** @brief Start the bot on the game that is already running (the panel's Start button). */
+void StartRuntimeBot();
+
 extern bool wantTown;
 extern bool wantDescend;
 extern int townStartTick;

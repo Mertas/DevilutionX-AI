@@ -134,7 +134,7 @@ bool NormalMode()
 		const char *mode = std::getenv("DEVX_BOT");
 		return mode != nullptr && std::strncmp(mode, "normal", 6) == 0;
 	}();
-	return normal;
+	return normal || runtimeNormalMode;
 }
 
 /**

@@ -8,6 +8,9 @@
 
 namespace devilution::bot {
 
+bool runtimeBotActive = false;   // "Start bot" clicked in game
+bool runtimeNormalMode = false;
+
 bool wantTown = false;
 bool wantDescend = false;
 int townStartTick = 0;

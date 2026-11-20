@@ -12,6 +12,7 @@
 
 #include "bot/log.h"
 #include "bot/state.h"
+#include "bot/trace.h"
 #include "control.h"
 #include "diablo.h"
 #include "engine/render/text_render.hpp"
@@ -61,8 +62,14 @@ bool HandleLogPanelClick(Point mouse)
 		return false;
 	const int width = PanelWidth();
 	const int height = gnScreenHeight;
-	const bool onCopy = mouse.x >= 8 && mouse.x <= width - 8 && mouse.y >= height - 26 && mouse.y <= height - 6;
-	if (onCopy) {
+	const bool onButton = mouse.x >= 8 && mouse.x <= width - 8 && mouse.y >= height - 26 && mouse.y <= height - 6;
+	// Without a running bot the same button starts one on this game; with a bot it copies the log.
+	if (onButton && !IsEnabled()) {
+		StartRuntimeBot();
+		panelOpen = false;
+		return true;
+	}
+	if (onButton) {
 		const std::string text = AllEventsText();
 		if (!text.empty())
 			SDL_SetClipboardText(text.c_str());
@@ -104,7 +111,8 @@ void DrawLogPanel(const Surface &out)
 		y += lineHeight;
 	}
 	const bool copied = ticks < copyFlashTick;
-	DrawString(out, copied ? "copied 300 lines" : "Copy last 300", { { 8, height - 24 }, { width - 16, 14 } },
+	const char *button = !IsEnabled() ? "Start bot" : (copied ? "copied 300 lines" : "Copy last 300");
+	DrawString(out, button, { { 8, height - 24 }, { width - 16, 14 } },
 	    { .flags = (copied ? UiFlags::ColorWhite : UiFlags::ColorWhitegold) | UiFlags::FontSize12, .lineHeight = lineHeight });
 }
 

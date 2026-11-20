@@ -369,13 +369,11 @@ void LeftMouseDown(uint16_t modState)
 	}
 	// The bot status field is clickable: it opens the event log panel, and while that panel is
 	// open it takes the clicks (the Copy button, or a click outside to close it).
-	if (bot::IsEnabled()) {
-		if (bot::HandleLogPanelClick(MousePosition))
-			return;
-		if (bot::IsInfoFieldClick(MousePosition)) {
-			bot::ToggleLogPanel();
-			return;
-		}
+	if (bot::HandleLogPanelClick(MousePosition))
+		return;
+	if (bot::IsInfoFieldClick(MousePosition)) {
+		bot::ToggleLogPanel();
+		return;
 	}
 	if (DoomFlag) {
 		doom_close();

@@ -19,7 +19,16 @@ namespace devilution::bot {
 bool IsEnabled()
 {
 	static const bool enabled = std::getenv("DEVX_BOT") != nullptr;
-	return enabled;
+	return enabled || runtimeBotActive;
+}
+
+void StartRuntimeBot()
+{
+	if (runtimeBotActive)
+		return;
+	runtimeBotActive = true;
+	runtimeNormalMode = true;
+	Trace("bot: started from the in-game panel");
 }
 
 void Trace(const char *message)
