@@ -1722,6 +1722,16 @@ void CheckArchivesUpToDate()
 	const bool devilutionxMpqOutOfDate = IsDevilutionXMpqOutOfDate();
 	const bool fontsMpqOutOfDate = AreExtraFontsOutOfDate();
 
+	// DEVX: the fork's build sometimes ships with an asset archive that only differs in its
+	// version stamp, and the player's own package is fine to play with. play.cmd sets this so
+	// the game opens instead of stopping on the modal warning.
+	if (std::getenv("DEVX_SKIP_ASSET_CHECK") != nullptr) {
+		if (devilutionxMpqOutOfDate || fontsMpqOutOfDate)
+			Log("assets: version check skipped by DEVX_SKIP_ASSET_CHECK (mpq {} fonts {})",
+			    devilutionxMpqOutOfDate ? "old" : "ok", fontsMpqOutOfDate ? "old" : "ok");
+		return;
+	}
+
 	// DEVX_BOT: keep the demo running with the assets we have instead of blocking on a modal box.
 	if (std::getenv("DEVX_BOT") != nullptr) {
 		if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
