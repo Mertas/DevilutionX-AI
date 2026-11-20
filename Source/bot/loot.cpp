@@ -333,6 +333,10 @@ bool IsMiscJunk(const Player &player, const Item &item)
 		// The belt is full of them and the pack keeps a reserve: the rest is sold, not dropped.
 		return PackPotionCount(player) > 3 && CountHealingPotions(player) > 8;
 	}
+	// Rejuvenation flasks are gold, not belt stock: the hero asked for them to be sold, and
+	// Adria buys them whether they sit in the pack or on the belt.
+	if (item._iMiscId == IMISC_REJUV || item._iMiscId == IMISC_FULLREJUV)
+		return true;
 	if (item._iMiscId == IMISC_SCROLL || item._iMiscId == IMISC_SCROLLT) {
 		// The trip home keeps two town portals; extras are gold.
 		if (item.isScrollOf(SpellID::TownPortal))

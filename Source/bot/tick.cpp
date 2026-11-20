@@ -73,7 +73,11 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 	// still goes home at once, whatever the loot is worth.
 	const int junkValue = JunkValue(*player);
 	const bool hasJunk = junkValue > 0;
-	const bool packNeedsTrip = player->_pNumInv >= 32 ? hasJunk : (packFull && junkValue >= 50);
+	// A real "no room in the pack" failure earns the walk home on its own: the hero cannot
+	// take the next drop, the chest loot or a quest piece until the pack is emptied. Waiting
+	// for fifty gold worth of junk left the bot standing next to a book it could not lift
+	// while it kept diving, which is exactly what the player reported.
+	const bool packNeedsTrip = hasJunk && (packFull || player->_pNumInv >= 32);
 	// "The pack is nearly full" is about free cells, not item count: forty small items and a
 	// two-by-three suit of armour are not the same thing. With fewer than a handful of free
 	// cells the hero goes to town to sell, identify and stash, even when nothing has failed
@@ -99,7 +103,14 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 	// a full pack always earns the walk home: with no room he can neither loot nor fight on.
 	if (levelTicks > LevelLimit / 2 && !healTrip && !packNeedsTrip && !crowdedTrip)
 		return false;
-	if (NormalMode() && !wantTown && !wantDescend && (clearedTrip || sellTrip || healTrip || restock || crowdedTrip || gearTrip)) {
+	// A pack that refused a pickup goes home even mid-floor: the errand is not about the
+	// loot already sold, it is about the pack being unable to take anything else.
+	// A pack that refused a pickup goes home even mid-floor: the hero cannot take the chest
+	// loot, the quest piece or the next drop until room is made. Nothing to sell is still a
+	// reason to go (identify and the stash free cells too); townSoldOut stops the bounce when
+	// a visit really had nothing to do.
+	const bool packTrip = packFull && restockCooldown && !townSoldOut;
+	if (NormalMode() && !wantTown && !wantDescend && (clearedTrip || sellTrip || healTrip || restock || crowdedTrip || gearTrip || packTrip)) {
 		if (IsBusy(*player))
 			player->Stop();
 		Autosave();
@@ -108,7 +119,7 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 		// Remember whether this trip leaves a finished floor behind: only then is skipping the
 		// sweep on the way back right. A mid-floor trip (pack, hurt) must resume the sweep.
 		townLeaveSwept = swept || floorDone;
-		GoTown(*player, gearTrip ? "old gear to sell" : (sellTrip ? "loot to sell" : (clearedTrip ? "floor cleared" : (healTrip ? "hurt" : (restock ? "needs restocking" : "pack nearly full")))));
+		GoTown(*player, gearTrip ? "old gear to sell" : (sellTrip ? "loot to sell" : (clearedTrip ? "floor cleared" : (healTrip ? "hurt" : (restock ? "needs restocking" : (packTrip ? "pack refused a pickup" : "pack nearly full"))))));
 		return true;
 	}
 	return false;
