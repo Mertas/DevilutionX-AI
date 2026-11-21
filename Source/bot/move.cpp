@@ -594,6 +594,13 @@ bool StairErrand(Player &player)
 /** @brief The engine call that actually changes the floor; only used as a last resort. */
 void ForceDescend(Player &player)
 {
+	// A set level (the Chamber of Bone and the other side areas) has no down stairs: a forced
+	// level change from inside it walked the hero straight out of the chamber and three floors
+	// down. Its own way back is handled by the tick, never by a descend call.
+	if (setlevel) {
+		Trace("bot: inside a set level, taking the way back instead of a descend call");
+		return;
+	}
 	lastOrderWhy = "force descend";
 	if (NormalMode() && currlevel >= TargetDungeonLevel) {
 		goalReached = true;

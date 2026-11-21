@@ -569,6 +569,37 @@ void Tick()
 	if (AttackOrApproach(player, self, target, targetDistance))
 		return;
 
+	// A set level (Chamber of Bone and the other side areas) is left by its own way back: the
+	// engine keeps the floor it was entered from, and there are no down stairs inside.
+	static int setLevelSince = -1;
+	if (setlevel) {
+		// Read the chamber first (the books are the quest), then walk out; a long stay is a
+		// fallback so a chamber with nothing to do cannot pin the hero there.
+		if (setLevelSince < 0)
+			setLevelSince = ticks;
+		const bool chamberDone = !Quests[Q_SCHAMB].IsAvailable()
+		    || Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL;
+		const bool tired = ticks - setLevelSince > 4000;
+		static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
+		Point back {};
+		if ((chamberDone || tired) && FindStair(*player, returnMessages, 2, back)) {
+			if (self.WalkingDistance(back) <= 1) {
+				const Direction dir = GetDirection(self, back);
+				if (dir != Direction::NoDirection) {
+					BeginStep(*player, dir);
+					NoteOrder("quest", back);
+					return;
+				}
+			}
+			if (PathTo(*player, back, false)) {
+				NoteOrder("quest", back);
+				return;
+			}
+		}
+	} else {
+		setLevelSince = -1;
+	}
+
 	// Quest work on the floor outranks the sweep: Ogden's sign chamber only opens once
 	// Snotspill has been spoken to, and the level's way down is inside that set piece.
 	if (QuestFloorErrand(*player, self))
