@@ -433,6 +433,20 @@ bool QuestFloorErrand(Player &player, Point self)
 		static const int downMessages[] = { WM_DIABNEXTLVL };
 		Point stairsDown {};
 		const bool stairsBlocked = !FindStair(player, downMessages, 1, stairsDown) || !WalkReachable(player, stairsDown);
+		// Give up after a handful of talks on one floor: the trace was a wall of "asking Snotspill"
+		// with the hero standing next to him, and neither the quest nor the way down moved. Six
+		// attempts is far more than the engine needs for the first talk.
+		static int talkLevel = -1;
+		static int talkAttempts = 0;
+		if (talkLevel != currlevel) {
+			talkLevel = currlevel;
+			talkAttempts = 0;
+		}
+		if (ticks % 300 == 0 && (Quests[Q_LTBANNER]._qvar1 < 2 || stairsBlocked))
+			TraceFmt("bot: sign quest qvar1=%d stairsBlocked=%d attempts=%d", static_cast<int>(Quests[Q_LTBANNER]._qvar1), stairsBlocked ? 1 : 0, talkAttempts);
+		if (talkAttempts >= 6) {
+			return false;             // said his piece six times: let the floor play on
+		}
 		if (Quests[Q_LTBANNER]._qvar1 < 2 || stairsBlocked) {
 		const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
 		if (snotspill != nullptr && (snotspill->hitPoints >> 6) > 0) {
@@ -469,7 +483,11 @@ bool QuestFloorErrand(Player &player, Point self)
 					player.destParam1 = index;
 					player.destParam2 = 0;
 					NoteOrder("talk", tile);
-					TraceFmt("bot: asking Snotspill about the tavern sign");
+					++talkAttempts;
+					if (talkAttempts == 6)
+						Trace("bot: Snotspill will not open the way down, giving up on him for this floor");
+					else
+						TraceFmt("bot: asking Snotspill about the tavern sign (attempt %d)", talkAttempts);
 					return true;
 				}
 				if (PathTo(player, tile, true)) {
