@@ -69,10 +69,11 @@ bool IsLootableObject(const Object &object)
 	case OBJ_SIGNCHEST:             // Ogden's sign: opens once Snotspill has been spoken to
 	case OBJ_SARC:
 	case OBJ_L5SARC:
-	// The Chamber of Bone book that teaches the Guardian spell and closes the quest. The warning
-	// book (OBJ_BOOK2R) is deliberately absent: the engine never marks it read, so every pass
-	// showed the same text again and the bot looped on "opening" it (searching, text, search).
+	// The Chamber of Bone books: OBJ_BOOK2R shows the warning, OBJ_BOOK2L teaches the Guardian
+	// spell and closes the quest. Each is read exactly once (IsBookObject writes it off after the
+	// operate order), because the engine keeps them interactable for ever.
 	case OBJ_BOOK2L:
+	case OBJ_BOOK2R:
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
 	// The "Library Book" stand and the skeleton tome drop a spell book or a scroll when
@@ -95,6 +96,29 @@ bool IsLootableObject(const Object &object)
 	}
 }
 
+/** @brief Tiles of objects the bot has given up on for the rest of the run. */
+std::vector<Point> &DeadObjects()
+{
+	static std::vector<Point> dead;
+	return dead;
+}
+
+/** @brief Objects that are worth reading once and never again. */
+bool IsBookObject(const Object &object)
+{
+	switch (object._otype) {
+	case OBJ_BOOK2L:
+	case OBJ_BOOK2R:
+	case OBJ_BOOKSTAND:
+	case OBJ_SKELBOOK:
+	case OBJ_BOOKCASEL:
+	case OBJ_BOOKCASER:
+		return true;
+	default:
+		return false;
+	}
+}
+
 /** @brief The nearest searchable object and a free tile to stand on while using it. */
 bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos, Point &standOn)
 {
@@ -108,6 +132,8 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 			continue;                   // already written off: no route to it
 		if (object.position == containerIgnored && ticks < containerIgnoreUntil)
 			continue;
+		if (std::find(DeadObjects().begin(), DeadObjects().end(), object.position) != DeadObjects().end())
+			continue;                   // used once, or no reaction: never again this run
 		const int distance = player.position.tile.WalkingDistance(object.position);
 		if (distance >= bestDistance)
 			continue;
@@ -218,6 +244,10 @@ bool OperateNearbyObject(Player &player)
 			if (operateAttempted == objectPos) {
 				if (++operateAttempts > OperateAttemptLimit) {
 					TraceFmt("bot: object at (%d,%d) (type %d) does not react, leaving it", objectPos.x, objectPos.y, static_cast<int>(object->_otype));
+					// Some objects keep their "interactable" flag however often they are used (the
+					// Chamber of Bone warning book re-opens its text for ever). Write the tile off for
+					// the whole run instead of walking back to it every few minutes.
+					DeadObjects().push_back(objectPos);
 					containerIgnored = objectPos;
 					containerIgnoreUntil = ticks + 900;
 					operateAttempted = { -1, -1 };
@@ -233,6 +263,10 @@ bool OperateNearbyObject(Player &player)
 			player.destParam1 = static_cast<int>(object - Objects);
 			player.destParam2 = 0;
 			TraceFmt("bot: searching object at (%d,%d) (type %d)", objectPos.x, objectPos.y, static_cast<int>(object->_otype));
+			// A book is read once: the engine keeps it interactable, and re-opening it only shows
+			// the same page again (that loop is what "stuck on opening the mythical book" was).
+			if (IsBookObject(*object))
+				DeadObjects().push_back(objectPos);
 			usefulActions++;
 			return true;
 		}

@@ -59,6 +59,10 @@ namespace devilution::bot {
  * floor with no monster hunting within 8 tiles and enough health to fight.
  */
 
+// The Chamber of Bone is visited at most once per run: the engine drops the hero back next to
+// the entrance on the way out, so a second visit only repeated the in-out ping-pong.
+static bool chamberVisited = false;
+
 // ===== Service saves =====
 //
 // The engine addresses characters by slot number and writes single_N.sv, and the hero-select
@@ -439,7 +443,10 @@ void HandleLevelChange(Player *player, Point self)
 		// The Chamber of Bone entrance changes level when the hero merely stands on it; the engine
 		// puts him back next to it on the way out, so the sweep crossed it again and again (in, a
 		// few steps, out, in). Block it: routes go around, and nothing steps on it by accident.
-		if (currlevel == Quests[Q_SCHAMB]._qlevel && Quests[Q_SCHAMB]._qactive != QUEST_NOTAVAIL && Quests[Q_SCHAMB]._qslvl != 0)
+		// Block the entrance only when the visit is behind us (or impossible): while the errand
+		// still intends to go in, the tile has to stay walkable for that one step.
+		const bool chamberSpent = chamberVisited || Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL;
+		if (chamberSpent && currlevel == Quests[Q_SCHAMB]._qlevel && Quests[Q_SCHAMB]._qslvl != 0)
 			MarkBlockedFor(Quests[Q_SCHAMB].position, 1 << 20);
 		exploreGoal = { -1, -1 };
 		exploreGoalTries = 0;
@@ -590,6 +597,10 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 		return false;
 	if (Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL || Quests[Q_SCHAMB]._qslvl == 0)
 		return false;
+	// Once per run: the engine puts the hero back next to the entrance on the way out, and a
+	// second visit only repeated the in-out ping-pong.
+	if (chamberVisited)
+		return false;
 	const Point entry = Quests[Q_SCHAMB].position;
 	// The engine only enters the chamber when the hero stands on that exact tile (quests.cpp
 	// checks the position and starts the set level). If the tile is also listed as an ordinary
@@ -613,6 +624,7 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 			BeginStep(player, dir);
 			NoteOrder("quest", entry);
 			Trace("bot: stepping into the Chamber of Bone");
+			chamberVisited = true;
 			return true;
 		}
 	}
