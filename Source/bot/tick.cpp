@@ -604,10 +604,11 @@ void Tick()
 	// Snotspill has been spoken to, and the level's way down is inside that set piece.
 	if (QuestFloorErrand(*player, self))
 		return;
-	// The Chamber of Bone is entered by walking onto its entrance tile on floor 6, and left by
-	// the up-stairs once the book is read.
-	if (ChamberOfBoneErrand(*player, self))
-		return;
+	// The Chamber of Bone is deliberately NOT pursued. The entrance is a "stand on this tile"
+	// level change that the engine re-uses on the way back (the hero lands next to it), and every
+	// attempt to enter it turned into a ping-pong: in, a few steps, out, in again. The tile is
+	// blocked in HandleLevelChange(), so the sweep routes around it; the set-level exit below
+	// still brings the hero out if he ever ends up inside.
 
 	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,
 	// which made every coin in reach cut the chase short: the trace read fight, loot, fight,

@@ -436,6 +436,11 @@ void HandleLevelChange(Player *player, Point self)
 		blockedMap.fill(0);
 		blockedUntil.fill(0);
 		ResetSweepSectors();
+		// The Chamber of Bone entrance changes level when the hero merely stands on it; the engine
+		// puts him back next to it on the way out, so the sweep crossed it again and again (in, a
+		// few steps, out, in). Block it: routes go around, and nothing steps on it by accident.
+		if (currlevel == Quests[Q_SCHAMB]._qlevel && Quests[Q_SCHAMB]._qactive != QUEST_NOTAVAIL && Quests[Q_SCHAMB]._qslvl != 0)
+			MarkBlockedFor(Quests[Q_SCHAMB].position, 1 << 20);
 		exploreGoal = { -1, -1 };
 		exploreGoalTries = 0;
 		swingTarget = -1;
