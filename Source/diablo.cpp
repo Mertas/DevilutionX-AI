@@ -3163,9 +3163,12 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 
 		gbLoadGame = false;
 
-		// DEVX_BOT=normal: every (re)start continues the hero's own save file, so a
-		// death only has to bounce this loop and the save is reloaded in place.
-		if (bot::IsNormalMode()) {
+		// DEVX_BOT=normal (the unattended launcher): every (re)start continues the hero's own
+		// save file, so a death only has to bounce this loop. It keys on the environment, not on
+		// IsNormalMode(): the panel's Start bot also sets the runtime flag, and with it a
+		// "New Game" from the ESC menu reloaded the old save instead of starting a new game -
+		// the two modes behaved differently for the same button.
+		if (std::getenv("DEVX_BOT") != nullptr && bot::IsNormalMode()) {
 			gbSkipMenu = true;
 			gbLoadGame = true;
 		}
@@ -3349,7 +3352,7 @@ int DiabloMain(int argc, char **argv)
 		}
 		// The game's own front end decides: a normal start goes through the menu, and the
 		// engine loads or starts exactly what the player picked there.
-		StartGame(!bot::IsNormalMode(), true);
+		StartGame(!(std::getenv("DEVX_BOT") != nullptr && bot::IsNormalMode()), true);
 	} else {
 		mainmenu_loop();
 	}
