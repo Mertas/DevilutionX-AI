@@ -14,6 +14,9 @@ namespace devilution::bot {
 bool GetBarrelIndex(Point position, int &objectIndex);
 bool SmashBarrel(Player &player, Point position, int objectIndex);
 bool IsLootableObject(const Object &object);
+
+/** @brief Objects written off for the run (no reaction after several tries). */
+int DeadObjectCount();
 bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos, Point &standOn);
 bool FindBarrelToSmash(const Player &player, int maxDistance, Point &barrel);
 bool HasWorkLeft(const Player &player);

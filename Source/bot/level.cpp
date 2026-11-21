@@ -560,6 +560,11 @@ bool QuestFloorErrand(Player &player, Point self)
  * SL_BONECHAMB (InitL2Triggers). Inside, the two books are operated like chests (added to the
  * lootable list) and the up-stairs lead back to floor 6.
  */
+bool ChamberVisited()
+{
+	return chamberVisited;
+}
+
 void MarkChamberVisited()
 {
 	chamberVisited = true;

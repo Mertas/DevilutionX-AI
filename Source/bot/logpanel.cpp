@@ -11,6 +11,7 @@
 
 #include <SDL.h>
 
+#include "bot/diag.h"
 #include "bot/log.h"
 #include "bot/state.h"
 #include "bot/trace.h"
@@ -123,7 +124,10 @@ bool HandleLogPanelClick(Point mouse)
 		return true;
 	}
 	if (onLeft) {
-		const std::string text = AllEventsText();
+		// The log alone often cannot explain a behaviour (a quest that stalls, a mouse that stops
+		// highlighting), so the copy carries a full state snapshot after it: level identity, quest
+		// variables, flags, stairs, object counts, the bot's own state and the cursor.
+		const std::string text = AllEventsText() + DiagnosticsReport();
 		if (!text.empty())
 			SDL_SetClipboardText(text.c_str());
 		copyFlashTick = ticks + 90;

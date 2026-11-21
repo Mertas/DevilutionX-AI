@@ -29,6 +29,9 @@ bool OpenTownPortal(Player &player);
 /** @brief Walk to Snotspill and talk to him (Ogden's sign quest gate), true when it acted. */
 bool QuestFloorErrand(Player &player, Point self);
 
+/** @brief True when the Chamber of Bone has already been entered in this run. */
+bool ChamberVisited();
+
 /** @brief Remember that the Chamber of Bone has been visited (no second entry this run). */
 void MarkChamberVisited();
 

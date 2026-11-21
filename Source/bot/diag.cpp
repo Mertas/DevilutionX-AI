@@ -35,6 +35,14 @@
 #include "engine/path.h"
 #include "objects.h"
 
+#include "cursor.h"
+#include "gamemenu.h"
+#include "gmenu.h"
+#include "inv.h"
+#include "minitext.h"
+#include "quests.h"
+#include "levels/setmaps.h"
+
 namespace devilution::bot {
 
 void DumpAutomap(const Player &player)
@@ -309,6 +317,89 @@ void FinishDemo(const char *reason)
 	// the summary is on disk and nothing in the demo needs the teardown.
 	std::fflush(nullptr);
 	std::_Exit(0);
+}
+
+std::string DiagnosticsReport()
+{
+	// A full snapshot for the "Copy last 300" button: everything a diagnosis needs when the log
+	// alone does not explain a behaviour - level identity, quest variables, flags, stairs, the
+	// object counts, the bot's own state and the cursor/menus. Multi-line "key: value" so it can be
+	// pasted as-is.
+	std::string out;
+	auto add = [&out](const char *format, auto... args) {
+		char line[512];
+		std::snprintf(line, sizeof(line), format, args...);
+		out += line;
+		out += '\n';
+	};
+	add("=== bot diagnostics ===");
+	add("tick=%d heartbeat=%d enabled=%d paused=%d menu=%d qtext=%d", ticks, heartbeat, IsEnabled() ? 1 : 0,
+	    PauseMode, gmenu_is_active() ? 1 : 0, qtextflag ? 1 : 0);
+	add("level=%d setlevel=%d setlvlnum=%d leveltype=%d", currlevel, setlevel ? 1 : 0, static_cast<int>(setlvlnum), static_cast<int>(leveltype));
+	const Player *player = MyPlayer;
+	if (player != nullptr) {
+		add("player: tile=(%d,%d) fut=(%d,%d) temp=(%d,%d) pmode=%d dir=%d destAction=%d p1=%d p2=%d",
+		    player->position.tile.x, player->position.tile.y, player->position.future.x, player->position.future.y,
+		    player->position.temp.x, player->position.temp.y, static_cast<int>(player->_pmode), static_cast<int>(player->_pdir),
+		    static_cast<int>(player->destAction), player->destParam1, player->destParam2);
+		add("player: level=%d xp=%u hp=%d/%d mana=%d/%d gold=%d statpts=%d",
+		    player->getCharacterLevel(), static_cast<unsigned>(player->_pExperience), player->_pHitPoints, player->_pMaxHP,
+		    player->_pMana, player->_pMaxMana, player->_pGold, player->_pStatPts);
+		add("player flags: block=%d invincible=%d lvlchanging=%d plractive=%d dead=%d invuln=%d",
+		    player->_pBlockFlag ? 1 : 0, player->_pInvincible ? 1 : 0, player->_pLvlChanging ? 1 : 0,
+		    player->plractive ? 1 : 0, MyPlayerIsDead ? 1 : 0, player->_pInvincible ? 1 : 0);
+		int worn = 0;
+		for (const Item &item : player->InvBody)
+			worn += item.isEmpty() ? 0 : 1;
+		int pack = 0;
+		for (int i = 0; i < player->_pNumInv; i++)
+			pack += player->InvList[i].isEmpty() ? 0 : 1;
+		add("pack: worn=%d pack=%d belt=%d cells=%d", worn, pack, CountBeltPotions(*player), FreeInventoryCells(*player));
+		std::string body;
+		for (int i = 0; i < NUM_INVLOC; i++) {
+			const Item &item = player->InvBody[i];
+			body += item.isEmpty() ? "-" : std::string(item._iIName[0] != '\0' ? item._iIName : item._iName);
+			body += ' ';
+		}
+		add("worn: %s", body.c_str());
+	}
+	add("bot state: order=%s at=(%d,%d) why=%s wantTown=%d wantDescend=%d pickupNoRoom=%d chamberVisited=%d",
+	    orderKind, orderAt.x, orderAt.y, lastOrderWhy, wantTown ? 1 : 0, wantDescend ? 1 : 0, pickupNoRoomUntil > ticks ? 1 : 0,
+	    ChamberVisited() ? 1 : 0);
+	add("quests: LTBANNER a=%d v1=%d v2=%d | SCHAMB a=%d v1=%d qlvl=%d pos=(%d,%d) | GARBUD a=%d v1=%d",
+	    static_cast<int>(Quests[Q_LTBANNER]._qactive), Quests[Q_LTBANNER]._qvar1, Quests[Q_LTBANNER]._qvar2,
+	    static_cast<int>(Quests[Q_SCHAMB]._qactive), Quests[Q_SCHAMB]._qvar1, Quests[Q_SCHAMB]._qlevel,
+	    Quests[Q_SCHAMB].position.x, Quests[Q_SCHAMB].position.y,
+	    static_cast<int>(Quests[Q_GARBUD]._qactive), Quests[Q_GARBUD]._qvar1);
+	if (player != nullptr) {
+		static const int downMessages[] = { WM_DIABNEXTLVL };
+		static const int upMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
+		Point down {};
+		Point up {};
+		const bool haveDown = FindStair(*player, downMessages, 1, down);
+		const bool haveUp = FindStair(*player, upMessages, 2, up);
+		const bool downReach = haveDown && WalkReachable(*player, down);
+		add("stairs: down=%d(%d,%d reach=%d) up=%d(%d,%d) portal=(%d,%d) trigs=%d",
+		    haveDown ? 1 : 0, down.x, down.y, downReach ? 1 : 0, haveUp ? 1 : 0, up.x, up.y,
+		    TownPortalOnThisFloor().x, TownPortalOnThisFloor().y, numtrigs);
+	}
+	int lootable = 0;
+	int closedDoors = 0;
+	for (int i = 0; i < MAXOBJECTS; i++) {
+		const Object &object = Objects[i];
+		if (object._oDelFlag)
+			continue;
+		if (IsLootableObject(object))
+			lootable++;
+		if (object._oDoorFlag && object._oVar4 == DoorClosed)
+			closedDoors++;
+	}
+	add("objects: lootable=%d closedDoors=%d dead=%d items=%d", lootable, closedDoors, DeadObjectCount(), ActiveItemCount);
+	add("monsters: alive=%d near8=%d near30=%d", LiveMonsterCount(), NearbyMonsters(*MyPlayer, 8), NearbyMonsters(*MyPlayer, 30));
+	add("input: mouse=(%d,%d) curs=(%d,%d) pcurs=%d pcursmonst=%d pcursitem=%d invflag=%d",
+	    MousePosition.x, MousePosition.y, cursPosition.x, cursPosition.y, pcurs, pcursmonst, pcursitem, invflag ? 1 : 0);
+	add("=== end diagnostics ===");
+	return out;
 }
 
 } // namespace devilution::bot

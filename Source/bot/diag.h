@@ -5,9 +5,14 @@
  */
 #pragma once
 
+#include <string>
+
 #include "player.h"
 
 namespace devilution::bot {
+
+/** @brief Everything a diagnosis needs, as multi-line "key: value" text (the Copy button). */
+std::string DiagnosticsReport();
 
 void DumpAutomap(const Player &player);
 void TraceHeartbeat(const Player &player);

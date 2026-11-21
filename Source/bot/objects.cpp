@@ -108,6 +108,13 @@ std::vector<Point> &DeadObjects()
 	return dead;
 }
 
+int DeadObjectCount();
+
+int DeadObjectCount()
+{
+	return static_cast<int>(DeadObjects().size());
+}
+
 /** @brief Objects that are worth reading once and never again. */
 bool IsBookObject(const Object &object)
 {
