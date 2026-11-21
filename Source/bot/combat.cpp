@@ -413,10 +413,21 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			lastCombatTick = ticks;
 			return true;
 		}
-		// No straight-line step gets closer: give up on this one for a while. A full-level
-		// BFS already failed inside PathTo, so the monster sits behind a shut door or a wall
-		// pocket. Retrying every 200 ticks made the hero pace the same four tiles for
-		// thousands of ticks; a long timeout lets exploration find the way in instead.
+		// Before writing it off: a shut door between the hero and the monster stops the route
+		// search but not the hero. Open the nearest shut door that brings us closer and try
+		// again next tick - the old code ignored the monster and let the sweep send the hero
+		// off to pick up coins, then the retry found the same door and the cycle repeated.
+		Point door {};
+		Point doorStand {};
+		if (FindClosedDoor(*player, door, doorStand) && door.WalkingDistance(monsterTile) < self.WalkingDistance(monsterTile) + 2) {
+			if (PathTo(*player, doorStand, false)) {
+				NoteOrder("door", door);
+				lastCombatTick = ticks;
+				return true;
+			}
+		}
+		// No path and no door in the way: give up on this one for a while. A full-level BFS
+		// already failed inside PathTo, so the monster sits behind a wall pocket.
 		IgnoreMonster(target, ticks + 1200);
 		TraceFmt("bot: monster %d at (%d,%d) has no path to it, leaving it for a while", target, monsterTile.x, monsterTile.y);
 	}
