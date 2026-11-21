@@ -95,6 +95,12 @@ bool IsLootableObject(const Object &object)
 	case OBJ_LEVER:
 	case OBJ_L5LEVER:
 	case OBJ_SWITCHSKL:
+	// Quest books on a pedestal: the Halls of the Blind (OBJ_BLINDBOOK), the Blood Stone
+	// (OBJ_BLOODBOOK) and the Steel Tome. Operating them starts the quest (OperateBookLever); the
+	// reward item it guards then completes it on pickup.
+	case OBJ_BLINDBOOK:
+	case OBJ_BLOODBOOK:
+	case OBJ_STEELTOME:
 		return true;
 	default:
 		return false;
@@ -130,6 +136,11 @@ bool IsBookObject(const Object &object)
 	case OBJ_SWITCHSKL:
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
+	// Quest books on a pedestal (Halls of the Blind, the Blood Stone, the Steel Tome) behave the
+	// same way: OperateBookLever starts the quest and keeps the book interactable afterwards.
+	case OBJ_BLINDBOOK:
+	case OBJ_BLOODBOOK:
+	case OBJ_STEELTOME:
 		return true;
 	default:
 		return false;

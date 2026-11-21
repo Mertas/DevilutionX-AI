@@ -504,6 +504,34 @@ bool QuestFloorErrand(Player &player, Point self)
 		}
 		}
 	}
+	// Halls of the Blind (Q_BLIND): the book on the pedestal starts the quest (OperateBookLever
+	// sets _qvar1 = 1) and the Optic Amulet in the same set piece ends it on pickup. The sweep
+	// would find the book eventually; walking to it first means the quest is started before the
+	// nearest-first sweep has any reason to wander off in the dark hall.
+	if (Quests[Q_BLIND].IsAvailable() && Quests[Q_BLIND]._qvar1 == 0) {
+		for (int i = 0; i < MAXOBJECTS; i++) {
+			const Object &object = Objects[i];
+			if (object._oDelFlag || object._otype != OBJ_BLINDBOOK || !object.canInteractWith())
+				continue;
+			if (self.WalkingDistance(object.position) <= 1) {
+				if (!IsBusy(player)) {
+					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+					player.destAction = ACTION_OPERATE;
+					player.destParam1 = i;
+					player.destParam2 = 0;
+					NoteOrder("quest", object.position);
+					Trace("bot: reading the book of the blind");
+				}
+				return true;
+			}
+			if (PathTo(player, object.position, false)) {
+				NoteOrder("quest", object.position);
+				return true;
+			}
+			break;
+		}
+	}
+
 	// Gharbad the Weak: he hands over one item per conversation and only advances his script
 	// while the hero is out of his sight (ProcessUniqueMonster checks IsTileVisible), so the
 	// errand talks, walks out of his light and comes back. "Out of sight" is a light radius, not a
