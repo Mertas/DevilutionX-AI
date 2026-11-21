@@ -42,6 +42,7 @@
 
 #include "bot/combat.h"
 #include "bot/loot.h"
+#include "bot/rooms.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "diablo.h"
@@ -266,6 +267,9 @@ void HandleLevelChange(Player *player, Point self)
 	// advanced on idle frames, so the level timer never expired and the bot never
 	// took the stairs down.
 	if (currlevel != lastLevel) {
+		// A different floor: the plan is different too. The graph is rebuilt before anything asks
+		// it where the rooms are.
+		BuildRoomGraph();
 		char line[160];
 		std::snprintf(line, sizeof(line), "bot: level %d -> %d, bot state reset (last order: %s, wantTown=%d wantDescend=%d)", lastLevel, currlevel, lastOrderWhy, wantTown ? 1 : 0, wantDescend ? 1 : 0);
 		Trace(line);

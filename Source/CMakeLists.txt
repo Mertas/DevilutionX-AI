@@ -155,6 +155,7 @@ set(libdevilutionx_SRCS
   utils/timer.cpp
   utils/mapping.cpp
   bot.cpp
+  bot/rooms.cpp
   bot/town.cpp
   bot/tick.cpp
   bot/log.cpp

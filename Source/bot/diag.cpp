@@ -29,6 +29,7 @@
 #include "bot/nav.h"
 #include "bot/objects.h"
 #include "bot/pickup.h"
+#include "bot/rooms.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "diablo.h"
@@ -396,6 +397,7 @@ std::string DiagnosticsReport()
 	}
 	add("objects: lootable=%d closedDoors=%d dead=%d items=%d", lootable, closedDoors, DeadObjectCount(), ActiveItemCount);
 	add("monsters: alive=%d onLevel=%d near8=%d near30=%d", LiveMonsterCount(), LiveLevelMonsterCount(), NearbyMonsters(*MyPlayer, 8), NearbyMonsters(*MyPlayer, 30));
+	out += RoomGraphSummary();
 	add("input: mouse=(%d,%d) curs=(%d,%d) pcurs=%d pcursmonst=%d pcursitem=%d invflag=%d",
 	    MousePosition.x, MousePosition.y, cursPosition.x, cursPosition.y, pcurs, pcursmonst, pcursitem, invflag ? 1 : 0);
 	add("=== end diagnostics ===");

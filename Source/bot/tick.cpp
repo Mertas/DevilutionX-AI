@@ -33,6 +33,7 @@
 #include "bot/nav.h"
 #include "bot/objects.h"
 #include "bot/pickup.h"
+#include "bot/rooms.h"
 #include "bot/shops.h"
 #include "bot/stash.h"
 #include "bot/state.h"
@@ -840,6 +841,7 @@ void ResetRunState()
 	grindFloor = 0;
 	wentToTown = false;
 	ResetTownTasks();
+	InvalidateRoomGraph();     // a new game reuses level numbers with a different plan
 	Trace("bot: new game, bot state cleared");
 }
 
