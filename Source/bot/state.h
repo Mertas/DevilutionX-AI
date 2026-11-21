@@ -86,6 +86,10 @@ void RequestGameRestart();
 /** @brief A death asked for a new game with the same hero (the hero dialog answers itself). */
 bool ConsumeAutoNewGame();
 void RequestAutoNewGame();
+
+/** @brief Forget the previous run's orders and flags (set when a new game is built). */
+bool ConsumeStateReset();
+void RequestStateReset();
 /** @brief ...and it wants a real game (hero, saves, town), like DEVX_BOT=normal. */
 extern bool runtimeNormalMode;
 

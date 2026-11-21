@@ -115,6 +115,7 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 			dlgresult = SELHERO_NEW_DUNGEON;
 			gameData->nDifficulty = DIFF_NORMAL;
 			gbLoadGame = false;
+			bot::RequestStateReset();
 			bot::Trace("bot: answering the hero dialog with the saved hero, a new world on Normal");
 		} else {
 		UiSelHeroSingDialog(

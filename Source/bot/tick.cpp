@@ -49,6 +49,8 @@
 
 namespace devilution::bot {
 
+void ResetRunState();
+
 /** @brief Deaths since the current game started (a fresh game resets it). */
 static int deathsThisRun = 0;
 
@@ -180,6 +182,8 @@ void Tick()
 
 	if (!IsEnabled())
 		return;
+	if (ConsumeStateReset())
+		ResetRunState();
 	// A death has to be handled BEFORE the pause guard: the engine opens its own death menu on the
 	// same frame (MyPlayerIsDead, gamemenu_on), the guard below then returns for ever and the bot
 	// simply stayed dead - "the bot just died and nothing happened". HandleDeath() closes that menu
@@ -818,6 +822,27 @@ void Tick()
 	}
 }
 
+/**
+ * @brief Forget everything the previous run was doing.
+ *
+ * The tick counter does not restart with a new game, so "first tick" cannot be used to detect one;
+ * the engine path that builds the game calls RequestStateReset() instead, and this runs on the next
+ * tick. Without it a restart kept wantTown and the death order, and the hero stood on the town
+ * spawn issuing nothing.
+ */
+void ResetRunState()
+{
+	wantTown = false;
+	wantDescend = false;
+	lastOrderWhy = "start";
+	townReason = "";
+	ResetChamberVisited();
+	grindFloor = 0;
+	wentToTown = false;
+	ResetTownTasks();
+	Trace("bot: new game, bot state cleared");
+}
+
 void OnFirstTick(Player *player)
 {
 	if (ticks == 1) {
@@ -843,15 +868,7 @@ void OnFirstTick(Player *player)
 		// A newly built game (the restart after a death) starts with a clean slate: the previous
 		// run's floor, town trip and pending order mean nothing here. Without this the hero stood
 		// on the town spawn with wantTown=1 from the frame she died on and no order was issued.
-		wantTown = false;
-		wantDescend = false;
-		lastOrderWhy = "start";
-		townReason = "";
-		ResetChamberVisited();
-		grindFloor = 0;
-		wentToTown = false;
-		ResetTownTasks();
-		Trace("bot: new game, bot state cleared");
+		ResetRunState();
 		Trace(line);
 		// Normal mode: keep a checkpoint from the very first tick. Without one a death in the
 		// first minute had nothing to load and the hero was patched up where he stood.
