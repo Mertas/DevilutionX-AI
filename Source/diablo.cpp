@@ -3168,12 +3168,6 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 		if (bot::IsNormalMode()) {
 			gbSkipMenu = true;
 			gbLoadGame = true;
-			if (std::getenv("DEVX_BOT_NEW") != nullptr) {
-				// New game with the same character: InitSingle still reads the hero from the
-				// save, but the world is rebuilt instead of loaded (no WM_DIABLOADGAME).
-				gbLoadGame = false;
-				TraceStage("start: new game with the existing hero");
-			}
 		}
 
 		TraceStage("start: NetInit...");
@@ -3353,19 +3347,9 @@ int DiabloMain(int argc, char **argv)
 				std::fclose(traceFile);
 			}
 		}
-		// Normal mode continues the hero's save (bNewGame=false), the demo forces a level.
-		// DEVX_BOT_NEW asks for a new game with the same character: the hero still comes from
-		// the save, but the world/quests are rebuilt instead of loaded.
-		const bool newGameWithHero = bot::IsNormalMode() && std::getenv("DEVX_BOT_NEW") != nullptr;
-		if (newGameWithHero) {
-			if (const char *tracePath = std::getenv("DEVX_BOT_TRACE")) {
-				if (FILE *traceFile = std::fopen(tracePath, "a")) {
-					std::fprintf(traceFile, "diablo: bot normal mode, starting a NEW game with the saved hero\n");
-					std::fclose(traceFile);
-				}
-			}
-		}
-		StartGame(!bot::IsNormalMode() || newGameWithHero, true);
+		// The game's own front end decides: a normal start goes through the menu, and the
+		// engine loads or starts exactly what the player picked there.
+		StartGame(!bot::IsNormalMode(), true);
 	} else {
 		mainmenu_loop();
 	}

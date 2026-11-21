@@ -71,76 +71,6 @@ static bool chamberVisited = false;
 // heroes. They live as bot-*.sv files now and are put back as single_N.sv only for the moment
 // the engine needs to read one - the menu never sees them.
 
-namespace {
-
-/** @brief Hidden file that mirrors an engine save slot, nullptr when the slot is not ours. */
-const char *ServiceSaveName(int slot)
-{
-	switch (slot) {
-	case ArmedSaveSlot:
-		return "bot-armed.sv";
-	case BackupSaveSlot:
-		return "bot-backup.sv";
-	case RestoreSaveSlot:
-		return "bot-restore.sv";
-	default:
-		return nullptr;
-	}
-}
-
-std::string SlotSavePath(int slot)
-{
-	return StrCat(paths::PrefPath(), "single_", slot, ".sv");
-}
-
-std::string ServiceSavePath(int slot)
-{
-	return StrCat(paths::PrefPath(), ServiceSaveName(slot));
-}
-
-bool CopyFileContents(const std::string &from, const std::string &to)
-{
-	std::ifstream in(from, std::ios::binary);
-	if (!in)
-		return false;
-	const std::vector<char> bytes { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
-	in.close();
-	std::ofstream out(to, std::ios::binary | std::ios::trunc);
-	if (!out)
-		return false;
-	out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-	return out.good();
-}
-
-} // namespace
-
-/** @brief Move the engine-written single_N.sv out of the hero slots after a checkpoint save. */
-void HideServiceSave(int slot)
-{
-	if (ServiceSaveName(slot) == nullptr)
-		return;
-	const std::string hidden = ServiceSavePath(slot);
-	std::remove(hidden.c_str());
-	std::rename(SlotSavePath(slot).c_str(), hidden.c_str());
-}
-
-/** @brief Put the hidden copy in place as single_N.sv so OpenSaveArchive() can read it. */
-bool ShowServiceSave(int slot)
-{
-	if (ServiceSaveName(slot) == nullptr)
-		return false;
-	std::remove(SlotSavePath(slot).c_str());
-	return CopyFileContents(ServiceSavePath(slot), SlotSavePath(slot));
-}
-
-/** @brief Remove the temporary single_N.sv once the engine has read it. */
-void DropServiceSaveCopy(int slot)
-{
-	if (ServiceSaveName(slot) == nullptr)
-		return;
-	std::remove(SlotSavePath(slot).c_str());
-}
-
 bool SafeToSave(const Player &player)
 {
 	if (currlevel == 0)
@@ -155,15 +85,6 @@ void Autosave(bool force)
 	if (!force && MyPlayer != nullptr && !SafeToSave(*MyPlayer))
 		return;                         // try again on a later interval, from a safer spot
 	SaveGame();
-	// The death save loses the worn gear (the engine strips the body while the hero dies), so a
-	// second copy is written here, while the hero is dressed and safe.
-	if (MyPlayer != nullptr && !IsUnarmed(*MyPlayer) && !MyPlayer->InvBody[INVLOC_CHEST].isEmpty() && gSaveNumber != ArmedSaveSlot) {
-		const uint32_t previous = gSaveNumber;
-		gSaveNumber = ArmedSaveSlot;
-		SaveGame();
-		gSaveNumber = previous;
-		HideServiceSave(ArmedSaveSlot);
-	}
 	gbValidSaveFile = true;
 	char line[96];
 	std::snprintf(line, sizeof(line), "bot: saved (level %d, tick %d, slot %u)", currlevel, ticks, static_cast<unsigned>(gSaveNumber));
@@ -572,24 +493,6 @@ void MarkChamberVisited()
 	chamberVisited = true;
 }
 
-void RestoreNewGameHero(Player &player)
-{
-	// A brand new game starts with a level-1 hero. The launcher copies the real character into
-	// the restore slot, so a "New Game" from the menu can be played with the hero the bot has
-	// been levelling: fresh world, the same character. A loaded save (level above 1) is left
-	// exactly as the engine read it.
-	// Checked every tick, not once: play.cmd may first load the saved hero (level above 1, so
-	// nothing to do) and the player starts a New Game from the menu afterwards - latching on the
-	// first tick meant that new game never got the hero. The copy is consumed by the restore, so
-	// this fires exactly once per launch.
-	if (player.getCharacterLevel() > 1)
-		return;
-	if (!ShowServiceSave(RestoreSaveSlot))
-		return;
-	Trace("bot: new game, restoring the saved hero into it");
-	RestoreHeroFromSave(player);
-}
-
 bool ChamberOfBoneErrand(Player &player, Point self)
 {
 	if (!Quests[Q_SCHAMB].IsAvailable())
@@ -669,124 +572,6 @@ bool OpenTownPortal(Player &player)
 	if (!InDungeonBounds(target))
 		target = player.position.tile;
 	return CastScrollAt(player, SpellID::TownPortal, target);
-}
-
-/**
- * @brief Put the saved hero back into a freshly built new game.
- *
- * Reloading the checkpoint after a death walks the same hero into the same trap, and the same
- * death repeats for ever. The launcher therefore starts a new game (fresh world) with the hero
- * file copied to slot RestoreSaveSlot, and this swaps that character into the new game: same
- * level, stats, pack and gold, but new monsters and a rebuilt dungeon.
- */
-void RestoreHeroFromSave(Player &player)
-{
-	if (!ShowServiceSave(RestoreSaveSlot) || !OpenSaveArchive(RestoreSaveSlot)) {
-		DropServiceSaveCopy(RestoreSaveSlot);
-		Trace("bot: restore hero: no saved hero copy, keeping the new hero");
-		return;
-	}
-	// The new world decides where the hero stands and what floor she is on; only the character
-	// data comes from the save.
-	const Point position = player.position.tile;
-	const Point future = player.position.future;
-	const uint8_t plrlevel = player.plrlevel;
-	const bool hadSave = gbValidSaveFile;
-	// LoadHeroItems() (inside the call) opens the global save slot, not the one passed in:
-	// point it at the copy so the worn gear and the pack come back with the hero.
-	const uint32_t previousSaveNumber = gSaveNumber;
-	gSaveNumber = RestoreSaveSlot;
-	pfile_read_player_from_save(RestoreSaveSlot, player);
-	// A hero who died is stripped of the worn pieces before the death save is written: the
-	// previous session's save still has them, so an empty body is worth a fallback - but only
-	// when the backup is not a weaker character. The levels matter more than the gear.
-	if (IsUnarmed(player) && ShowServiceSave(ArmedSaveSlot) && OpenSaveArchive(ArmedSaveSlot)) {
-		static Player armed {};
-		const uint32_t previous = gSaveNumber;
-		gSaveNumber = ArmedSaveSlot;
-		pfile_read_player_from_save(ArmedSaveSlot, armed);
-		gSaveNumber = previous;
-		int armedWorn = 0;
-		for (const Item &piece : armed.InvBody)
-			armedWorn += piece.isEmpty() ? 0 : 1;
-		int playerWorn = 0;
-		for (const Item &piece : player.InvBody)
-			playerWorn += piece.isEmpty() ? 0 : 1;
-		if (!IsUnarmed(armed) && armedWorn > playerWorn && armed.getCharacterLevel() >= player.getCharacterLevel() && (armed._pHitPoints >> 6) > 0) {
-			TraceFmt("bot: the death save has no gear, taking the armed copy (level %d)", armed.getCharacterLevel());
-			gSaveNumber = ArmedSaveSlot;
-			pfile_read_player_from_save(ArmedSaveSlot, player);
-			gSaveNumber = previous;
-		}
-	}
-	if (IsUnarmed(player) && ShowServiceSave(BackupSaveSlot) && OpenSaveArchive(BackupSaveSlot)) {
-		static Player backup {};
-		gSaveNumber = BackupSaveSlot;
-		pfile_read_player_from_save(BackupSaveSlot, backup);
-		if (backup.getCharacterLevel() >= player.getCharacterLevel() && (backup._pHitPoints >> 6) > 0) {
-			Trace("bot: the death save has no gear, taking the backup save instead");
-			pfile_read_player_from_save(BackupSaveSlot, player);
-		} else {
-			Trace("bot: the death save has no gear, but the backup is weaker; keeping this hero");
-		}
-	}
-	gSaveNumber = previousSaveNumber;
-	gbValidSaveFile = hadSave;
-	DropServiceSaveCopy(RestoreSaveSlot);
-	DropServiceSaveCopy(ArmedSaveSlot);
-	DropServiceSaveCopy(BackupSaveSlot);
-	{
-		int worn = 0;
-		for (const Item &item : player.InvBody)
-			worn += item.isEmpty() ? 0 : 1;
-		int pack = 0;
-		for (int i = 0; i < player._pNumInv; i++)
-			pack += player.InvList[i].isEmpty() ? 0 : 1;
-		int belt = 0;
-		for (const Item &item : player.SpdList)
-			belt += item.isEmpty() ? 0 : 1;
-		TraceFmt("bot: restore read slot %d: worn %d, pack %d, belt %d, gold %d", static_cast<int>(RestoreSaveSlot), worn, pack, belt, player._pGold);
-	}
-	// UnPackPlayer() ran InitPlayer() while the player still carried the *saved* level, so the
-	// engine skipped the animation, light and walk setup (it only runs for a player who is on
-	// the active level). Without it the hero stands at the spawn and every step is refused.
-	// Put the new world's placement back first, then let the engine initialise her properly.
-	player.position.tile = position;
-	player.position.future = future;
-	player.plrlevel = plrlevel;
-	// Keep the character's quest progress: the visited-floor flags are what quests like
-	// Ogden's sign are gated on in the engine, and clearing them here meant a hero restored
-	// after death could never hand in a quest again (Ogden simply refused to discuss it).
-	std::array<bool, NUMLEVELS> visitedLevels {};
-	std::array<bool, NUMLEVELS> visitedSetLevels {};
-	std::copy(std::begin(player._pLvlVisited), std::end(player._pLvlVisited), visitedLevels.begin());
-	std::copy(std::begin(player._pSLvlVisited), std::end(player._pSLvlVisited), visitedSetLevels.begin());
-	for (bool &visited : player._pLvlVisited)
-		visited = false;
-	for (bool &visited : player._pSLvlVisited)
-		visited = false;
-	InitPlayer(player, true);
-	std::copy(visitedLevels.begin(), visitedLevels.end(), std::begin(player._pLvlVisited));
-	std::copy(visitedSetLevels.begin(), visitedSetLevels.end(), std::begin(player._pSLvlVisited));
-	// UnPackPlayer() starts from a blank player, so plractive is false: ProcessPlayers() then
-	// skips the hero entirely, her animation never ticks and every walk order is ignored -
-	// the "stands at the spawn and does not move" state. A real player is always active.
-	player.plractive = true;
-	player._pLvlChanging = false;
-	player.pLvlLoad = 0;
-	CalcPlrInv(player, true);
-	SetPlrAnims(player);
-	NewPlrAnim(player, player_graphic::Stand, player._pdir);
-	SetPlayerHitPoints(player, player._pMaxHP);
-	player._pMana = player._pMaxMana;
-	player._pManaBase = player._pMaxManaBase;
-	TraceFmt("bot: restored the saved hero into the new game (class %d, level %d, hp %d/%d, gold %d)",
-	    static_cast<int>(player._pClass), player.getCharacterLevel(), player._pHitPoints, player._pMaxHP, player._pGold);
-	// The town was built for the throwaway level-1 hero the new game creates, so Griswold's
-	// racks and the rest of the shelf hold level-1 stock. Rebuild them for the character that
-	// actually woke up: a level-16 hero could otherwise buy nothing but starter gear.
-	if (leveltype == DTYPE_TOWN)
-		SetupTownStores();
 }
 
 } // namespace devilution::bot

@@ -24,7 +24,7 @@ the split.
 | `bot/stash` | `HasStashableItem`, `MakeStashRoom`, `DepositToStash`, `WithdrawGoldFromStash` |
 | `bot/shops` | the vendor visit: `ShopTask`, `ShopVisit`, `ShopStep`, every rack step, `TownerTile` |
 | `bot/town` | the town loop: `TownStop`, `PickTownTask`, `TownErrand`, `QuestErrand`, `ServeTown`, `ResetTownTasks`, `ReadBook` |
-| `bot/level` | level transitions (`GoTown`, `HandleLevelChange`, `CheckPendingLevelChange`, `StartFreshGame`, `RestoreHeroFromSave`, `SettleForLevelChange`, `FinishFloor`), `FindStair`, checkpoint save (`Autosave`, `ArmedSaveSlot`) |
+| `bot/level` | level transitions (`GoTown`, `HandleLevelChange`, `CheckPendingLevelChange`, `StartFreshGame`, `SettleForLevelChange`, `FinishFloor`), `FindStair`, the periodic checkpoint (`Autosave`, the game's own save slot) |
 | `bot/diag` | `DumpAutomap`, `TraceHeartbeat`, `TracePerception`, `TraceWork`, `TraceState`, `FinishDemo` |
 | `bot/watchdog` | the stuck/frozen watchdogs and the per-tick upkeep |
 | `bot/tick` | `Tick`, `OnFirstTick`, `MaybeGoTown`, `HandleDeath`, `RunTestHooks` |

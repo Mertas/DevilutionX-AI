@@ -142,11 +142,6 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
  */
 void Tick()
 {
-	// A new game from the menu starts with a throwaway level-1 hero; with DEVX_NEWGAME_HERO set
-	// the launcher's copy of the real character is swapped in instead, even when the bot is not
-	// started at all (this runs before the IsEnabled() gate).
-	if (MyPlayer != nullptr && !gbIsMultiplayer && std::getenv("DEVX_NEWGAME_HERO") != nullptr)
-		RestoreNewGameHero(*MyPlayer);
 	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
 	// The two direction masks are the bot's own step test and the engine's PlrDirOK() over the
 	// eight directions (S,SW,W,NW,N,NE,E,SE): when they disagree the bot orders a step the
@@ -762,28 +757,6 @@ void Tick()
 void OnFirstTick(Player *player)
 {
 	if (ticks == 1) {
-		if (std::getenv("DEVX_BOT_RESTORE_HERO") != nullptr) {
-			RestoreHeroFromSave(*player);
-		} else if (NormalMode()) {
-			// Safety net: slot 0 is what the game loaded, but a death copies the hero to slot 9
-			// before the next start and a restart that beats the first autosave leaves a fresh
-			// hero in slot 0. Losing a levelled character to a stale save is not acceptable, so
-			// the stronger of the two is played.
-			static Player saved {};
-			if (ShowServiceSave(RestoreSaveSlot) && OpenSaveArchive(RestoreSaveSlot)) {
-				const uint32_t previous = gSaveNumber;
-				gSaveNumber = RestoreSaveSlot;
-				pfile_read_player_from_save(RestoreSaveSlot, saved);
-				gSaveNumber = previous;
-				if (saved.getCharacterLevel() > player->getCharacterLevel() && (saved._pHitPoints >> 6) > 0) {
-					TraceFmt("bot: the saved hero copy is stronger (level %d, %u xp) than the loaded one (level %d, %u xp), taking it",
-					    static_cast<int>(RestoreSaveSlot), saved.getCharacterLevel(), static_cast<unsigned>(saved._pExperience),
-					    player->getCharacterLevel(), static_cast<unsigned>(player->_pExperience));
-					RestoreHeroFromSave(*player);
-				}
-			}
-			DropServiceSaveCopy(RestoreSaveSlot);
-		}
 		// The save remembers which floors the hero has been on; the bot's "deepest floor" is
 		// memory only, so a restart after a town save walked the hero down from level 1 again
 		// (and a death loop restart did it over and over). Take the depth from the character.
@@ -809,9 +782,8 @@ void OnFirstTick(Player *player)
 			lastSaveTick = ticks;
 			// Saving on the first tick of a freshly built new game crashes the engine (the
 			// first frame has not been drawn yet). The periodic checkpoint a minute later is
-			// enough, and a death writes its own save before exiting.
-			if (std::getenv("DEVX_BOT_RESTORE_HERO") == nullptr)
-				Autosave(true);
+			// enough.
+			Autosave(true);
 		}
 	}}
 
