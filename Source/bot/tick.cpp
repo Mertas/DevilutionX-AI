@@ -836,7 +836,10 @@ bool HandleDeath(Player *player)
 			player->_pManaBase = player->_pMaxManaBase;
 			player->_pmode = PM_STAND;
 			player->_pInvincible = false;
-			player->_pBlockFlag = true;
+			// The block flag is the engine's: CalcPlrInv() sets it from the shield actually worn.
+			// Forcing it on made the renderer load the block animation of a hero who has no
+			// shield - "Failed to open file plrgfx\warrior\wln\wlnbl.cl2" and a fatal dialog.
+			CalcPlrInv(*player, false);
 			MyPlayerIsDead = false;
 			NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
 			player->Stop();
@@ -862,7 +865,10 @@ bool HandleDeath(Player *player)
 		SetPlayerHitPoints(*player, player->_pMaxHP);
 		player->_pMana = player->_pMaxMana;
 		player->_pInvincible = false;
-		player->_pBlockFlag = true;
+		// The block flag is the engine's: CalcPlrInv() sets it from the shield actually worn.
+		// Forcing it on made the renderer load the block animation of a hero who has no shield
+		// ("Failed to open file plrgfx\warrior\wln\wlnbl.cl2") and the game died on a fatal dialog.
+		CalcPlrInv(*player, false);
 		player->_pmode = PM_STAND;
 		MyPlayerIsDead = false;
 		NewPlrAnim(*player, player_graphic::Stand, player->_pdir);

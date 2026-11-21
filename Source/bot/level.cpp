@@ -194,7 +194,7 @@ void StartFreshGame(Player &player)
 	player._pMana = player._pMaxMana;
 	player._pManaBase = player._pMaxManaBase;
 	player._pInvincible = false;
-	player._pBlockFlag = true;
+	CalcPlrInv(player, false);   // the block flag is the engine's (shield or not), never forced
 	player._pmode = PM_STAND;
 	player.Stop();
 	player.destAction = ACTION_NONE;
