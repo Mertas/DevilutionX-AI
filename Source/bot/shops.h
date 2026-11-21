@@ -55,6 +55,7 @@ struct ShopVisit {
 	bool triedBasic = false;  ///< the smith's basic rack has been browsed for an upgrade
 	int sold = 0;
 	int bought = 0;
+	int boughtSlot = -1;    ///< body slot filled by the first purchase of this visit (dressing up)
 	int potionGoal = 0;   ///< 5 or 15 in the staged healing-potion errands
 	bool wantPortal = false; ///< this potions visit is the 2-scrolls stage
 	int goldEarned = 0;

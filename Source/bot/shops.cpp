@@ -675,13 +675,15 @@ bool ShopHealerRackStep(Player &player)
 /** @brief The smith's rack: buy at most one piece that really beats what is worn. */
 bool ShopUpgradeRackStep(Player &player)
 {
-	// One upgrade per visit. The piece bought now sits in the pack until the counter
-	// closes (the engine's auto-equip only fills an empty slot, and WearBestGear is not
-	// allowed to reshuffle the pack while a store window is open), so the comparison
-	// against what is worn does not change during the scan and the bot bought every
-	// item on the shelf that looked like an upgrade - four suits of armour and 410 gold
-	// in one visit. It can come back for the next slot.
-	if (shop.bought > 0) {
+	// One piece per body slot and visit: the piece bought sits in the pack until the counter
+	// closes (the engine's auto-equip only fills an empty slot and WearBestGear may not shuffle
+	// the pack while a store window is open), so the comparison against what is worn does not
+	// change during the scan. A dressed hero stops after one purchase; a hero with empty slots
+	// keeps going (weapon, armour, helm) but never twice for the same slot - that is how a
+	// naked hero ended up with four suits of armour and no sword.
+	const int missingSlots = MissingGearSlots(player);
+	const int maxPurchases = missingSlots > 0 ? 3 : 1;
+	if (shop.bought >= maxPurchases) {
 		shop.listDone = true;
 		StoreESC();
 		return true;
@@ -712,7 +714,8 @@ bool ShopUpgradeRackStep(Player &player)
 		const int worn = WornValueFor(player, candidate);
 		const int score = GearScore(player, candidate);
 		const int wornScore = WornScoreFor(player, candidate);
-		const bool better = player.CanUseItem(candidate) && worn >= 0 && score > wornScore + UpgradeMargin;
+		const bool sameSlot = shop.bought > 0 && static_cast<int>(TargetSlotFor(player, candidate)) == shop.boughtSlot;
+		const bool better = player.CanUseItem(candidate) && worn >= 0 && !sameSlot && BetterThanWorn(player, candidate);
 		const bool affordable = player._pGold >= candidate._iIvalue + GoldReserve;
 		const bool fits = CanFitItemInInventory(player, candidate);
 		// One line per shelf piece looked at: the trace then shows why nothing was bought
@@ -723,6 +726,8 @@ bool ShopUpgradeRackStep(Player &player)
 		}
 		if (better && affordable && fits) {
 			TraceFmt("bot: buying %s (score %d beats worn %d), price %d of purse %d", candidate._iIName, score, wornScore, candidate._iIvalue, player._pGold);
+			if (shop.bought == 0)
+				shop.boughtSlot = static_cast<int>(TargetSlotFor(player, candidate));
 			shop.buyLine = index;
 			shop.buyPrice = candidate._iIvalue;
 			StoreEnter();

@@ -443,6 +443,40 @@ int JunkValue(const Player &player)
 }
 
 /**
+ * @brief Body slots with nothing on them, among the pieces the smith actually sells.
+ *
+ * A hero who starts a game with an empty pack and a purse needs a weapon, a suit of armour and a
+ * helm before anything else; the shop visit uses this to keep buying after the first piece
+ * instead of walking away dressed only in a sword.
+ */
+int MissingGearSlots(const Player &player)
+{
+	int missing = 0;
+	if (player.InvBody[INVLOC_HAND_LEFT].isEmpty() && player.InvBody[INVLOC_HAND_RIGHT].isEmpty())
+		missing++;
+	if (player.InvBody[INVLOC_CHEST].isEmpty())
+		missing++;
+	if (player.InvBody[INVLOC_HEAD].isEmpty())
+		missing++;
+	return missing;
+}
+
+/**
+ * @brief True when @p candidate beats what is worn in its slot.
+ *
+ * On an empty slot anything usable counts - the old "score above the worn one plus a margin" test
+ * rejected every starter piece (a worn score of zero still asked for a margin), which is why a
+ * naked hero bought nothing at all.
+ */
+bool BetterThanWorn(const Player &player, const Item &candidate)
+{
+	const int wornScore = WornScoreFor(player, candidate);
+	if (wornScore <= 0)
+		return true;                // nothing worn there: any usable piece is an improvement
+	return GearScore(player, candidate) > wornScore + UpgradeMargin;
+}
+
+/**
  * @brief The best upgrade on the smith's racks, scored the way the bot scores worn gear.
  *
  * The old test compared price tags (`_iIvalue`): a cheap but strong piece never beat an
@@ -465,7 +499,7 @@ int BestUpgradePrice(const Player &player)
 			if (WornValueFor(player, candidate) < 0)
 				continue;               // no slot on the doll this item could take
 			const int score = GearScore(player, candidate);
-			if (score <= WornScoreFor(player, candidate) + UpgradeMargin)
+			if (!BetterThanWorn(player, candidate))
 				continue;               // no better than what is already worn
 			if (!CanFitItemInInventory(player, candidate))
 				continue;               // no room in the pack or on the body

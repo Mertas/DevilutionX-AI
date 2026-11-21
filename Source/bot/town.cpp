@@ -71,7 +71,7 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 				BeginShopTask(ShopTask::Sell);
 			else if (!savingForIdentify && !townRepairDone && HasRepairNeeded(player))
 				BeginShopTask(ShopTask::Repair);
-			else if (!savingForIdentify && !townUpgradeDone && (IsUnarmed(player) || HasUpgrade(player)))
+			else if (!savingForIdentify && !townUpgradeDone && (IsUnarmed(player) || MissingGearSlots(player) > 0 || HasUpgrade(player)))
 				BeginShopTask(ShopTask::Upgrade);
 			else if (identifyPending && !savingForIdentify && !townIdentifyDone)
 				townStop = TownStop::Cain;      // the sale paid for Cain: name the loot now

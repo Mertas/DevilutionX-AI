@@ -67,6 +67,12 @@ int JunkValue(const Player &player);
 /** @brief Price of the best piece in the smith's racks that beats what is worn, -1 when none. */
 int BestUpgradePrice(const Player &player);
 
+/** @brief Body slots the hero has nothing on (weapon, armour, helm). */
+int MissingGearSlots(const Player &player);
+
+/** @brief True when the candidate beats what is worn in its slot (any usable piece on an empty one). */
+bool BetterThanWorn(const Player &player, const Item &candidate);
+
 bool HasUpgrade(const Player &player);
 bool HasRepairNeeded(const Player &player);
 int FindSupply(const Player &player, bool heal, bool portal);
