@@ -900,11 +900,11 @@ bool HandleDeath(Player *player)
 			if (deathsThisRun < 3) {
 				++deathsThisRun;
 				Trace("bot: died, starting a new game with the same hero");
-				player->_pmode = PM_QUIT;
-				player->_pInvincible = true;
-				MyPlayerIsDead = false;
 				RequestAutoNewGame();
-				gbRunGame = false;
+				// The engine's own "New Game": PM_QUIT for the heroes, the death menu closed, the
+				// run ended so StartGame()'s loop builds the next one. Doing the same steps by hand
+				// left the hero standing (her mode stayed PM_QUIT and the bot saw a busy player).
+				gamemenu_new_game();
 				return true;
 			}
 			deathsThisRun = 0;

@@ -12,6 +12,11 @@ void gamemenu_off();
 void gamemenu_handle_previous();
 void gamemenu_quit_game(bool bActivate);
 void gamemenu_load_game(bool bActivate);
+
+/**
+ * @brief End the game and let StartGame()'s loop build the next one (the ESC "New Game" entry).
+ */
+void gamemenu_new_game();
 void gamemenu_save_game(bool bActivate);
 
 extern bool isGameMenuOpen;

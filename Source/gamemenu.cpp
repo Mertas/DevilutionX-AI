@@ -299,6 +299,11 @@ void gamemenu_quit_game(bool bActivate)
 #endif
 }
 
+void gamemenu_new_game()
+{
+	GamemenuNewGame(false);
+}
+
 void gamemenu_load_game(bool /*bActivate*/)
 {
 	printf(">> %s:%d\n", __func__, __LINE__);
