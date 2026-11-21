@@ -656,6 +656,13 @@ void ForceDescend(Player &player)
 /** @brief Order the walk down to the next dungeon level; the hero takes the stairs herself. */
 void Descend(Player &player)
 {
+	// A side area (the Chamber of Bone and the other set levels) has no way down: the engine keeps
+	// the floor number it was entered from, so the descend order kept firing there and the log
+	// filled with "no way down stairs on level 2" while the hero stood still.
+	if (setlevel) {
+		wantDescend = false;
+		return;
+	}
 	// The run has a goal depth. Reaching it means the descent is over: go home and idle
 	// never dive past the target (the old behaviour kept going to level 16 and died there).
 	if (NormalMode() && (currlevel >= TargetDungeonLevel || (currlevel == 0 && savedLevel >= TargetDungeonLevel))) {

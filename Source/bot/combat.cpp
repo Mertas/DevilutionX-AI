@@ -35,8 +35,14 @@ int LiveMonsterCount()
 {
 	int count = 0;
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-		if (activeMonsterFlag[i] && !IsMonsterDead(Monsters[i]) && !CanTalkToMonst(Monsters[i]))
-			count++;
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		// The hero's own golem is not something to kill: counting it kept the Chamber of Bone from
+		// ever looking cleared ("4 alive, 0 near") and the bot waited out the long timeout there.
+		if ((monster.flags & MFLAG_GOLEM) != 0)
+			continue;
+		count++;
 	}
 	return count;
 }
