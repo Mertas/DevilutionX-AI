@@ -249,6 +249,11 @@ int WornScoreFor(const Player &player, const Item &candidate)
 		return 0;
 	if (worn._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
 		return 0;                       // a bow in a warrior's hands is not equipment
+	// A Rogue fights with a bow: a sword in her hand is worth nothing as a weapon, so any bow
+	// counts as an upgrade over it whatever the score says.
+	if (player._pClass == HeroClass::Rogue && (loc == INVLOC_HAND_LEFT || loc == INVLOC_HAND_RIGHT)
+	    && worn._itype != ItemType::Bow)
+		return 0;
 	return GearScore(player, worn);
 }
 
@@ -470,6 +475,15 @@ int MissingGearSlots(const Player &player)
  */
 bool BetterThanWorn(const Player &player, const Item &candidate)
 {
+	// The Rogue only ever upgrades her weapon to another bow: a stronger sword is not an upgrade
+	// for a class that fights at range (and the shop used to buy exactly that).
+	const inv_body_loc loc = TargetSlotFor(player, candidate);
+	if (player._pClass == HeroClass::Rogue && (loc == INVLOC_HAND_LEFT || loc == INVLOC_HAND_RIGHT)) {
+		const bool candidateBow = candidate._itype == ItemType::Bow;
+		const bool wornBow = !player.InvBody[loc].isEmpty() && player.InvBody[loc]._itype == ItemType::Bow;
+		if (candidateBow != wornBow)
+			return candidateBow;
+	}
 	const int wornScore = WornScoreFor(player, candidate);
 	if (wornScore <= 0)
 		return true;                // nothing worn there: any usable piece is an improvement

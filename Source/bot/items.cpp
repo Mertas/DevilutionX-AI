@@ -164,6 +164,10 @@ bool WearIfBetter(Player &player, int slot)
 	const int wornScore = WornScoreFor(player, candidate);
 	if (!worn.isEmpty() && wornScore >= candidateScore)
 		return false;
+	// A Rogue keeps the bow: a melee weapon never replaces it, whatever its score.
+	if (player._pClass == HeroClass::Rogue && (loc == INVLOC_HAND_LEFT || loc == INVLOC_HAND_RIGHT)
+	    && worn._itype == ItemType::Bow && candidate._itype != ItemType::Bow)
+		return false;
 	const int newType = static_cast<int>(candidate._itype);
 	const int newValue = candidate._iIvalue;
 	const int oldValue = worn.isEmpty() ? 0 : worn._iIvalue;
