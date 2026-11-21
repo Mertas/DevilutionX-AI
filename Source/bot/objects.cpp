@@ -273,10 +273,16 @@ bool OperateNearbyObject(Player &player)
 			player.destParam1 = static_cast<int>(object - Objects);
 			player.destParam2 = 0;
 			TraceFmt("bot: searching object at (%d,%d) (type %d)", objectPos.x, objectPos.y, static_cast<int>(object->_otype));
-			// A book is read once: the engine keeps it interactable, and re-opening it only shows
-			// the same page again (that loop is what "stuck on opening the mythical book" was).
-			if (IsBookObject(*object))
-				DeadObjects().push_back(objectPos);
+			// Books and levers keep their "interactable" flag in the engine, so they need a pause
+			// after each operation - but NOT a permanent write-off: a permanent one hid a book that
+			// was never actually read (the order was swallowed while a text was open, or the hero
+			// was pushed away) from both the sweep and the "chamber is empty" test, which is how the
+			// chamber ended up left with an unread spell book and an untouched switch. Three attempts
+			// (the limit above) still write it off for good if it really cannot be used.
+			if (IsBookObject(*object)) {
+				containerIgnored = objectPos;
+				containerIgnoreUntil = ticks + 900;
+			}
 			usefulActions++;
 			return true;
 		}
