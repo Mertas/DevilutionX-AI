@@ -165,11 +165,11 @@ bool CheckPendingLevelChange(Player *player)
 			player->Stop();
 			player->destAction = ACTION_NONE;
 			player->setLevel(currlevel);
-			if (gbValidSaveFile) {
-				gamemenu_load_game(false);
-			} else {
-				StartFreshGame(*player);
-			}
+			// Never reload the game from here: gamemenu_load_game() replaces the live hero with
+			// whatever the save slot holds, and one bad slot turned a level-18 character into a
+			// level-1 stranger mid-game. Recover in place instead (heal, clear the death state).
+			Trace("bot: recovering in place instead of reloading the game");
+			StartFreshGame(*player);
 		}
 		return true;
 	}
