@@ -583,9 +583,23 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 	}
 	if (setlevel || currlevel != Quests[Q_SCHAMB]._qlevel)
 		return false;
-	if (Quests[Q_SCHAMB]._qactive == QUEST_DONE)
+	if (Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL || Quests[Q_SCHAMB]._qslvl == 0)
 		return false;
 	const Point entry = Quests[Q_SCHAMB].position;
+	// The engine only enters the chamber when the hero stands on that exact tile (quests.cpp
+	// checks the position and starts the set level). If the tile is also listed as an ordinary
+	// stair, the quest position belongs to a different world and stepping there teleports the
+	// hero to another floor instead - which is exactly what happened once.
+	for (int i = 0; i < numtrigs; i++) {
+		if (trigs[i].position == entry) {
+			static bool reported = false;
+			if (!reported) {
+				reported = true;
+				TraceFmt("bot: the chamber entrance (%d,%d) is a %d trigger, not the chamber; leaving it", entry.x, entry.y, static_cast<int>(trigs[i]._tmsg));
+			}
+			return false;
+		}
+	}
 	if (self == entry)
 		return false;               // standing on it: the engine changes level on its own
 	if (self.WalkingDistance(entry) <= 1) {
