@@ -59,6 +59,10 @@ namespace devilution::bot {
  * floor with no monster hunting within 8 tiles and enough health to fight.
  */
 
+// Gharbad's script only advances while the hero is outside his light. The hero's own light radius
+// is about ten tiles, so the walk-away aims comfortably past it.
+constexpr int GharbadAwayRadius = 16;
+
 // The Chamber of Bone is visited at most once per run: the engine drops the hero back next to
 // the entrance on the way out, so a second visit only repeated the in-out ping-pong.
 static bool chamberVisited = false;
@@ -442,20 +446,31 @@ bool QuestFloorErrand(Player &player, Point self)
 		}
 	}
 	// Gharbad the Weak: he hands over one item per conversation and only advances his script
-	// while the hero is out of his sight, so the errand talks, steps away and comes back. After
-	// the last item he turns hostile and the ordinary combat code finishes him.
+	// while the hero is out of his sight (ProcessUniqueMonster checks IsTileVisible), so the
+	// errand talks, walks out of his light and comes back. "Out of sight" is a light radius, not a
+	// tick count: stepping for 240 ticks kept the hero two or three tiles away and the script
+	// never moved on, so the walk now runs until he really cannot see the hero.
 	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING) {
 		const Monster *garbad = FindUniqueMonster(UniqueMonsterType::Garbud);
 		if (garbad != nullptr && (garbad->hitPoints >> 6) > 0) {
 			const int index = static_cast<int>(garbad - Monsters);
 			if (activeMonsterFlag[index]) {
 				const Point tile = garbad->position.tile;
-				static int awayUntil = 0;
-				if (ticks < awayUntil) {
-					// He only continues his script while the hero is out of his sight: step away.
-					if (!IsBusy(player))
-						StepAway(player, tile);
-					return true;
+				static int awayUntil = 0;      // time limit for the walk-away, 0 when not walking
+				if (awayUntil != 0) {
+					const int away = self.WalkingDistance(tile);
+					if (away >= GharbadAwayRadius) {
+						awayUntil = 0;         // far enough: he cannot see the hero any more
+					} else if (ticks > awayUntil) {
+						awayUntil = 0;         // gave up (a short corridor): talk anyway
+						TraceFmt("bot: could not get clear of Gharbad (still %d tiles), talking again", away);
+					} else {
+						if (!IsBusy(player)) {
+							if (!StepAway(player, tile))
+								WanderStep(player);
+						}
+						return true;
+					}
 				}
 				if (self.WalkingDistance(tile) <= 1) {
 					if (!IsBusy(player)) {
@@ -465,7 +480,7 @@ bool QuestFloorErrand(Player &player, Point self)
 						player.destParam2 = 0;
 						NoteOrder("talk", tile);
 						Trace("bot: talking to Gharbad the Weak");
-						awayUntil = ticks + 240;   // step away so he can continue his story
+						awayUntil = ticks + 900;   // walk out of his sight before the next talk
 					}
 					return true;
 				}
