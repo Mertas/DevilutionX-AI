@@ -212,7 +212,12 @@ void Tick()
 	// A town portal has just been ordered: let the cast play out. Combat and sweep orders used to
 	// overwrite ACTION_SPELL on the next tick, so the scroll was never spent, no portal appeared and
 	// the hero walked to the stairs instead - the pack still counted the scroll afterwards.
-	if (wantTown && player->destAction == ACTION_SPELL && player->queuedSpell.spellId == SpellID::TownPortal)
+	// A town portal has just been ordered: let the cast play out. The engine turns ACTION_SPELL
+	// into PM_SPELL on the first frame, so the pending action alone is not enough - a walk order
+	// issued while the animation runs cancels it, the scroll is never spent and no portal appears
+	// (the pack kept counting the scroll, and the hero walked to the stairs instead).
+	if (wantTown
+	    && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL || player->queuedSpell.spellId == SpellID::TownPortal))
 		return;
 	// The panel info field shows what the previous tick decided, then the slate is wiped for
 	// the new decision (the player asked to see the bot's current action on screen).

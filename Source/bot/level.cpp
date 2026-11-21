@@ -524,8 +524,25 @@ bool QuestFloorErrand(Player &player, Point self)
 				}
 				return true;
 			}
-			if (PathTo(player, object.position, false)) {
-				NoteOrder("quest", object.position);
+			// The book stands on a pedestal, so its own tile is not walkable: the route has to end on
+			// a free neighbour (the old code asked PathTo for the book's tile, the search failed with
+			// "goal walkable 0" and the errand hammered it every other tick).
+			Point stand {};
+			int standDistance = 1 << 20;
+			for (const Direction dir : AllDirections) {
+				const Point next = object.position + dir;
+				if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+					continue;
+				const int candidate = self.WalkingDistance(next);
+				if (candidate < standDistance) {
+					standDistance = candidate;
+					stand = next;
+				}
+			}
+			if (standDistance == (1 << 20))
+				continue;
+			if (PathTo(player, stand, false)) {
+				NoteOrder("quest", stand);
 				return true;
 			}
 			break;
