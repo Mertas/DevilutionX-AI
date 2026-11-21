@@ -166,6 +166,15 @@ void Tick()
 		    hero.AnimInfo.currentFrame, hero.AnimInfo.numberOfFrames);
 	}
 
+	// Quest texts (Ogden, the books of the Chamber of Bone, the story books) are modal screens:
+	// the game waits for a key that the bot never presses. They are dismissed before the bot
+	// state is checked: a text left on screen when the bot was stopped is modal for the *player*
+	// too - the cursor stopped highlighting monsters and loot and clicks did nothing.
+	if (qtextflag) {
+		qtextflag = false;
+		Trace("bot: closed the quest text");
+	}
+
 	if (!IsEnabled())
 		return;
 	// A paused game runs no world ticks: the hero cannot move, no monster moves and no action
@@ -178,14 +187,6 @@ void Tick()
 	// the menu is checked as well. Nothing ticks while the player is reading the screen.
 	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active()))
 		return;
-	// Quest texts (Ogden, the books of the Chamber of Bone, the story books) are modal screens:
-	// the game waits for a key that the bot never presses, so it dismissed them like a player
-	// would and carried on. Town errands have their own check, this one covers the dungeon.
-	if (qtextflag) {
-		qtextflag = false;
-		Trace("bot: closed the quest text");
-	}
-
 	Player *player = MyPlayer;
 	if (player == nullptr)
 		return;
