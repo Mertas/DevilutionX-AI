@@ -825,16 +825,34 @@ bool HandleDeath(Player *player)
 			containerIgnored = { -1, -1 };
 			airWatchBase = swingsIntoAir;
 			airWatchTick = ticks;
-			// A reload walks the same hero into the same trap: the same death then repeats for
-			// ever. Every death now hands the job to the launcher (exit 11), which starts a
-			// new game with this character - fresh world, same level, stats, pack and gold.
-			Trace("bot: died, starting a new game with the same hero");
+			// There is no launcher to bounce to any more: exiting the process here just made the
+			// game vanish when the hero died. Put the hero back on her feet instead, exactly like
+			// the endless branch below, and keep playing - the player can still stop the bot and
+			// load a save or start a new game from the menu whenever they like.
+			Trace("bot: died, getting back up (no launcher to restart the game)");
 			SetPlayerHitPoints(*player, player->_pMaxHP);
 			player->_pMana = player->_pMaxMana;
 			player->_pManaBase = player->_pMaxManaBase;
+			player->_pmode = PM_STAND;
+			player->_pInvincible = false;
+			player->_pBlockFlag = true;
+			MyPlayerIsDead = false;
+			NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
+			player->Stop();
+			player->destAction = ACTION_NONE;
+			swingTarget = -1;
+			attackedMonster = -1;
+			chaseTarget = -1;
+			chaseProgressMonster = -1;
+			loopMonster = -1;
+			monsterIgnoreUntil.fill(0);
+			monsterUnhittableUntil.fill(0);
+			pickupTarget = -1;
+			pickupIgnored = -1;
+			containerIgnored = { -1, -1 };
+			airWatchBase = swingsIntoAir;
+			airWatchTick = ticks;
 			Autosave(true);
-			std::fflush(nullptr);
-			std::_Exit(11);
 			return true;
 		}
 		// Endless mode: instead of a single-player game over, put the hero back on their
