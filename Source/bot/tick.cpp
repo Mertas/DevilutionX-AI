@@ -283,7 +283,10 @@ void Tick()
 	// down (doing only what lies on the way) until it reaches RushStopLevel, where the normal
 	// sweeping resumes. Work that happens to lie on the way is still done - the walk pauses for
 	// a pile, a chest or a barrel within a few tiles - but nothing is chased across the level.
-	const bool rush = currlevel > 0 && currlevel < RushStopLevel && player->getCharacterLevel() >= RushLevel && !wantTown;
+	// Not inside a set level: the engine reuses currlevel there (the Chamber of Bone reports the
+	// number 2), so the rush logic read the chamber as "floor 2", demanded a way down and spent
+	// the tick on "no way down stairs on level 2" instead of clearing the chamber.
+	const bool rush = !setlevel && currlevel > 0 && currlevel < RushStopLevel && player->getCharacterLevel() >= RushLevel && !wantTown;
 	if (rush && !wantDescend && !IsBusy(*player)) {
 		wantDescend = true;
 		stairOrderTick = ticks;
@@ -585,6 +588,9 @@ void Tick()
 		// Inside a set level the chamber counts as visited, whatever route got the hero here.
 		if (setlvlnum == SL_BONECHAMB)
 			MarkChamberVisited();
+		// There is no way down inside a side area: a stale descend order from the floor that was
+		// entered from (or from the rush logic) must not make the bot run into the walls.
+		wantDescend = false;
 		// Read the chamber first (the books are the quest), then walk out; a long stay is a
 		// fallback so a chamber with nothing to do cannot pin the hero there.
 		if (setLevelSince < 0)
