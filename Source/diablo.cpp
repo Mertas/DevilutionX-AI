@@ -3202,6 +3202,31 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 			InitDungMsgs(*MyPlayer);
 			DeltaSyncJunk();
 		}
+		// A restart after a death: the fresh world has just been built, but the engine filled the
+		// player with a level-1 stranger ("new game" does that). Put the saved character in its
+		// place and keep the world's spawn: same hero, new levels, quests and monsters.
+		if (std::getenv("DEVX_NEWGAME_FLAG") != nullptr && MyPlayer != nullptr && MyPlayer->getCharacterLevel() <= 1) {
+			Player &hero = *MyPlayer;
+			const Point spawn = hero.position.tile;
+			const Point spawnFuture = hero.position.future;
+			const uint8_t spawnLevel = hero.plrlevel;
+			pfile_read_player_from_save(gSaveNumber, hero);
+			hero.position.tile = spawn;
+			hero.position.future = spawnFuture;
+			hero.plrlevel = spawnLevel;
+			if (hero.getCharacterLevel() > 1) {
+				InitPlayer(hero, true);
+				hero.plractive = true;
+				hero._pLvlChanging = false;
+				hero.pLvlLoad = 0;
+				CalcPlrInv(hero, true);
+				SetPlrAnims(hero);
+				NewPlrAnim(hero, player_graphic::Stand, hero._pdir);
+				SetPlayerHitPoints(hero, hero._pMaxHP);
+				hero._pMana = hero._pMaxMana;
+				hero._pManaBase = hero._pMaxManaBase;
+			}
+		}
 		giNumberOfLevels = gbIsHellfire ? 25 : 17;
 		interface_mode uMsg = WM_DIABNEWGAME;
 		if (gbValidSaveFile && gbLoadGame) {
@@ -3371,7 +3396,14 @@ int DiabloMain(int argc, char **argv)
 				break;
 		}
 	} else if (std::getenv("DEVX_NEWGAME_FLAG") != nullptr) {
-		// The relaunch after a death: straight into a fresh world with the saved hero, no menu.
+		// The relaunch after a death: the same hero, a fresh world, no menu. The character has to be
+		// put into Players[0] first - exactly what the hero-select screen does; a bare StartGame()
+		// with bNewGame builds a level-1 stranger instead.
+		const uint32_t hero = *GetOptions().Diablo.lastSinglePlayerHero;
+		gSaveNumber = hero < MAX_CHARACTERS ? hero : 0;
+		pfile_read_player_from_save(gSaveNumber, Players[0]);
+		gbSkipMenu = true;
+		gbLoadGame = false;
 		StartGame(true, true);
 	} else {
 		mainmenu_loop();
