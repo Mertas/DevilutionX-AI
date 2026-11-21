@@ -503,7 +503,13 @@ bool StairErrand(Player &player)
 	// Exactly how a player clicks the stairs: one step into the tile, the trigger fires.
 	// This has to be checked before any give-up logic, or a hero already standing next to
 	// the stairs would still be teleported down instead of taking the last step.
-	if (stairDistance == 1 && !IsBusy(player) && PosOkPlayer(player, stair)) {
+	// Orthogonally OR diagonally next to it. A diagonal neighbour has a walking distance of 2,
+	// so the old == 1 test left the hero standing beside her own town portal (a portal opens in
+	// front of the hero, which is often a diagonal) with the errand waiting for a route that was
+	// never planned from that tile.
+	const int stairDx = std::abs(static_cast<int>(player.position.tile.x) - static_cast<int>(stair.x));
+	const int stairDy = std::abs(static_cast<int>(player.position.tile.y) - static_cast<int>(stair.y));
+	if (stairDx <= 1 && stairDy <= 1 && !IsBusy(player) && PosOkPlayer(player, stair)) {
 		const Direction dir = GetDirection(player.position.tile, stair);
 		if (dir != Direction::NoDirection) {
 			player.walkpath[0] = WalkCode[static_cast<size_t>(dir)];
