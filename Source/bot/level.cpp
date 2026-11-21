@@ -486,27 +486,62 @@ void HandleLevelChange(Player *player, Point self)
  */
 bool QuestFloorErrand(Player &player, Point self)
 {
-	if (!Quests[Q_LTBANNER].IsAvailable() || Quests[Q_LTBANNER]._qvar1 >= 2)
-		return false;
-	const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
-	if (snotspill == nullptr || (snotspill->hitPoints >> 6) <= 0)
-		return false;
-	const int index = static_cast<int>(snotspill - Monsters);
-	if (!activeMonsterFlag[index])
-		return false;
-	const Point tile = snotspill->position.tile;
-	if (self.WalkingDistance(tile) <= 1) {
-		std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
-		player.destAction = ACTION_ATTACKMON;
-		player.destParam1 = index;
-		player.destParam2 = 0;
-		NoteOrder("talk", tile);
-		TraceFmt("bot: asking Snotspill about the tavern sign");
-		return true;
+	if (Quests[Q_LTBANNER].IsAvailable() && Quests[Q_LTBANNER]._qvar1 < 2) {
+		const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
+		if (snotspill != nullptr && (snotspill->hitPoints >> 6) > 0) {
+			const int index = static_cast<int>(snotspill - Monsters);
+			if (activeMonsterFlag[index]) {
+				const Point tile = snotspill->position.tile;
+				if (self.WalkingDistance(tile) <= 1) {
+					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+					player.destAction = ACTION_ATTACKMON;
+					player.destParam1 = index;
+					player.destParam2 = 0;
+					NoteOrder("talk", tile);
+					TraceFmt("bot: asking Snotspill about the tavern sign");
+					return true;
+				}
+				if (PathTo(player, tile, true)) {
+					NoteOrder("quest", tile);
+					return true;
+				}
+			}
+		}
 	}
-	if (PathTo(player, tile, true)) {
-		NoteOrder("quest", tile);
-		return true;
+	// Gharbad the Weak: he hands over one item per conversation and only advances his script
+	// while the hero is out of his sight, so the errand talks, steps away and comes back. After
+	// the last item he turns hostile and the ordinary combat code finishes him.
+	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING) {
+		const Monster *garbad = FindUniqueMonster(UniqueMonsterType::Garbud);
+		if (garbad != nullptr && (garbad->hitPoints >> 6) > 0) {
+			const int index = static_cast<int>(garbad - Monsters);
+			if (activeMonsterFlag[index]) {
+				const Point tile = garbad->position.tile;
+				static int awayUntil = 0;
+				if (ticks < awayUntil) {
+					// He only continues his script while the hero is out of his sight: step away.
+					if (!IsBusy(player))
+						StepAway(player, tile);
+					return true;
+				}
+				if (self.WalkingDistance(tile) <= 1) {
+					if (!IsBusy(player)) {
+						std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+						player.destAction = ACTION_ATTACKMON;
+						player.destParam1 = index;
+						player.destParam2 = 0;
+						NoteOrder("talk", tile);
+						Trace("bot: talking to Gharbad the Weak");
+						awayUntil = ticks + 240;   // step away so he can continue his story
+					}
+					return true;
+				}
+				if (PathTo(player, tile, true)) {
+					NoteOrder("quest", tile);
+					return true;
+				}
+			}
+		}
 	}
 	return false;
 }
