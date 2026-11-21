@@ -142,6 +142,11 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
  */
 void Tick()
 {
+	// A new game from the menu creates a level-1 hero; with DEVX_NEWGAME_HERO the character from
+	// the game's own save is used instead. Runs before the IsEnabled() gate, so it also works
+	// when the bot is not started.
+	if (MyPlayer != nullptr && !gbIsMultiplayer && std::getenv("DEVX_NEWGAME_HERO") != nullptr)
+		RestoreSavedHeroIntoNewGame(*MyPlayer);
 	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
 	// The two direction masks are the bot's own step test and the engine's PlrDirOK() over the
 	// eight directions (S,SW,W,NW,N,NE,E,SE): when they disagree the bot orders a step the
