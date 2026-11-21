@@ -876,11 +876,25 @@ bool HandleDeath(Player *player)
 			containerIgnored = { -1, -1 };
 			airWatchBase = swingsIntoAir;
 			airWatchTick = ticks;
-			// There is no launcher to bounce to any more: exiting the process here just made the
-			// game vanish when the hero died. Put the hero back on her feet instead, exactly like
-			// the endless branch below, and keep playing - the player can still stop the bot and
-			// load a save or start a new game from the menu whenever they like.
-			Trace("bot: died, getting back up (no launcher to restart the game)");
+			// Death: come back from the last checkpoint. A death frame never writes its own save
+			// (see the death branch of Autosave), so the file on disk is the periodic checkpoint a
+			// little before the killing blow, with the gear still on.
+			static int lastDeathTick = 0;
+			static int reloads = 0;
+			if (ticks - lastDeathTick > 3000)
+				reloads = 0;             // alive long enough: the checkpoint was fine
+			lastDeathTick = ticks;
+			if (reloads < 2) {
+				++reloads;
+				TraceFmt("bot: died, loading the last save (attempt %d)", reloads);
+				std::fflush(nullptr);
+				gamemenu_load_game(false);
+				return true;
+			}
+			// Two deaths right after loading mean the checkpoint itself is the trap: get up in
+			// place instead of bouncing between the same two states for ever.
+			reloads = 0;
+			Trace("bot: died twice after a reload, getting back up in place");
 			SetPlayerHitPoints(*player, player->_pMaxHP);
 			player->_pMana = player->_pMaxMana;
 			player->_pManaBase = player->_pMaxManaBase;
