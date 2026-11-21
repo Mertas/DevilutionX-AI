@@ -595,7 +595,9 @@ void Tick()
 		// "quest done" would have walked the hero straight back out of a chamber full of monsters
 		// the moment the book was already read.
 		const bool quiet = ThreatWithin(*player, 8) < 0;
-		const bool tired = ticks - setLevelSince > 2000;
+		// A long stay is only a fallback for a chamber with nothing to do: the hero must not walk
+		// out of a room that still has monsters in it ("he kills everything" is the point).
+		const bool tired = quiet && ticks - setLevelSince > 6000;
 		static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 		Point back {};
 		if (((chamberDone && quiet) || tired) && FindStair(*player, returnMessages, 2, back)) {

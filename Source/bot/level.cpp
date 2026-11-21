@@ -135,6 +135,10 @@ void GoTown(Player &player, const char *why)
 		savedLevel = std::max<int>(savedLevel, currlevel);
 	wentToTown = true;                  // a real round trip: the next dungeon entry is a return
 	lastOrderWhy = why;
+	// Leaving a side area for town interrupts the visit: the chamber must be entered again after
+	// the trip to finish what was started (a full pack is the usual reason to come here at all).
+	if (setlevel)
+		chamberVisited = false;
 	wantTown = true;
 	wantDescend = false;
 	stairOrderTick = ticks;
@@ -565,26 +569,10 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 {
 	if (!Quests[Q_SCHAMB].IsAvailable())
 		return false;
-	if (setlevel && setlvlnum == SL_BONECHAMB) {
-		// Inside: the sweep reads the books. Once the quest is closed, take the way back up.
-		if (Quests[Q_SCHAMB]._qactive != QUEST_DONE)
-			return false;
-		static const int upMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
-		Point stair {};
-		if (!FindStair(player, upMessages, 2, stair))
-			return false;
-		if (self.WalkingDistance(stair) <= 1) {
-			const Direction dir = GetDirection(self, stair);
-			if (dir != Direction::NoDirection) {
-				BeginStep(player, dir);
-				NoteOrder("quest", stair);
-				return true;
-			}
-		}
-		if (PathTo(player, stair, false)) {
-			NoteOrder("quest", stair);
-			return true;
-		}
+	if (setlevel) {
+		// Inside a side area the tick's set-level block owns the exit (it waits until the room is
+		// quiet); this errand must not drag the hero out of a chamber that still has monsters in
+		// it, which is exactly what the old copy of that logic did.
 		return false;
 	}
 	if (setlevel || currlevel != Quests[Q_SCHAMB]._qlevel)

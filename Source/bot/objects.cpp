@@ -90,6 +90,11 @@ bool IsLootableObject(const Object &object)
 	// the bot swung at the same rack for ever. Only the racks the engine handles are listed.
 	case OBJ_WEAPONRACK:
 	case OBJ_WARWEAP:
+	// Levers and the skeleton switch move walls and open secret doors. The engine handles them
+	// through the same ACTION_OPERATE, and the bot used to walk past every one of them.
+	case OBJ_LEVER:
+	case OBJ_L5LEVER:
+	case OBJ_SWITCHSKL:
 		return true;
 	default:
 		return false;
@@ -111,6 +116,11 @@ bool IsBookObject(const Object &object)
 	case OBJ_BOOK2R:
 	case OBJ_BOOKSTAND:
 	case OBJ_SKELBOOK:
+	// A lever keeps its "interactable" flag whatever its state; pulling it twice just undoes the
+	// work (and the old trace was a lever flipped for ever), so it counts as used.
+	case OBJ_LEVER:
+	case OBJ_L5LEVER:
+	case OBJ_SWITCHSKL:
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
 		return true;
