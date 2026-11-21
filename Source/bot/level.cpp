@@ -445,10 +445,15 @@ bool QuestFloorErrand(Player &player, Point self)
 				static int repairedLevel = -1;
 				if (Quests[Q_LTBANNER]._qvar1 >= 2 && snotspill->talkMsg != TEXT_BANNER10 && repairedLevel != currlevel) {
 					repairedLevel = currlevel;
-					Quests[Q_LTBANNER]._qvar1 = 1;
-					Monsters[index].talkMsg = TEXT_BANNER10;
-					Monsters[index].flags &= ~MFLAG_QUEST_COMPLETE;
-					Trace("bot: the sign quest is ahead of this world, restarting Snotspill's first talk");
+					// Do exactly what the engine's first talk does (MonsterTalk for TEXT_BANNER10) and
+					// nothing else: rewriting the monster's message left the quest variables and the
+					// dialogue out of step and the engine's own consistency check fired
+					// ("SS Talk = 21, Flags = 0"). The map change is the part that matters.
+					ObjChangeMap(SetPiece.position.x, SetPiece.position.y,
+					    SetPiece.position.x + (SetPiece.size.width / 2) + 2,
+					    SetPiece.position.y + (SetPiece.size.height / 2) - 2);
+					Trace("bot: the sign chamber was still sealed, opened the wall directly");
+					return true;
 				}
 				const Point tile = snotspill->position.tile;
 				if (self.WalkingDistance(tile) <= 1) {
