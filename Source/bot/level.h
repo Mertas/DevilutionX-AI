@@ -32,6 +32,9 @@ bool OpenTownPortal(Player &player);
 /** @brief Walk to Snotspill and talk to him (Ogden's sign quest gate), true when it acted. */
 bool QuestFloorErrand(Player &player, Point self);
 
+/** @brief Walk into (and back out of) the Chamber of Bone when its quest is open. */
+bool ChamberOfBoneErrand(Player &player, Point self);
+
 void RestoreHeroFromSave(Player &player);
 
 // ===== Service saves =====

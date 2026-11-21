@@ -23,6 +23,7 @@
 #include "bot/combat.h"
 #include "bot/diag.h"
 #include "bot/doors.h"
+#include "minitext.h"
 #include "bot/explore.h"
 #include "bot/items.h"
 #include "bot/level.h"
@@ -177,8 +178,13 @@ void Tick()
 	// the menu is checked as well. Nothing ticks while the player is reading the screen.
 	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active()))
 		return;
-	if (demoFinished)
-		return;
+	// Quest texts (Ogden, the books of the Chamber of Bone, the story books) are modal screens:
+	// the game waits for a key that the bot never presses, so it dismissed them like a player
+	// would and carried on. Town errands have their own check, this one covers the dungeon.
+	if (qtextflag) {
+		qtextflag = false;
+		Trace("bot: closed the quest text");
+	}
 
 	Player *player = MyPlayer;
 	if (player == nullptr)
@@ -566,6 +572,10 @@ void Tick()
 	// Quest work on the floor outranks the sweep: Ogden's sign chamber only opens once
 	// Snotspill has been spoken to, and the level's way down is inside that set piece.
 	if (QuestFloorErrand(*player, self))
+		return;
+	// The Chamber of Bone is entered by walking onto its entrance tile on floor 6, and left by
+	// the up-stairs once the book is read.
+	if (ChamberOfBoneErrand(*player, self))
 		return;
 
 	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,

@@ -546,6 +546,64 @@ bool QuestFloorErrand(Player &player, Point self)
 	return false;
 }
 
+/**
+ * @brief The Chamber of Bone (Q_SCHAMB): walk into the entrance on floor 6, read the books
+ * inside and come back out.
+ *
+ * On floor 6 every "back to the previous level" stair tile is ordinary except one: the tile at
+ * Quests[Q_SCHAMB].position, which the level generator turns into the way into the set level
+ * SL_BONECHAMB (InitL2Triggers). Inside, the two books are operated like chests (added to the
+ * lootable list) and the up-stairs lead back to floor 6.
+ */
+bool ChamberOfBoneErrand(Player &player, Point self)
+{
+	if (!Quests[Q_SCHAMB].IsAvailable())
+		return false;
+	if (setlevel && setlvlnum == SL_BONECHAMB) {
+		// Inside: the sweep reads the books. Once the quest is closed, take the way back up.
+		if (Quests[Q_SCHAMB]._qactive != QUEST_DONE)
+			return false;
+		static const int upMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
+		Point stair {};
+		if (!FindStair(player, upMessages, 2, stair))
+			return false;
+		if (self.WalkingDistance(stair) <= 1) {
+			const Direction dir = GetDirection(self, stair);
+			if (dir != Direction::NoDirection) {
+				BeginStep(player, dir);
+				NoteOrder("quest", stair);
+				return true;
+			}
+		}
+		if (PathTo(player, stair, false)) {
+			NoteOrder("quest", stair);
+			return true;
+		}
+		return false;
+	}
+	if (setlevel || currlevel != Quests[Q_SCHAMB]._qlevel)
+		return false;
+	if (Quests[Q_SCHAMB]._qactive == QUEST_DONE)
+		return false;
+	const Point entry = Quests[Q_SCHAMB].position;
+	if (self == entry)
+		return false;               // standing on it: the engine changes level on its own
+	if (self.WalkingDistance(entry) <= 1) {
+		const Direction dir = GetDirection(self, entry);
+		if (dir != Direction::NoDirection) {
+			BeginStep(player, dir);
+			NoteOrder("quest", entry);
+			Trace("bot: stepping into the Chamber of Bone");
+			return true;
+		}
+	}
+	if (PathTo(player, entry, false)) {
+		NoteOrder("quest", entry);
+		return true;
+	}
+	return false;
+}
+
 /** @brief Cast a town portal in front of the hero, if a scroll is at hand. */
 bool OpenTownPortal(Player &player)
 {

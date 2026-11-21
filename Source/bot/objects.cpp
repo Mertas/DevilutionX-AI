@@ -69,6 +69,10 @@ bool IsLootableObject(const Object &object)
 	case OBJ_SIGNCHEST:             // Ogden's sign: opens once Snotspill has been spoken to
 	case OBJ_SARC:
 	case OBJ_L5SARC:
+	// The Chamber of Bone books: OBJ_BOOK2R shows the warning, OBJ_BOOK2L teaches the Guardian
+	// spell and closes the quest. Both are operated like a chest.
+	case OBJ_BOOK2L:
+	case OBJ_BOOK2R:
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
 	// The "Library Book" stand and the skeleton tome drop a spell book or a scroll when
