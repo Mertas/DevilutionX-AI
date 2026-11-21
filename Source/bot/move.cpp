@@ -88,7 +88,13 @@ Point TownPortalOnThisFloor()
 	if (leveltype == DTYPE_TOWN)
 		return { -1, -1 };
 	for (const Portal &portal : Portals) {
-		if (portal.open && !portal.setlvl && portal.level == currlevel)
+		if (!portal.open)
+			continue;
+		// A portal cast inside a set level (the Chamber of Bone) carries setlvl, and the old
+		// check skipped exactly those: the hero had just opened a town portal and then walked to
+		// the stairs instead of stepping into it. A set-level portal of this level is still the way
+		// home from here.
+		if (portal.level == currlevel && (!portal.setlvl || setlevel))
 			return portal.position;
 	}
 	return { -1, -1 };
