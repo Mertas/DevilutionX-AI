@@ -76,6 +76,8 @@ constexpr int UpgradeMargin = 15;
 
 /** @brief The bot was started from the in-game panel instead of the DEVX_BOT variable. */
 extern bool runtimeBotActive;
+/** @brief The player pressed "Stop bot" in the panel: the bot stands down until started again. */
+extern bool runtimeBotStopped;
 /** @brief ...and it wants a real game (hero, saves, town), like DEVX_BOT=normal. */
 extern bool runtimeNormalMode;
 

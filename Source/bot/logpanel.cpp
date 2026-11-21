@@ -65,6 +65,19 @@ bool IsLogPanelOpen()
 	return panelOpen;
 }
 
+void StopRuntimeBot()
+{
+	if (!IsEnabled())
+		return;
+	runtimeBotStopped = true;
+	if (MyPlayer != nullptr) {
+		MyPlayer->Stop();
+		std::fill_n(MyPlayer->walkpath, MaxPathLength, WALK_NONE);
+		MyPlayer->destAction = ACTION_NONE;
+	}
+	Trace("bot: stopped from the in-game panel");
+}
+
 void ToggleLogPanel()
 {
 	panelOpen = !panelOpen;
@@ -90,14 +103,26 @@ bool HandleLogPanelClick(Point mouse)
 		return false;
 	const int width = PanelWidth();
 	const int height = gnScreenHeight;
-	const bool onButton = mouse.x >= 8 && mouse.x <= width - 8 && mouse.y >= height - 26 && mouse.y <= height - 6;
-	// Without a running bot the same button starts one on this game; with a bot it copies the log.
-	if (onButton && !IsEnabled()) {
+	const int leftWidth = (width - 24) / 2;
+	const int leftFrom = 8;
+	const int leftTo = leftFrom + leftWidth;
+	const int rightFrom = leftTo + 8;
+	const int rightTo = rightFrom + leftWidth;
+	const bool onRow = mouse.y >= height - 26 && mouse.y <= height - 6;
+	const bool onLeft = onRow && mouse.x >= leftFrom && mouse.x <= leftTo;
+	const bool onRight = onRow && mouse.x >= rightFrom && mouse.x <= rightTo;
+	// Without a running bot the left button starts one on this game; with a bot it copies the log
+	// and the right button stands the bot down.
+	if (onLeft && !IsEnabled()) {
 		StartRuntimeBot();
 		panelOpen = false;
 		return true;
 	}
-	if (onButton) {
+	if (onRight && IsEnabled()) {
+		StopRuntimeBot();
+		return true;
+	}
+	if (onLeft) {
 		const std::string text = AllEventsText();
 		if (!text.empty())
 			SDL_SetClipboardText(text.c_str());
@@ -140,9 +165,16 @@ void DrawLogPanel(const Surface &out)
 		y += lineHeight;
 	}
 	const bool copied = ticks < copyFlashTick;
-	const char *button = !IsEnabled() ? "Start bot" : (copied ? "copied 300 lines" : "Copy last 300");
-	DrawString(out, button, { { 8, height - 24 }, { textWidth, 14 } },
+	const int leftWidth = (width - 24) / 2;
+	const int leftFrom = 8;
+	const int rightFrom = leftFrom + leftWidth + 8;
+	const char *left = !IsEnabled() ? "Start bot" : (copied ? "copied 300 lines" : "Copy last 300");
+	DrawString(out, left, { { leftFrom, height - 24 }, { leftWidth, 14 } },
 	    { .flags = (copied ? UiFlags::ColorWhite : UiFlags::ColorWhitegold) | UiFlags::FontSize12, .lineHeight = lineHeight });
+	if (IsEnabled()) {
+		DrawString(out, "Stop bot", { { rightFrom, height - 24 }, { leftWidth, 14 } },
+		    { .flags = UiFlags::ColorWhitegold | UiFlags::FontSize12, .lineHeight = lineHeight });
+	}
 }
 
 } // namespace devilution::bot

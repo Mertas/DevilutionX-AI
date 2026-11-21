@@ -12,6 +12,9 @@
 namespace devilution::bot {
 
 bool IsLogPanelOpen();
+
+/** @brief Stand the bot down (the panel's Stop button) and release the hero. */
+void StopRuntimeBot();
 void ToggleLogPanel();
 void CloseLogPanel();
 

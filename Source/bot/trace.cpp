@@ -19,11 +19,14 @@ namespace devilution::bot {
 bool IsEnabled()
 {
 	static const bool enabled = std::getenv("DEVX_BOT") != nullptr;
+	if (runtimeBotStopped)
+		return false;               // the panel's Stop button holds, whatever started the bot
 	return enabled || runtimeBotActive;
 }
 
 void StartRuntimeBot()
 {
+	runtimeBotStopped = false;
 	if (runtimeBotActive)
 		return;
 	runtimeBotActive = true;
