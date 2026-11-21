@@ -423,7 +423,17 @@ void HandleLevelChange(Player *player, Point self)
  */
 bool QuestFloorErrand(Player &player, Point self)
 {
-	if (Quests[Q_LTBANNER].IsAvailable() && Quests[Q_LTBANNER]._qvar1 < 2) {
+	if (Quests[Q_LTBANNER].IsAvailable()) {
+		// The saved quest state can be ahead of a freshly generated level: _qvar1 says the wall
+		// into the sign chamber was opened in an earlier game while this world's set piece is
+		// still sealed (a new game started from the character keeps the quest variables). The
+		// stairs down sit inside that chamber, so the test is the stairs themselves: when they
+		// cannot be reached, Snotspill has to be spoken to again - the engine opens the wall on
+		// the first talk of THIS world (the monster flag starts unset).
+		static const int downMessages[] = { WM_DIABNEXTLVL };
+		Point stairsDown {};
+		const bool stairsBlocked = !FindStair(player, downMessages, 1, stairsDown) || !WalkReachable(player, stairsDown);
+		if (Quests[Q_LTBANNER]._qvar1 < 2 || stairsBlocked) {
 		const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
 		if (snotspill != nullptr && (snotspill->hitPoints >> 6) > 0) {
 			const int index = static_cast<int>(snotspill - Monsters);
@@ -443,6 +453,7 @@ bool QuestFloorErrand(Player &player, Point self)
 					return true;
 				}
 			}
+		}
 		}
 	}
 	// Gharbad the Weak: he hands over one item per conversation and only advances his script
