@@ -578,11 +578,13 @@ void RestoreNewGameHero(Player &player)
 	// the restore slot, so a "New Game" from the menu can be played with the hero the bot has
 	// been levelling: fresh world, the same character. A loaded save (level above 1) is left
 	// exactly as the engine read it.
-	static bool done = false;
-	if (done)
-		return;
-	done = true;
+	// Checked every tick, not once: play.cmd may first load the saved hero (level above 1, so
+	// nothing to do) and the player starts a New Game from the menu afterwards - latching on the
+	// first tick meant that new game never got the hero. The copy is consumed by the restore, so
+	// this fires exactly once per launch.
 	if (player.getCharacterLevel() > 1)
+		return;
+	if (!ShowServiceSave(RestoreSaveSlot))
 		return;
 	Trace("bot: new game, restoring the saved hero into it");
 	RestoreHeroFromSave(player);
