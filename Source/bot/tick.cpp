@@ -591,16 +591,21 @@ void Tick()
 			setLevelSince = ticks;
 		const bool chamberDone = !Quests[Q_SCHAMB].IsAvailable()
 		    || Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL;
-		// Leave when nothing is left to do: the quest is closed AND the room is quiet. A plain
-		// "quest done" would have walked the hero straight back out of a chamber full of monsters
-		// the moment the book was already read.
-		const bool quiet = ThreatWithin(*player, 8) < 0;
-		// A long stay is only a fallback for a chamber with nothing to do: the hero must not walk
-		// out of a room that still has monsters in it ("he kills everything" is the point).
-		const bool tired = quiet && ticks - setLevelSince > 6000;
+		// Leave only when the chamber is really done: its quest is closed AND every monster on the
+		// level is dead. ThreatWithin() was the wrong test - it ignores monsters that are not
+		// hunting beyond four tiles, so the room looked "quiet" with half of it still alive and
+		// the hero walked out after three kills. LiveMonsterCount() counts the whole level, which
+		// inside a set level is exactly this chamber.
+		const int liveMonsters = LiveMonsterCount();
+		const bool cleared = liveMonsters == 0;
+		// A very long stay is the last resort (something unreachable, a room the route search gave
+		// up on), and it says so in the trace instead of leaving silently.
+		const bool stuck = ticks - setLevelSince > 12000;
 		static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 		Point back {};
-		if (((chamberDone && quiet) || tired) && FindStair(*player, returnMessages, 2, back)) {
+		if (((chamberDone && cleared) || stuck) && FindStair(*player, returnMessages, 2, back)) {
+			if (!cleared && ticks % 300 == 0)
+				TraceFmt("bot: leaving the chamber with %d monster(s) still alive after %d ticks", liveMonsters, ticks - setLevelSince);
 			if (self.WalkingDistance(back) <= 1) {
 				const Direction dir = GetDirection(self, back);
 				if (dir != Direction::NoDirection) {
