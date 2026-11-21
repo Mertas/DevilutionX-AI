@@ -572,6 +572,22 @@ void MarkChamberVisited()
 	chamberVisited = true;
 }
 
+void RestoreNewGameHero(Player &player)
+{
+	// A brand new game starts with a level-1 hero. The launcher copies the real character into
+	// the restore slot, so a "New Game" from the menu can be played with the hero the bot has
+	// been levelling: fresh world, the same character. A loaded save (level above 1) is left
+	// exactly as the engine read it.
+	static bool done = false;
+	if (done)
+		return;
+	done = true;
+	if (player.getCharacterLevel() > 1)
+		return;
+	Trace("bot: new game, restoring the saved hero into it");
+	RestoreHeroFromSave(player);
+}
+
 bool ChamberOfBoneErrand(Player &player, Point self)
 {
 	if (!Quests[Q_SCHAMB].IsAvailable())

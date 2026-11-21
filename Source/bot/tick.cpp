@@ -142,6 +142,11 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
  */
 void Tick()
 {
+	// A new game from the menu starts with a throwaway level-1 hero; with DEVX_NEWGAME_HERO set
+	// the launcher's copy of the real character is swapped in instead, even when the bot is not
+	// started at all (this runs before the IsEnabled() gate).
+	if (MyPlayer != nullptr && !gbIsMultiplayer && std::getenv("DEVX_NEWGAME_HERO") != nullptr)
+		RestoreNewGameHero(*MyPlayer);
 	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
 	// The two direction masks are the bot's own step test and the engine's PlrDirOK() over the
 	// eight directions (S,SW,W,NW,N,NE,E,SE): when they disagree the bot orders a step the
