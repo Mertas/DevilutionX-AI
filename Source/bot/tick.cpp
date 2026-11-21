@@ -216,8 +216,10 @@ void Tick()
 	// into PM_SPELL on the first frame, so the pending action alone is not enough - a walk order
 	// issued while the animation runs cancels it, the scroll is never spent and no portal appears
 	// (the pack kept counting the scroll, and the hero walked to the stairs instead).
-	if (wantTown
-	    && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL || player->queuedSpell.spellId == SpellID::TownPortal))
+	// The queued-spell field is not a reliable "cast in progress" flag (it keeps the last spell), so
+	// the guard is the pending action, the cast animation, or a short window set when the order was
+	// given - never the spell id alone, which froze the bot for good after one cast.
+	if (wantTown && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL || ticks < portalCastUntil))
 		return;
 	// The panel info field shows what the previous tick decided, then the slate is wiped for
 	// the new decision (the player asked to see the bot's current action on screen).

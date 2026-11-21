@@ -50,6 +50,8 @@
 
 namespace devilution::bot {
 
+int portalCastUntil = 0;
+
 /**
  * @brief Is this position worth reloading after a death?
  *
@@ -158,6 +160,10 @@ void GoTown(Player &player, const char *why)
 	// or the hero starts walking the stairs and the scroll stays in the pack for ever.
 	if (currlevel >= 2 && CountPortalScrolls(player) > 0 && ticks - lastPortalTick > 90 && OpenTownPortal(player)) {
 		lastPortalTick = ticks;
+		// Protect the animation for a moment: the engine needs a few frames between ACTION_SPELL
+		// and the frame that spawns the portal, and a walk order in between cancels the cast (the
+		// scroll stays in the pack and no portal ever appears).
+		portalCastUntil = ticks + 40;
 		Trace("bot: opening a town portal");
 	}
 }

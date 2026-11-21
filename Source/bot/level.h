@@ -26,6 +26,9 @@ void HandleLevelChange(Player *player, Point self);
 
 bool OpenTownPortal(Player &player);
 
+/** @brief Ticks during which a just-ordered town-portal cast must not be interrupted. */
+extern int portalCastUntil;
+
 /** @brief Walk to Snotspill and talk to him (Ogden's sign quest gate), true when it acted. */
 bool QuestFloorErrand(Player &player, Point self);
 
