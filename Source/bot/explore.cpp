@@ -19,6 +19,7 @@
 #include "objects.h"
 #include "bot/monsters.h"
 #include "bot/objects.h"
+#include "bot/rooms.h"
 #include "bot/state.h"
 #include "player.h"
 #include "levels/trigs.h"
@@ -437,13 +438,23 @@ bool WanderStep(Player &player)
 	}
 
 	Point target { -1, -1 };
-	if (FindExplorationTarget(player, from, target)) {
+	// Rooms first: the graph knows which halls are still unwalked, so the hero crosses a floor
+	// room by room instead of hunting single unvisited tiles through the same doorway for ever.
+	const int room = NextRoomTarget(player, from, target);
+	if (room < 0 && !FindExplorationTarget(player, from, target)) {
+		// Nothing in any room and nothing unvisited: fall through to the wall follower.
+	} else {
 		exploreGoal = target;
 		exploreGoalSince = ticks;
 		exploreGoalTries = 0;
 		if (PathTo(player, target, true)) {
 			wanderDir = Direction::NoDirection;
 			return true;
+		}
+		if (room >= 0) {
+			// No route into that room from here: give it up so the next pick moves on.
+			TraceFmt("bot: room %d has no route, leaving it for later", room);
+			MarkRoomDone(room);
 		}
 	}
 

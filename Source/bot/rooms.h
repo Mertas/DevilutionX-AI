@@ -32,6 +32,21 @@ int RoomAt(Point tile);
 int RoomCount();
 const RoomInfo &Room(int index);
 
+/** @brief Tiles of the room the hero has already walked, in percent (0..100). */
+int RoomVisitedPercent(int index);
+
+/**
+ * @brief Nearest room that is still worth walking into.
+ * @return its index and a reachable tile inside it, -1 when every room is done.
+ */
+int NextRoomTarget(const Player &player, Point from, Point &target);
+
+/** @brief Give the room up (no route, or its work is finished). */
+void MarkRoomDone(int index);
+
+/** @brief Forget the "done" marks (a new level, a new game). */
+void ResetRoomDone();
+
 /** @brief Multi-line description of the graph for the diagnostics copy. */
 std::string RoomGraphSummary();
 

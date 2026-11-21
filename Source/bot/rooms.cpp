@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "bot/explore.h"
 #include "bot/trace.h"
 
 #include "levels/gendung.h"
@@ -22,6 +23,8 @@ namespace {
 constexpr int OpenThreshold = 3;
 /** @brief Smaller blobs are corridors that happened to be wide, not rooms. */
 constexpr size_t MinRoomTiles = 8;
+/** @brief A room with this much of its floor walked counts as explored. */
+constexpr int RoomDonePercent = 60;
 
 struct Graph {
 	std::vector<int16_t> roomOf;
@@ -33,6 +36,13 @@ Graph &State()
 {
 	static Graph graph;
 	return graph;
+}
+
+/** @brief Rooms the bot has given up on for this floor (no route, or already finished). */
+std::vector<uint8_t> &DoneRooms()
+{
+	static std::vector<uint8_t> done;
+	return done;
 }
 
 int Index(Point tile)
@@ -61,6 +71,7 @@ void BuildRoomGraph()
 	graph.rooms.clear();
 	graph.level = currlevel;
 	graph.roomOf.assign(static_cast<size_t>(MAXDUNX) * MAXDUNY, -1);
+	DoneRooms().assign(0, 0);
 
 	// Doors are objects on their tile, so the terrain test refuses them; they are exactly the
 	// tiles that connect two rooms and must count as floor for the walk.
@@ -229,6 +240,80 @@ void InvalidateRoomGraph()
 	graph.level = -2;
 	graph.rooms.clear();
 	graph.roomOf.clear();
+	DoneRooms().clear();
+}
+
+void MarkRoomDone(int index)
+{
+	std::vector<uint8_t> &done = DoneRooms();
+	if (index < 0 || index >= static_cast<int>(done.size()))
+		return;
+	done[static_cast<size_t>(index)] = 1;
+}
+
+void ResetRoomDone()
+{
+	DoneRooms().assign(State().rooms.size(), 0);
+}
+
+int RoomVisitedPercent(int index)
+{
+	const Graph &graph = State();
+	if (index < 0 || index >= static_cast<int>(graph.rooms.size()))
+		return 100;
+	const RoomInfo &room = graph.rooms[static_cast<size_t>(index)];
+	if (room.tiles.empty())
+		return 100;
+	int visited = 0;
+	for (const Point tile : room.tiles)
+		visited += IsVisited(tile) ? 1 : 0;
+	return visited * 100 / static_cast<int>(room.tiles.size());
+}
+
+int NextRoomTarget(const Player &player, Point from, Point &target)
+{
+	const Graph &graph = State();
+	if (graph.rooms.empty())
+		return -1;
+	std::vector<uint8_t> &done = DoneRooms();
+	if (done.size() != graph.rooms.size())
+		done.assign(graph.rooms.size(), 0);
+	int best = -1;
+	int bestDistance = 1 << 20;
+	Point bestTile { -1, -1 };
+	for (int i = 0; i < static_cast<int>(graph.rooms.size()); i++) {
+		if (done[static_cast<size_t>(i)] != 0)
+			continue;
+		if (RoomVisitedPercent(i) >= RoomDonePercent) {
+			done[static_cast<size_t>(i)] = 1;
+			continue;
+		}
+		const RoomInfo &room = graph.rooms[static_cast<size_t>(i)];
+		// Walk in at the tile of the room closest to the hero: the centre may be behind a
+		// monster or a piece of furniture, and a room is entered through its edge anyway.
+		Point entry { -1, -1 };
+		int entryDistance = 1 << 20;
+		for (const Point tile : room.tiles) {
+			if (!PosOkPlayer(player, tile))
+				continue;
+			const int distance = from.WalkingDistance(tile);
+			if (distance < entryDistance) {
+				entryDistance = distance;
+				entry = tile;
+			}
+		}
+		if (entry.x < 0)
+			continue;
+		if (entryDistance < bestDistance) {
+			bestDistance = entryDistance;
+			best = i;
+			bestTile = entry;
+		}
+	}
+	if (best < 0)
+		return -1;
+	target = bestTile;
+	return best;
 }
 
 int RoomAt(Point tile)
