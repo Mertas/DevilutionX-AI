@@ -14,6 +14,7 @@
 #include "movie.h"
 #include "options.h"
 #include "pfile.h"
+#include "player.h"
 #include "storm/storm_net.hpp"
 #include "utils/language.h"
 
@@ -113,6 +114,14 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 		    &gameData->nDifficulty);
 
 		gbLoadGame = (dlgresult == SELHERO_CONTINUE);
+		if (!gbLoadGame && dlgresult != SELHERO_PREVIOUS) {
+			// The hero-list scan (pfile_ui_set_hero_infos) unpacks every readable slot into
+			// Players[0] while building the list, so the LAST slot it read - often the newest
+			// level-1 hero - was the character a New Game actually started with, whatever the
+			// player picked. Load the selected slot here: the engine then builds a fresh world
+			// around that hero (level, stats, pack, gold) instead of a level-1 stranger.
+			pfile_read_player_from_save(gSaveNumber, Players[0]);
+		}
 	} else {
 		pSaveNumberFromOptions = gbIsHellfire ? &GetOptions().Hellfire.lastMultiplayerHero : &GetOptions().Diablo.lastMultiplayerHero;
 		gSaveNumber = **pSaveNumberFromOptions;

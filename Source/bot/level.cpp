@@ -493,66 +493,6 @@ void MarkChamberVisited()
 	chamberVisited = true;
 }
 
-void PutSavedHeroIntoNewGame(Player &player)
-{
-	// The engine's "New Game" builds a level-1 hero (CreatePlayer) and this build does not carry
-	// the character chosen in the hero list into the new world. With DEVX_NEWGAME_HERO set the
-	// hero in the selected save slot is put in its place: same character, fresh world. A slot
-	// that holds a starter hero (a brand new character) is left alone, and a loaded hero
-	// (level above 1) is never touched, so this fires once per new game.
-	if (player.getCharacterLevel() > 1)
-		return;
-	const uint32_t slot = gSaveNumber;
-	// pfile_read_player_from_save() is fatal on a missing archive: check the slot first, a fresh
-	// hero whose file is not written yet must not crash the game.
-	if (!OpenSaveArchive(slot))
-		return;
-	static Player saved {};
-	const uint32_t previousSaveNumber = gSaveNumber;
-	pfile_read_player_from_save(slot, saved);
-	gSaveNumber = previousSaveNumber;
-	if (saved.getCharacterLevel() <= 1)
-		return;
-	// The world decides where the hero stands; only the character comes from the save.
-	const Point position = player.position.tile;
-	const Point future = player.position.future;
-	const uint8_t plrlevel = player.plrlevel;
-	TraceFmt("bot: new game, putting the saved hero (level %d, %u xp) into it", saved.getCharacterLevel(), static_cast<unsigned>(saved._pExperience));
-	// Read it straight into the live player: Player is not copy-assignable.
-	gSaveNumber = slot;
-	pfile_read_player_from_save(slot, player);
-	gSaveNumber = previousSaveNumber;
-	player.position.tile = position;
-	player.position.future = future;
-	player.plrlevel = plrlevel;
-	// InitPlayer() sets walk/light/anim state for a hero on the active level; the visited-floor
-	// flags are quest progress and have to survive the call.
-	std::array<bool, NUMLEVELS> visitedLevels {};
-	std::array<bool, NUMLEVELS> visitedSetLevels {};
-	std::copy(std::begin(player._pLvlVisited), std::end(player._pLvlVisited), visitedLevels.begin());
-	std::copy(std::begin(player._pSLvlVisited), std::end(player._pSLvlVisited), visitedSetLevels.begin());
-	for (bool &visited : player._pLvlVisited)
-		visited = false;
-	for (bool &visited : player._pSLvlVisited)
-		visited = false;
-	InitPlayer(player, true);
-	std::copy(visitedLevels.begin(), visitedLevels.end(), std::begin(player._pLvlVisited));
-	std::copy(visitedSetLevels.begin(), visitedSetLevels.end(), std::begin(player._pSLvlVisited));
-	// A real player is always active: ProcessPlayers() skips an inactive hero entirely.
-	player.plractive = true;
-	player._pLvlChanging = false;
-	player.pLvlLoad = 0;
-	CalcPlrInv(player, true);
-	SetPlrAnims(player);
-	NewPlrAnim(player, player_graphic::Stand, player._pdir);
-	SetPlayerHitPoints(player, player._pMaxHP);
-	player._pMana = player._pMaxMana;
-	player._pManaBase = player._pMaxManaBase;
-	TraceFmt("bot: new game now uses level %d, hp %d/%d, gold %d", player.getCharacterLevel(), player._pHitPoints, player._pMaxHP, player._pGold);
-	if (leveltype == DTYPE_TOWN)
-		SetupTownStores();           // the shelves were built for the starter hero
-}
-
 bool ChamberOfBoneErrand(Player &player, Point self)
 {
 	if (!Quests[Q_SCHAMB].IsAvailable())

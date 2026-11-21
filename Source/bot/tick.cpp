@@ -142,10 +142,6 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
  */
 void Tick()
 {
-	// The engine's New Game builds a level-1 hero whatever was chosen in the hero list; with
-	// DEVX_NEWGAME_HERO the chosen slot's character is used instead (fresh world, same hero).
-	if (MyPlayer != nullptr && !gbIsMultiplayer && std::getenv("DEVX_NEWGAME_HERO") != nullptr)
-		PutSavedHeroIntoNewGame(*MyPlayer);
 	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
 	// The two direction masks are the bot's own step test and the engine's PlrDirOK() over the
 	// eight directions (S,SW,W,NW,N,NE,E,SE): when they disagree the bot orders a step the
