@@ -598,14 +598,33 @@ void Tick()
 		// inside a set level is exactly this chamber.
 		const int liveMonsters = LiveMonsterCount();
 		const bool cleared = liveMonsters == 0;
+		// Nothing left to collect either: every wanted item on the floor picked up, every chest,
+		// sarcophagus, book and lever used. The player asked for the chamber to be emptied, not just
+		// fought through.
+		Point lootLeft {};
+		Point objectLeft {};
+		Point objectStand {};
+		const bool lootOnFloor = FindBestLoot(*player, lootLeft, 200);
+		const bool objectsOnFloor = FindLootableObject(*player, 200, objectLeft, objectStand);
+		const bool cleaned = cleared && !lootOnFloor && !objectsOnFloor;
+		// Loot that is carried but not sold keeps the visit open: a full pack goes home first (GoTown
+		// clears chamberVisited, so the chamber is entered again afterwards to finish the job).
+		const bool junkCarried = FindJunk(*player) >= 0;
+		static int lastChamberSellTick = -100000;
+		if (cleaned && junkCarried && !wantTown && ticks - lastChamberSellTick > 3000) {
+			lastChamberSellTick = ticks;
+			TraceFmt("bot: the chamber is empty, going home to sell what was collected");
+			GoTown(*player, "chamber loot to sell");
+			return;
+		}
 		// A very long stay is the last resort (something unreachable, a room the route search gave
 		// up on), and it says so in the trace instead of leaving silently.
 		const bool stuck = ticks - setLevelSince > 12000;
 		static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 		Point back {};
-		if (((chamberDone && cleared) || stuck) && FindStair(*player, returnMessages, 2, back)) {
-			if (!cleared && ticks % 300 == 0)
-				TraceFmt("bot: leaving the chamber with %d monster(s) still alive after %d ticks", liveMonsters, ticks - setLevelSince);
+		if (((chamberDone && cleaned && !junkCarried) || stuck) && FindStair(*player, returnMessages, 2, back)) {
+			if ((!cleaned || junkCarried) && ticks % 300 == 0)
+				TraceFmt("bot: leaving the chamber after %d ticks with %d monster(s) alive, loot %d, objects %d, junk %d", ticks - setLevelSince, liveMonsters, lootOnFloor ? 1 : 0, objectsOnFloor ? 1 : 0, junkCarried ? 1 : 0);
 			if (self.WalkingDistance(back) <= 1) {
 				const Direction dir = GetDirection(self, back);
 				if (dir != Direction::NoDirection) {
