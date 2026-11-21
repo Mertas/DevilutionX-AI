@@ -49,6 +49,9 @@
 
 namespace devilution::bot {
 
+/** @brief Deaths since the current game started (a fresh game resets it). */
+static int deathsThisRun = 0;
+
 /** @brief Decide whether the pack, the wounds or the sweep earn a walk to town, and start it. */
 bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 {
@@ -836,6 +839,7 @@ void OnFirstTick(Player *player)
 		std::snprintf(line, sizeof(line), "bot: first tick, class=%d stats str=%d mag=%d dex=%d vit=%d points=%d strategy=%d epochs=%d",
 		    static_cast<int>(player->_pClass), player->_pStrength, player->_pMagic, player->_pDexterity, player->_pVitality,
 		    player->_pStatPts, currentArm, epochsScored);
+		deathsThisRun = 0;
 		Trace(line);
 		// Normal mode: keep a checkpoint from the very first tick. Without one a death in the
 		// first minute had nothing to load and the hero was patched up where he stood.
@@ -888,19 +892,22 @@ bool HandleDeath(Player *player)
 			containerIgnored = { -1, -1 };
 			airWatchBase = swingsIntoAir;
 			airWatchTick = ticks;
-			// Death: load the last checkpoint in place. A death frame never writes its own save, so
-			// the file on disk is the periodic checkpoint a little before the killing blow, with the
-			// gear still on. Reloading in place is the path that is known to work: the launcher
-			// restart (exit code 11 + a fresh StartGame) either crashed or stopped on the menu.
-			static int deathsHere = 0;
-			if (deathsHere < 3) {
-				++deathsHere;
-				TraceFmt("bot: died, loading the last save (attempt %d)", deathsHere);
-				std::fflush(nullptr);
-				gamemenu_load_game(false);
+			// Death: leave the game and let StartGame()'s own loop build the next one. It re-enters
+			// the hero dialog, which answers itself for us (RequestAutoNewGame): the saved hero, a
+			// new world, Normal difficulty - exactly the manual ESC -> New Game -> hero -> Normal
+			// sequence, only without the clicks. Three deaths in a row fall back to getting up in
+			// place, so a lethal spot cannot turn into an endless restart.
+			if (deathsThisRun < 3) {
+				++deathsThisRun;
+				Trace("bot: died, starting a new game with the same hero");
+				player->_pmode = PM_QUIT;
+				player->_pInvincible = true;
+				MyPlayerIsDead = false;
+				RequestAutoNewGame();
+				gbRunGame = false;
 				return true;
 			}
-			deathsHere = 0;
+			deathsThisRun = 0;
 			Trace("bot: died three times on the same spot, getting back up in place");
 			SetPlayerHitPoints(*player, player->_pMaxHP);
 			SetPlayerHitPoints(*player, player->_pMaxHP);

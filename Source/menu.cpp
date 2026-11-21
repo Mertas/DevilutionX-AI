@@ -6,6 +6,9 @@
 
 #include <cstdint>
 
+#include "bot/state.h"
+#include "bot/trace.h"
+
 #include "DiabloUI/diabloui.h"
 #include "DiabloUI/settingsmenu.h"
 #include "engine/demomode.h"
@@ -104,6 +107,16 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 	} else if (!gbIsMultiplayer) {
 		pSaveNumberFromOptions = gbIsHellfire ? &GetOptions().Hellfire.lastSinglePlayerHero : &GetOptions().Diablo.lastSinglePlayerHero;
 		gSaveNumber = **pSaveNumberFromOptions;
+		if (bot::ConsumeAutoNewGame()) {
+			// After a death the bot asks for exactly what a player does by hand: ESC -> New Game ->
+			// pick the same hero -> Normal. The dialogs are skipped and their answers are given
+			// here, so the engine builds a fresh world around that character.
+			pfile_read_player_from_save(gSaveNumber, Players[0]);
+			dlgresult = SELHERO_NEW_DUNGEON;
+			gameData->nDifficulty = DIFF_NORMAL;
+			gbLoadGame = false;
+			bot::Trace("bot: answering the hero dialog with the saved hero, a new world on Normal");
+		} else {
 		UiSelHeroSingDialog(
 		    pfile_ui_set_hero_infos,
 		    pfile_ui_save_create,
@@ -113,6 +126,7 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 		    &gSaveNumber,
 		    &gameData->nDifficulty);
 
+		}
 		gbLoadGame = (dlgresult == SELHERO_CONTINUE);
 		if (!gbLoadGame && dlgresult != SELHERO_PREVIOUS) {
 			// The hero-list scan (pfile_ui_set_hero_infos) unpacks every readable slot into

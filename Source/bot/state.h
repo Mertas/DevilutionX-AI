@@ -82,6 +82,10 @@ extern bool runtimeBotStopped;
 /** @brief A death asked for a fresh world with the same hero (the launcher loop restarts). */
 bool ConsumeGameRestart();
 void RequestGameRestart();
+
+/** @brief A death asked for a new game with the same hero (the hero dialog answers itself). */
+bool ConsumeAutoNewGame();
+void RequestAutoNewGame();
 /** @brief ...and it wants a real game (hero, saves, town), like DEVX_BOT=normal. */
 extern bool runtimeNormalMode;
 

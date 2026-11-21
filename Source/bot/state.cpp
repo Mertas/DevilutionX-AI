@@ -13,6 +13,7 @@ bool runtimeBotStopped = false;  // "Stop bot" clicked in game
 
 namespace {
 bool gameRestartWanted = false;
+bool autoNewGameWanted = false;
 } // namespace
 bool runtimeNormalMode = false;
 
@@ -222,6 +223,19 @@ bool ConsumeGameRestart()
 void RequestGameRestart()
 {
 	gameRestartWanted = true;
+}
+
+
+bool ConsumeAutoNewGame()
+{
+	const bool wanted = autoNewGameWanted;
+	autoNewGameWanted = false;
+	return wanted;
+}
+
+void RequestAutoNewGame()
+{
+	autoNewGameWanted = true;
 }
 
 } // namespace devilution::bot
