@@ -159,8 +159,14 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 				stand = next;
 			}
 		}
-		if (standDistance == std::numeric_limits<int>::max())
+		if (standDistance == std::numeric_limits<int>::max()) {
+			// The object is there but every neighbour is a wall, a stair or a monster: it can never be
+			// used. It used to be skipped silently, which is how a room "finished" with an unread book
+			// still in it. Say so once in a while so the reason is visible.
+			if (ticks % 600 == 0)
+				TraceFmt("bot: object at (%d,%d) (type %d) has no free tile to stand on", object.position.x, object.position.y, static_cast<int>(object._otype));
 			continue;
+		}
 		objectPos = object.position;
 		standOn = stand;
 		bestDistance = distance;
