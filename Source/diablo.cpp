@@ -3173,6 +3173,12 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 			gbSkipMenu = true;
 			gbLoadGame = true;
 		}
+		// A restart after a death (play.cmd sets this for its second launch): no menu, the hero is
+		// read from the save, and the world is rebuilt - a new game with the same character.
+		if (std::getenv("DEVX_NEWGAME_FLAG") != nullptr) {
+			gbSkipMenu = true;
+			gbLoadGame = false;
+		}
 
 		TraceStage("start: NetInit...");
 		if (!NetInit(bSinglePlayer, gbSkipMenu)) {
@@ -3364,6 +3370,9 @@ int DiabloMain(int argc, char **argv)
 			if (!bot::ConsumeGameRestart())
 				break;
 		}
+	} else if (std::getenv("DEVX_NEWGAME_FLAG") != nullptr) {
+		// The relaunch after a death: straight into a fresh world with the saved hero, no menu.
+		StartGame(true, true);
 	} else {
 		mainmenu_loop();
 	}

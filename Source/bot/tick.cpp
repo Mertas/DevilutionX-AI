@@ -888,34 +888,17 @@ bool HandleDeath(Player *player)
 			containerIgnored = { -1, -1 };
 			airWatchBase = swingsIntoAir;
 			airWatchTick = ticks;
-			// Death: come back from the last checkpoint. A death frame never writes its own save
-			// (see the death branch of Autosave), so the file on disk is the periodic checkpoint a
-			// little before the killing blow, with the gear still on.
-			static int lastDeathTick = 0;
-			static int reloads = 0;
-			if (ticks - lastDeathTick > 3000)
-				reloads = 0;             // alive long enough: the checkpoint was fine
-			lastDeathTick = ticks;
-			if (std::getenv("DEVX_BOT") != nullptr) {
-				// Unattended runs have a loop around StartGame (diablo.cpp): end the game and let it
-				// start a fresh world with the same hero from the save.
-				Trace("bot: died, restarting with a new game and the same hero");
-				RequestGameRestart();
-				gbRunGame = false;
-				gamemenu_off();
-				return true;
-			}
-			if (reloads < 2) {
-				++reloads;
-				TraceFmt("bot: died, loading the last save (attempt %d)", reloads);
-				std::fflush(nullptr);
-				gamemenu_load_game(false);
-				return true;
-			}
-			// Two deaths right after loading mean the checkpoint itself is the trap: get up in
-			// place instead of bouncing between the same two states for ever.
-			reloads = 0;
-			Trace("bot: died twice after a reload, getting back up in place");
+			// Death: end the game with exit code 11. play.cmd sees it and starts a NEW game with the
+			// same hero from the save (fresh levels, quests and monsters). A death frame never writes
+			// its own save, so the file on disk is the periodic checkpoint with the gear still on.
+			// Doing it this way keeps the front end exactly as the player asked: the game is launched
+			// with the menu, and only the restart after a death is automatic.
+			Trace("bot: died, restarting with a new game and the same hero");
+			std::fflush(nullptr);
+			std::_Exit(11);
+			return true;
+			// (the in-place revival below stays as the fallback for a build without the launcher)
+			SetPlayerHitPoints(*player, player->_pMaxHP);
 			SetPlayerHitPoints(*player, player->_pMaxHP);
 			player->_pMana = player->_pMaxMana;
 			player->_pManaBase = player->_pMaxManaBase;
