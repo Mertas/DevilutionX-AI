@@ -589,8 +589,11 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 	}
 	if (setlevel || currlevel != Quests[Q_SCHAMB]._qlevel)
 		return false;
-	if (Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL || Quests[Q_SCHAMB]._qslvl == 0)
+	if (Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL || Quests[Q_SCHAMB]._qslvl == 0)
 		return false;
+	// A chamber whose book is already read is still worth one visit: the monsters and the loot
+	// inside are as real as anywhere else. Only the "once per run" guard stays, because a second
+	// entry is what used to make the in-out ping-pong.
 	// Once per run: the engine puts the hero back next to the entrance on the way out, and a
 	// second visit only repeated the in-out ping-pong.
 	if (chamberVisited)

@@ -591,10 +591,14 @@ void Tick()
 			setLevelSince = ticks;
 		const bool chamberDone = !Quests[Q_SCHAMB].IsAvailable()
 		    || Quests[Q_SCHAMB]._qactive == QUEST_DONE || Quests[Q_SCHAMB]._qactive == QUEST_NOTAVAIL;
-		const bool tired = ticks - setLevelSince > 4000;
+		// Leave when nothing is left to do: the quest is closed AND the room is quiet. A plain
+		// "quest done" would have walked the hero straight back out of a chamber full of monsters
+		// the moment the book was already read.
+		const bool quiet = ThreatWithin(*player, 8) < 0;
+		const bool tired = ticks - setLevelSince > 2000;
 		static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 		Point back {};
-		if ((chamberDone || tired) && FindStair(*player, returnMessages, 2, back)) {
+		if (((chamberDone && quiet) || tired) && FindStair(*player, returnMessages, 2, back)) {
 			if (self.WalkingDistance(back) <= 1) {
 				const Direction dir = GetDirection(self, back);
 				if (dir != Direction::NoDirection) {
