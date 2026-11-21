@@ -204,6 +204,9 @@ extern int progressUseful;
 extern Point lastPosition;
 
 extern int swingTarget;
+/** @brief Target of the last bow order and when it was given (one order per shot). */
+extern int shootTarget;
+extern int shootTick;
 
 extern Point lastLoopPosition;
 

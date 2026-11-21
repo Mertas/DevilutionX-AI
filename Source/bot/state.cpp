@@ -116,6 +116,8 @@ int progressUseful = 0;
 Point lastPosition {};
 
 int swingTarget = -1;
+int shootTarget = -1;   // target of the last bow order
+int shootTick = 0;      // when that order was given
 
 Point lastLoopPosition {-1, -1};
 

@@ -339,8 +339,12 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// An archer fights from a distance. The old code walked her into the pack for every class:
 		// the bow was fired only from the tile next to the monster, which is the one place a
 		// ranged hero never wants to stand.
-		if (liveDistance > 1 && liveDistance <= RangedAttackRange && HasBow(*player)) {
-			if (player->_pmode == PM_ATTACK && attackedMonster == target) {
+		if (liveDistance > 1 && liveDistance <= RangedAttackRange && HasBow(*player)
+		    && LineClearMissile(self, monsterTile)) {
+			// One order per shot. The engine restarts the draw-and-loose animation whenever a second
+			// order lands mid-way, so the arrow never leaves the bow: the old code queued the same
+			// shot on every tick and the monster walked through a rain of nothing.
+			if (shootTarget == target && ticks - shootTick < 14) {
 				lastCombatTick = ticks;
 				return true;
 			}
@@ -354,6 +358,8 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			player->destParam2 = monsterTile.y;
 			attacksMade++;
 			attackedMonster = target;
+			shootTarget = target;
+			shootTick = ticks;
 			lastCombatTick = ticks;
 			TraceFmt("bot: shoots monster %d at (%d,%d) from %d tiles", target, monsterTile.x, monsterTile.y, liveDistance);
 			return true;
