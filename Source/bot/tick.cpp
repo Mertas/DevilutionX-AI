@@ -896,6 +896,15 @@ bool HandleDeath(Player *player)
 			if (ticks - lastDeathTick > 3000)
 				reloads = 0;             // alive long enough: the checkpoint was fine
 			lastDeathTick = ticks;
+			if (std::getenv("DEVX_BOT") != nullptr) {
+				// Unattended runs have a loop around StartGame (diablo.cpp): end the game and let it
+				// start a fresh world with the same hero from the save.
+				Trace("bot: died, restarting with a new game and the same hero");
+				RequestGameRestart();
+				gbRunGame = false;
+				gamemenu_off();
+				return true;
+			}
 			if (reloads < 2) {
 				++reloads;
 				TraceFmt("bot: died, loading the last save (attempt %d)", reloads);

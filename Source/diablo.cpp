@@ -24,6 +24,7 @@
 #include "automap.h"
 #include "bot.h"
 #include "bot/logpanel.h"
+#include "bot/state.h"
 #include "bot/trace.h"
 
 // DEVX_BOT_TRACE: the bot build is a GUI-subsystem binary, so the startup stages
@@ -3351,8 +3352,18 @@ int DiabloMain(int argc, char **argv)
 			}
 		}
 		// The game's own front end decides: a normal start goes through the menu, and the
-		// engine loads or starts exactly what the player picked there.
-		StartGame(!(std::getenv("DEVX_BOT") != nullptr && bot::IsNormalMode()), true);
+		// engine loads or starts exactly what the player picked there. The loop serves the
+		// unattended run: a death sets RequestGameRestart(), the game returns here, and the next
+		// StartGame() builds a fresh world with the same hero (gbLoadGame false re-creates levels,
+		// quests and monsters instead of loading them).
+		for (;;) {
+			const bool freshWorld = bot::ConsumeGameRestart();
+			gbSkipMenu = true;
+			gbLoadGame = !freshWorld;
+			StartGame(freshWorld || !(std::getenv("DEVX_BOT") != nullptr && bot::IsNormalMode()), true);
+			if (!bot::ConsumeGameRestart())
+				break;
+		}
 	} else {
 		mainmenu_loop();
 	}

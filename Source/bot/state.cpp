@@ -10,6 +10,10 @@ namespace devilution::bot {
 
 bool runtimeBotActive = false;   // "Start bot" clicked in game
 bool runtimeBotStopped = false;  // "Stop bot" clicked in game
+
+namespace {
+bool gameRestartWanted = false;
+} // namespace
 bool runtimeNormalMode = false;
 
 bool wantTown = false;
@@ -206,5 +210,18 @@ bool townStashDone = false;
 int shopRetryTick = 0;
 int healFailedTick = -1;
 int restockFailedTick = -1;
+
+
+bool ConsumeGameRestart()
+{
+	const bool wanted = gameRestartWanted;
+	gameRestartWanted = false;
+	return wanted;
+}
+
+void RequestGameRestart()
+{
+	gameRestartWanted = true;
+}
 
 } // namespace devilution::bot

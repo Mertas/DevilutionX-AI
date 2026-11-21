@@ -78,6 +78,10 @@ constexpr int UpgradeMargin = 15;
 extern bool runtimeBotActive;
 /** @brief The player pressed "Stop bot" in the panel: the bot stands down until started again. */
 extern bool runtimeBotStopped;
+
+/** @brief A death asked for a fresh world with the same hero (the launcher loop restarts). */
+bool ConsumeGameRestart();
+void RequestGameRestart();
 /** @brief ...and it wants a real game (hero, saves, town), like DEVX_BOT=normal. */
 extern bool runtimeNormalMode;
 
