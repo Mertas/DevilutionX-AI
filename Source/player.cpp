@@ -10,6 +10,7 @@
 
 #include <fmt/core.h>
 
+#include "bot/trace.h"
 #include "control.h"
 #include "controls/plrctrls.h"
 #include "cursor.h"
@@ -3411,7 +3412,11 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 	}
 
 	const bool dropGold = !gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel());
-	const bool dropItems = dropGold && deathReason == DeathReason::MonsterOrTrap;
+	// The bot puts the hero back on her feet on the death frame and saves a checkpoint right
+	// after: scattering the worn gear (vanilla behaviour) left that checkpoint - and every new
+	// game started from it - with an empty body. When the bot is playing, the equipment stays.
+	const bool botKeepsGear = &player == MyPlayer && (bot::IsEnabled() || std::getenv("DEVX_BOT") != nullptr);
+	const bool dropItems = dropGold && deathReason == DeathReason::MonsterOrTrap && !botKeepsGear;
 	const bool dropEar = dropGold && deathReason == DeathReason::Player;
 
 	player.Say(HeroSpeech::AuughUh);
