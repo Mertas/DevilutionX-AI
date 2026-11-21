@@ -567,6 +567,11 @@ bool QuestFloorErrand(Player &player, Point self)
  * SL_BONECHAMB (InitL2Triggers). Inside, the two books are operated like chests (added to the
  * lootable list) and the up-stairs lead back to floor 6.
  */
+void MarkChamberVisited()
+{
+	chamberVisited = true;
+}
+
 bool ChamberOfBoneErrand(Player &player, Point self)
 {
 	if (!Quests[Q_SCHAMB].IsAvailable())
@@ -630,6 +635,10 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 	}
 	if (PathTo(player, entry, false)) {
 		NoteOrder("quest", entry);
+		// Committed: the route ends on the entrance tile, and the engine enters on arrival.
+		// Marking it here is what stops the second visit - the previous version only marked the
+		// one-step case, so a routed entry left the flag false and the errand came back.
+		chamberVisited = true;
 		return true;
 	}
 	return false;

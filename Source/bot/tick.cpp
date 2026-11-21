@@ -573,6 +573,9 @@ void Tick()
 	// engine keeps the floor it was entered from, and there are no down stairs inside.
 	static int setLevelSince = -1;
 	if (setlevel) {
+		// Inside a set level the chamber counts as visited, whatever route got the hero here.
+		if (setlvlnum == SL_BONECHAMB)
+			MarkChamberVisited();
 		// Read the chamber first (the books are the quest), then walk out; a long stay is a
 		// fallback so a chamber with nothing to do cannot pin the hero there.
 		if (setLevelSince < 0)
