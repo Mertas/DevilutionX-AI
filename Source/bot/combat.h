@@ -12,6 +12,9 @@
 namespace devilution::bot {
 
 /** @brief Monsters still alive and hittable on this floor. */
+/** @brief How far an archer shoots before she has to move closer. */
+constexpr int RangedAttackRange = 7;
+
 int LiveMonsterCount();
 
 /** @brief Living monsters on the loaded map only (another level's monsters and the hero's golem excluded). */

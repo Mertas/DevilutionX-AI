@@ -308,6 +308,13 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	return target;
 }
 
+/** @brief True when the hero's left hand holds a bow: she fights from a distance. */
+bool HasBow(const Player &player)
+{
+	const Item &weapon = player.InvBody[INVLOC_HAND_LEFT];
+	return !weapon.isEmpty() && weapon._itype == ItemType::Bow;
+}
+
 /** @brief Swing at an adjacent monster, or walk up to a far one, guarding against empty swings. */
 bool AttackOrApproach(Player *player, Point self, int target, int targetDistance)
 {
@@ -329,6 +336,28 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// and stepped after the shadow again. Everything below uses the future tile.
 		const Point monsterTile = Monsters[target].position.future;
 		const int liveDistance = self.WalkingDistance(monsterTile);
+		// An archer fights from a distance. The old code walked her into the pack for every class:
+		// the bow was fired only from the tile next to the monster, which is the one place a
+		// ranged hero never wants to stand.
+		if (liveDistance > 1 && liveDistance <= RangedAttackRange && HasBow(*player)) {
+			if (player->_pmode == PM_ATTACK && attackedMonster == target) {
+				lastCombatTick = ticks;
+				return true;
+			}
+			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+			if (player->position.future != player->position.tile)
+				player->Stop();
+			SetOrderDetail(Monsters[target].name());
+			NoteOrder("shoot", monsterTile);
+			player->destAction = ACTION_ATTACK;
+			player->destParam1 = monsterTile.x;
+			player->destParam2 = monsterTile.y;
+			attacksMade++;
+			attackedMonster = target;
+			lastCombatTick = ticks;
+			TraceFmt("bot: shoots monster %d at (%d,%d) from %d tiles", target, monsterTile.x, monsterTile.y, liveDistance);
+			return true;
+		}
 		if (liveDistance <= 1) {
 			if (!CanMeleeAttack(*player, monsterTile) && !CanMeleeAttack(*player, Monsters[target].position.tile)) {
 				// A wall or a corner sits between the two tiles: the blow would land on the
