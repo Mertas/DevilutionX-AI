@@ -402,7 +402,11 @@ bool WanderStep(Player &player)
 			int doorIndex = -1;
 			if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex))
 				return true;
-		} else if (PathTo(player, standOn, false)) {
+		} else if (PathTo(player, standOn, false) || PathTo(player, standOn, true)) {
+			// The second try ignores the blocked map: the tiles around a door are the ones the
+			// watchdogs write off most often (a refused step, a corner), and once they are marked
+			// the route to the door fails while the way is open - "cannot reach the door round the
+			// corner", with the hero wandering beside it. A* still rejects real walls.
 			TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
 			wanderDir = Direction::NoDirection;
 			return true;
