@@ -602,7 +602,7 @@ void Tick()
 		// hunting beyond four tiles, so the room looked "quiet" with half of it still alive and
 		// the hero walked out after three kills. LiveMonsterCount() counts the whole level, which
 		// inside a set level is exactly this chamber.
-		const int liveMonsters = LiveMonsterCount();
+		const int liveMonsters = LiveLevelMonsterCount();
 		const bool cleared = liveMonsters == 0;
 		// Nothing left to collect either: every wanted item on the floor picked up, every chest,
 		// sarcophagus, book and lever used. The player asked for the chamber to be emptied, not just

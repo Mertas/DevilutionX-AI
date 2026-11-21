@@ -395,7 +395,7 @@ std::string DiagnosticsReport()
 			closedDoors++;
 	}
 	add("objects: lootable=%d closedDoors=%d dead=%d items=%d", lootable, closedDoors, DeadObjectCount(), ActiveItemCount);
-	add("monsters: alive=%d near8=%d near30=%d", LiveMonsterCount(), NearbyMonsters(*MyPlayer, 8), NearbyMonsters(*MyPlayer, 30));
+	add("monsters: alive=%d onLevel=%d near8=%d near30=%d", LiveMonsterCount(), LiveLevelMonsterCount(), NearbyMonsters(*MyPlayer, 8), NearbyMonsters(*MyPlayer, 30));
 	add("input: mouse=(%d,%d) curs=(%d,%d) pcurs=%d pcursmonst=%d pcursitem=%d invflag=%d",
 	    MousePosition.x, MousePosition.y, cursPosition.x, cursPosition.y, pcurs, pcursmonst, pcursitem, invflag ? 1 : 0);
 	add("=== end diagnostics ===");

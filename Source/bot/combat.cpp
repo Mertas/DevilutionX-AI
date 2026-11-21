@@ -19,6 +19,8 @@
 
 #include "bot/objects.h"
 
+#include "levels/gendung.h"
+
 #include "bot/doors.h"
 
 #include "bot/monsters.h"
@@ -41,6 +43,36 @@ int LiveMonsterCount()
 		// The hero's own golem is not something to kill: counting it kept the Chamber of Bone from
 		// ever looking cleared ("4 alive, 0 near") and the bot waited out the long timeout there.
 		if ((monster.flags & MFLAG_GOLEM) != 0)
+			continue;
+		count++;
+	}
+	return count;
+}
+
+/**
+ * @brief Living monsters that stand on the loaded map (the hero's own golem excluded).
+ *
+ * LiveMonsterCount() counts the whole monster array, and after a level change the monsters of the
+ * floor left behind stay active in it: in a side area that made "no monsters left" impossible, so
+ * the Chamber of Bone was never considered cleared. dMonster holds the monster that occupies a
+ * tile (index + 1, negated while it walks), which is exactly "on this map".
+ */
+int LiveLevelMonsterCount()
+{
+	int count = 0;
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		if ((monster.flags & MFLAG_GOLEM) != 0)
+			continue;
+		const auto occupied = [i](Point at) {
+			if (at.x < 0 || at.x >= MAXDUNX || at.y < 0 || at.y >= MAXDUNY)
+				return false;
+			const int value = dMonster[at.x][at.y];
+			return value == i + 1 || value == -(i + 1);
+		};
+		if (!occupied(monster.position.tile) && !occupied(monster.position.future))
 			continue;
 		count++;
 	}
