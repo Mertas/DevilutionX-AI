@@ -438,6 +438,18 @@ bool QuestFloorErrand(Player &player, Point self)
 		if (snotspill != nullptr && (snotspill->hitPoints >> 6) > 0) {
 			const int index = static_cast<int>(snotspill - Monsters);
 			if (activeMonsterFlag[index]) {
+				// The save's quest state can be ahead of this world: _qvar1 = 2 says the wall was
+				// opened in an older game, and the engine then gives Snotspill the "give me the
+				// sign" line - the wall-opening code only runs for his FIRST line, so the fresh
+				// level's set piece stayed sealed for ever. Put him back on that first line.
+				static int repairedLevel = -1;
+				if (Quests[Q_LTBANNER]._qvar1 >= 2 && snotspill->talkMsg != TEXT_BANNER10 && repairedLevel != currlevel) {
+					repairedLevel = currlevel;
+					Quests[Q_LTBANNER]._qvar1 = 1;
+					Monsters[index].talkMsg = TEXT_BANNER10;
+					Monsters[index].flags &= ~MFLAG_QUEST_COMPLETE;
+					Trace("bot: the sign quest is ahead of this world, restarting Snotspill's first talk");
+				}
 				const Point tile = snotspill->position.tile;
 				if (self.WalkingDistance(tile) <= 1) {
 					// One pending order at a time: re-issuing ACTION_ATTACKMON on every tick cleared
