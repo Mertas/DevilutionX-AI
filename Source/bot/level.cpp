@@ -504,6 +504,48 @@ bool QuestFloorErrand(Player &player, Point self)
 		}
 		}
 	}
+
+	// Zhar the Mad (Q_ZHAR, the library on floor 8): the first talk makes him hand over a spell
+	// book (TalktoMonster calls CreateTypeItem next to him and sets _qvar1 = ITEM_SPAWNED); the
+	// book is ordinary loot for the sweep. He turns hostile straight after, and the combat code
+	// finishes him. Attempts are capped per floor, like Snotspill, so a blocked library cannot
+	// turn into a talk loop.
+	if (Quests[Q_ZHAR].IsAvailable() && Quests[Q_ZHAR]._qvar1 != QS_ZHAR_ITEM_SPAWNED) {
+		static int zharLevel = -1;
+		static int zharAttempts = 0;
+		if (zharLevel != currlevel) {
+			zharLevel = currlevel;
+			zharAttempts = 0;
+		}
+		if (zharAttempts < 6) {
+			const Monster *zhar = FindUniqueMonster(UniqueMonsterType::Zhar);
+			if (zhar != nullptr && (zhar->hitPoints >> 6) > 0) {
+				const int index = static_cast<int>(zhar - Monsters);
+				if (activeMonsterFlag[index]) {
+					const Point tile = zhar->position.tile;
+					if (self.WalkingDistance(tile) <= 1) {
+						if (player.destAction == ACTION_ATTACKMON && player.destParam1 == index)
+							return true;             // the talk order is already pending
+						if (!IsBusy(player)) {
+							std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+							player.destAction = ACTION_ATTACKMON;
+							player.destParam1 = index;
+							player.destParam2 = 0;
+							NoteOrder("talk", tile);
+							++zharAttempts;
+							TraceFmt("bot: asking Zhar the Mad for a book (attempt %d)", zharAttempts);
+						}
+						return true;
+					}
+					if (PathTo(player, tile, true)) {
+						NoteOrder("quest", tile);
+						return true;
+					}
+				}
+			}
+		}
+	}
+
 	// Halls of the Blind (Q_BLIND): the book on the pedestal starts the quest (OperateBookLever
 	// sets _qvar1 = 1) and the Optic Amulet in the same set piece ends it on pickup. The sweep
 	// would find the book eventually; walking to it first means the quest is started before the
