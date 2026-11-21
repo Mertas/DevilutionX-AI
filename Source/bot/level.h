@@ -29,6 +29,9 @@ bool OpenTownPortal(Player &player);
 /** @brief Walk to Snotspill and talk to him (Ogden's sign quest gate), true when it acted. */
 bool QuestFloorErrand(Player &player, Point self);
 
+/** @brief Put the hero of the selected save slot into a brand new game (DEVX_NEWGAME_HERO). */
+void PutSavedHeroIntoNewGame(Player &player);
+
 /** @brief Remember that the Chamber of Bone has been visited (no second entry this run). */
 void MarkChamberVisited();
 
