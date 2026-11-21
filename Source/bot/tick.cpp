@@ -209,6 +209,11 @@ void Tick()
 		manualControl = false;
 		Trace("bot: auto-play switched on, taking the hero back");
 	}
+	// A town portal has just been ordered: let the cast play out. Combat and sweep orders used to
+	// overwrite ACTION_SPELL on the next tick, so the scroll was never spent, no portal appeared and
+	// the hero walked to the stairs instead - the pack still counted the scroll afterwards.
+	if (wantTown && player->destAction == ACTION_SPELL && player->queuedSpell.spellId == SpellID::TownPortal)
+		return;
 	// The panel info field shows what the previous tick decided, then the slate is wiped for
 	// the new decision (the player asked to see the bot's current action on screen).
 	UpdateStatusText();

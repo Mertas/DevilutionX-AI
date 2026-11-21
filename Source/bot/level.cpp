@@ -154,7 +154,9 @@ void GoTown(Player &player, const char *why)
 	// below walks her into it (the portal's trigger counts as a way up), so a failed cast
 	// simply falls back to the climb.
 	static int lastPortalTick = -100000;
-	if (currlevel >= 2 && ticks - lastPortalTick > 600 && OpenTownPortal(player)) {
+	// Short cooldown: a cancelled cast (a monster interrupted the animation) has to be retried soon,
+	// or the hero starts walking the stairs and the scroll stays in the pack for ever.
+	if (currlevel >= 2 && CountPortalScrolls(player) > 0 && ticks - lastPortalTick > 90 && OpenTownPortal(player)) {
 		lastPortalTick = ticks;
 		Trace("bot: opening a town portal");
 	}
