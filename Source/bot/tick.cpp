@@ -856,7 +856,24 @@ bool HandleDeath(Player *player)
 			containerIgnored = { -1, -1 };
 			airWatchBase = swingsIntoAir;
 			airWatchTick = ticks;
-			Autosave(true);
+			// The engine scatters the worn gear around the corpse before this tick (StartPlayerKill
+			// runs on the killing blow). Pick it straight back up and put it on, or the hero walks on
+			// naked and the next checkpoint saves an empty body - which is exactly what made a
+			// "new game with this character" start with nothing.
+			for (int i = 0; i < ActiveItemCount; i++) {
+				const int ii = ActiveItems[i];
+				Item &item = Items[ii];
+				if (item.isEmpty() || !WantsLootItem(*player, item))
+					continue;
+				if (item.position.WalkingDistance(player->position.tile) > 2)
+					continue;
+				if (!CanFitItemInInventory(*player, item))
+					continue;
+				AutoGetItem(*player, &item, ii);
+			}
+			WearBestGear(*player);
+			// No checkpoint here: a save written on the death frame is the one state that must not
+			// overwrite a good save. The periodic checkpoint takes the next safe one.
 			return true;
 		}
 		// Endless mode: instead of a single-player game over, put the hero back on their
