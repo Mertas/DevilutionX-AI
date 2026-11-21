@@ -177,6 +177,14 @@ void Tick()
 
 	if (!IsEnabled())
 		return;
+	// A death has to be handled BEFORE the pause guard: the engine opens its own death menu on the
+	// same frame (MyPlayerIsDead, gamemenu_on), the guard below then returns for ever and the bot
+	// simply stayed dead - "the bot just died and nothing happened". HandleDeath() closes that menu
+	// itself (gamemenu_load_game() calls gamemenu_off()) and reloads the last save.
+	if (MyPlayer != nullptr && (MyPlayerIsDead || MyPlayer->_pmode == PM_DEATH)) {
+		if (HandleDeath(MyPlayer))
+			return;
+	}
 	// A paused game runs no world ticks: the hero cannot move, no monster moves and no action
 	// is consumed. The bot used to keep thinking through the pause anyway, so the movement
 	// watchdogs counted the pause as "no progress" and covered the map with blocked tiles - a
@@ -843,7 +851,9 @@ void OnFirstTick(Player *player)
 /** @brief React on the death frame: reload the checkpoint, or hand the new game to the launcher. */
 bool HandleDeath(Player *player)
 {
-	if (player->_pmode == PM_DEATH) {
+	// MyPlayerIsDead alone also counts: the engine sets it (and opens the death menu) on the frame
+	// the hero dies, and the animation mode may already have moved on.
+	if (player->_pmode == PM_DEATH || MyPlayerIsDead) {
 		deaths++;
 		if (NormalMode()) {
 			// Normal mode: a death means load the save. DoDeath must never reach
