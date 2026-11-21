@@ -888,16 +888,20 @@ bool HandleDeath(Player *player)
 			containerIgnored = { -1, -1 };
 			airWatchBase = swingsIntoAir;
 			airWatchTick = ticks;
-			// Death: end the game with exit code 11. play.cmd sees it and starts a NEW game with the
-			// same hero from the save (fresh levels, quests and monsters). A death frame never writes
-			// its own save, so the file on disk is the periodic checkpoint with the gear still on.
-			// Doing it this way keeps the front end exactly as the player asked: the game is launched
-			// with the menu, and only the restart after a death is automatic.
-			Trace("bot: died, restarting with a new game and the same hero");
-			std::fflush(nullptr);
-			std::_Exit(11);
-			return true;
-			// (the in-place revival below stays as the fallback for a build without the launcher)
+			// Death: load the last checkpoint in place. A death frame never writes its own save, so
+			// the file on disk is the periodic checkpoint a little before the killing blow, with the
+			// gear still on. Reloading in place is the path that is known to work: the launcher
+			// restart (exit code 11 + a fresh StartGame) either crashed or stopped on the menu.
+			static int deathsHere = 0;
+			if (deathsHere < 3) {
+				++deathsHere;
+				TraceFmt("bot: died, loading the last save (attempt %d)", deathsHere);
+				std::fflush(nullptr);
+				gamemenu_load_game(false);
+				return true;
+			}
+			deathsHere = 0;
+			Trace("bot: died three times on the same spot, getting back up in place");
 			SetPlayerHitPoints(*player, player->_pMaxHP);
 			SetPlayerHitPoints(*player, player->_pMaxHP);
 			player->_pMana = player->_pMaxMana;
