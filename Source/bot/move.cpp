@@ -245,6 +245,13 @@ bool IsLevelTrigger(Point position)
 {
 	if (IsTownPortalTile(position))
 		return true;
+	// The Chamber of Bone entrance is not in the game's trigger list: the engine enters the set
+	// level when the hero *stands* on Quests[Q_SCHAMB].position. Without this the sweep walked
+	// across it by accident, the bot entered the chamber, was told to leave again and re-entered
+	// - the "walks in a little, comes back" loop. The quest errand steps onto it deliberately.
+	if (!setlevel && Quests[Q_SCHAMB]._qactive != QUEST_NOTAVAIL && Quests[Q_SCHAMB]._qslvl != 0
+	    && currlevel == Quests[Q_SCHAMB]._qlevel && position == Quests[Q_SCHAMB].position)
+		return true;
 	for (int i = 0; i < numtrigs; i++) {
 		if (trigs[i].position != position)
 			continue;
