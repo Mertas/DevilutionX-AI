@@ -440,6 +440,13 @@ bool QuestFloorErrand(Player &player, Point self)
 			if (activeMonsterFlag[index]) {
 				const Point tile = snotspill->position.tile;
 				if (self.WalkingDistance(tile) <= 1) {
+					// One pending order at a time: re-issuing ACTION_ATTACKMON on every tick cleared
+					// the walkpath under the engine's feet and the talk never ran (the trace was
+					// nothing but "asking Snotspill" lines). Let the ordered action play out.
+					if (player.destAction == ACTION_ATTACKMON && player.destParam1 == index)
+						return true;
+					if (IsBusy(player))
+						return true;
 					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
 					player.destAction = ACTION_ATTACKMON;
 					player.destParam1 = index;

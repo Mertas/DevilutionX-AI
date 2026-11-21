@@ -567,6 +567,14 @@ void Tick()
 			return;
 	}
 
+	// Quest talk first: Snotspill is an ordinary monster to ChooseTarget(), so the combat order
+	// (ACTION_ATTACK, aimed at a tile) beat the errand's ACTION_ATTACKMON to the engine on every
+	// other tick and the hero simply attacked him - the sign quest never advanced and the stairs
+	// down behind the sealed wall stayed unreachable. The errand only acts while the quest needs
+	// the talk, otherwise this is a no-op.
+	if (QuestFloorErrand(*player, self))
+		return;
+
 	if (AttackOrApproach(player, self, target, targetDistance))
 		return;
 
@@ -604,10 +612,6 @@ void Tick()
 		setLevelSince = -1;
 	}
 
-	// Quest work on the floor outranks the sweep: Ogden's sign chamber only opens once
-	// Snotspill has been spoken to, and the level's way down is inside that set piece.
-	if (QuestFloorErrand(*player, self))
-		return;
 	// The Chamber of Bone: once per run the errand walks the hero onto the entrance tile and in;
 	// the set-level block above reads the books and brings him out, and from then on the tile is
 	// blocked for the rest of the run (HandleLevelChange), so the in-out ping-pong cannot start.
