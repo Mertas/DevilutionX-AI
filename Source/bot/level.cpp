@@ -660,6 +660,11 @@ bool ChamberVisited()
 	return chamberVisited;
 }
 
+void ResetChamberVisited()
+{
+	chamberVisited = false;
+}
+
 void MarkChamberVisited()
 {
 	chamberVisited = true;

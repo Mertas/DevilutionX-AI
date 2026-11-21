@@ -840,6 +840,18 @@ void OnFirstTick(Player *player)
 		    static_cast<int>(player->_pClass), player->_pStrength, player->_pMagic, player->_pDexterity, player->_pVitality,
 		    player->_pStatPts, currentArm, epochsScored);
 		deathsThisRun = 0;
+		// A newly built game (the restart after a death) starts with a clean slate: the previous
+		// run's floor, town trip and pending order mean nothing here. Without this the hero stood
+		// on the town spawn with wantTown=1 from the frame she died on and no order was issued.
+		wantTown = false;
+		wantDescend = false;
+		lastOrderWhy = "start";
+		townReason = "";
+		ResetChamberVisited();
+		grindFloor = 0;
+		wentToTown = false;
+		ResetTownTasks();
+		Trace("bot: new game, bot state cleared");
 		Trace(line);
 		// Normal mode: keep a checkpoint from the very first tick. Without one a death in the
 		// first minute had nothing to load and the hero was patched up where he stood.

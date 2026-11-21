@@ -35,6 +35,9 @@ bool QuestFloorErrand(Player &player, Point self);
 /** @brief True when the Chamber of Bone has already been entered in this run. */
 bool ChamberVisited();
 
+/** @brief Forget the chamber visit (a brand-new game starts from scratch). */
+void ResetChamberVisited();
+
 /** @brief Remember that the Chamber of Bone has been visited (no second entry this run). */
 void MarkChamberVisited();
 
