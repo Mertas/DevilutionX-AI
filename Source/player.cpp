@@ -3406,6 +3406,8 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 	if (player._pHitPoints <= 0 && player._pmode == PM_DEATH) {
 		return;
 	}
+	if (&player == MyPlayer && bot::IsEnabled())
+		bot::Trace("bot: engine death frame (StartPlayerKill)");
 
 	if (&player == MyPlayer) {
 		NetSendCmdParam1(true, CMD_PLRDEAD, static_cast<uint16_t>(deathReason));

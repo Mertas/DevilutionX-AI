@@ -222,7 +222,9 @@ void Tick()
 	// same frame (MyPlayerIsDead, gamemenu_on), the guard below then returns for ever and the bot
 	// simply stayed dead - "the bot just died and nothing happened". HandleDeath() closes that menu
 	// itself (gamemenu_load_game() calls gamemenu_off()) and reloads the last save.
-	if (MyPlayer != nullptr && (MyPlayerIsDead || MyPlayer->_pmode == PM_DEATH)) {
+	// Zero hit points count as death too: the engine clears MyPlayerIsDead and PM_DEATH when it
+	// shows its own death menu, and then nothing of ours ran any more while the menu sat on screen.
+	if (MyPlayer != nullptr && (MyPlayerIsDead || MyPlayer->_pmode == PM_DEATH || MyPlayer->_pHitPoints <= 0)) {
 		if (HandleDeath(MyPlayer))
 			return;
 	}
