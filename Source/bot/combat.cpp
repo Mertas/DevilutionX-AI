@@ -22,6 +22,7 @@
 #include "levels/gendung.h"
 
 #include "bot/doors.h"
+#include "bot/rooms.h"
 
 #include "bot/monsters.h"
 #include "bot/move.h"
@@ -242,6 +243,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	if (errandPending)
 		reach = std::min(reach, 6);
 	targetDistance = (target >= 0) ? 1 : reach + 1;
+	const int selfRoom = RoomAt(self);
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
@@ -265,7 +267,12 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 			continue;
 		if (IsMonsterUnhittable(i))
 			continue;                   // its blows never land: do not fight it at all
-		const int distance = self.WalkingDistance(position);
+		// The room the hero stands in comes first: chasing a monster into another room while one
+		// is still standing here is exactly the cross-floor ping-pong the player keeps seeing. A
+		// monster elsewhere only wins when nothing is left in this room.
+		int distance = self.WalkingDistance(position);
+		if (selfRoom >= 0 && RoomAt(position) != selfRoom)
+			distance += SameRoomPenalty;
 		// Adjacent behind a wall is not an attackable target: the blow would land on the wall
 		// and the player sees no monster there at all. Only skip the "through the wall" cases;
 		// a real adjacent monster still gets fought.

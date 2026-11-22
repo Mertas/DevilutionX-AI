@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "bot/combat.h"
 #include "bot/explore.h"
 #include "bot/loot.h"
+#include "bot/rooms.h"
 #include "bot/move.h"
 #include "bot/nav.h"
 #include "bot/state.h"
@@ -99,6 +101,7 @@ bool PickUpNearby(Player &player, int reach)
 	if (ticks < pickupNoRoomUntil)
 		return false;
 	const Point self = player.position.tile;
+	const int selfRoom = RoomAt(self);
 	int best = -1;
 	// A dungeon room is 8-12 tiles across, so a 7-tile reach left most loot behind: the
 	// hero walked past gold and went to town instead of buying a scroll with it.
@@ -119,7 +122,11 @@ bool PickUpNearby(Player &player, int reach)
 			MarkBlocked(item.position);
 			continue;
 		}
-		const int distance = std::abs(item.position.x - self.x) + std::abs(item.position.y - self.y);
+		// The hero's own room first, for the same reason as the combat target: a coin in the next
+		// room is not worth crossing a fight for, and chasing it produced the loot ping-pong.
+		int distance = std::abs(item.position.x - self.x) + std::abs(item.position.y - self.y);
+		if (selfRoom >= 0 && RoomAt(item.position) != selfRoom)
+			distance += SameRoomPenalty;
 		if (distance < bestDistance) {
 			bestDistance = distance;
 			best = ii;

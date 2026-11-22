@@ -15,6 +15,14 @@ namespace devilution::bot {
 /** @brief How far an archer shoots before she has to move closer. */
 constexpr int RangedAttackRange = 7;
 
+/**
+ * @brief Distance penalty for a target in another room.
+ *
+ * Large enough that any monster in the hero's own room wins, small enough that an empty room
+ * still lets the bot go after the next one.
+ */
+constexpr int SameRoomPenalty = 40;
+
 int LiveMonsterCount();
 
 /** @brief Living monsters on the loaded map only (another level's monsters and the hero's golem excluded). */
