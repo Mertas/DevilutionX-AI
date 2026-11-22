@@ -10,6 +10,7 @@
 
 #include <fmt/core.h>
 
+#include "bot/state.h"
 #include "bot/trace.h"
 #include "control.h"
 #include "controls/plrctrls.h"
@@ -3406,8 +3407,18 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 	if (player._pHitPoints <= 0 && player._pmode == PM_DEATH) {
 		return;
 	}
-	if (&player == MyPlayer && bot::IsEnabled())
-		bot::Trace("bot: engine death frame (StartPlayerKill)");
+	if (&player == MyPlayer && bot::IsEnabled()) {
+		// This is the only place that runs on a death: the engine opens its death menu right after,
+		// the game is paused from then on and bot::Tick() is not called at all, so every restart
+		// attempt from the tick was a no-op ("died, menu open, nothing happened"). Ask for the new
+		// game here instead: the loop in StartGame rebuilds the world and the hero dialog answers
+		// itself with the saved character (Normal, in town).
+		bot::Trace("bot: engine death frame - asking for a new game with the saved hero");
+		bot::RequestAutoNewGame();
+		gbRunGameResult = true;
+		gamemenu_new_game();
+		return;
+	}
 
 	if (&player == MyPlayer) {
 		NetSendCmdParam1(true, CMD_PLRDEAD, static_cast<uint16_t>(deathReason));
