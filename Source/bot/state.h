@@ -61,6 +61,9 @@ constexpr int PickupCommitTicks = 90;
  */
 constexpr int MissionTicks = 900;
 
+/** @brief Ticks after a fight during which the floor sweep issues no object or loot orders. */
+constexpr int CombatSweepHoldTicks = 45;
+
 /** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
 constexpr int SweepFocusTicks = 150;
 

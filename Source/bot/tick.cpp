@@ -780,6 +780,14 @@ void Tick()
 		static int workKind = 0;        // 0 none, 1 loot, 2 furniture
 		static int workUntil = 0;       // the chosen kind is kept until this tick
 		int choose = 0;
+		// While the hero has been fighting in the last moments, the sweep keeps its hands off: an
+		// object order issued on a tick the fight happened to skip replaced the chase order and the
+		// hero alternated between "act object" and "act chase-raw" for hundreds of ticks without
+		// moving. The sweep resumes when the fight has been quiet for a moment.
+		if (ticks - lastCombatTick < CombatSweepHoldTicks) {
+			choose = 0;
+			lootDistance = 1 << 20;
+		}
 		const bool lootOffered = lootDistance < (1 << 20);
 		const bool furnitureOffered = furnitureDistance < (1 << 20);
 		// The chosen kind is held for SweepFocusTicks even if the other one is a little closer:
