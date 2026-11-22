@@ -263,7 +263,12 @@ int WornValueFor(const Player &player, const Item &candidate)
 	if (loc == NUM_INVLOC)
 		return -1;
 	const Item &worn = player.InvBody[loc];
-	return worn.isEmpty() ? 0 : worn._iIvalue;
+	if (worn.isEmpty())
+		return 0;
+	// _iIvalue is only filled in for identified magic items: an unidentified worn piece reported 0,
+	// and "a spare is junk when it does not beat the worn value" then never fired - a 350-gold sword
+	// was carried as if it were treasure and the smith was offered nothing ("sold 0" twice).
+	return worn._iIvalue > 0 ? worn._iIvalue : worn._ivalue;
 }
 
 /** @brief Scrolls of town portal in the pack or on the belt. */
