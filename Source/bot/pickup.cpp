@@ -176,6 +176,12 @@ bool PickUpNearby(Player &player, int reach)
 
 	if (bestDistance <= 1) {
 		const Point at = Items[best].position;
+		// Why a pile underfoot is not taken is not visible from the outside: the panel says "picking
+		// up", the hero stands on the gold and nothing happens. One line per attempt names the item,
+		// the tile, the pack test and whether the engine refused it.
+		TraceFmt("bot: pickup attempt item=%d type=%d gold=%d at=(%d,%d) self=(%d,%d) cells=%d fits=%d",
+		    best, static_cast<int>(Items[best]._itype), Items[best]._itype == ItemType::Gold ? 1 : 0,
+		    at.x, at.y, self.x, self.y, FreeInventoryCells(player), CanFitItemInInventory(player, Items[best]) ? 1 : 0);
 		const int type = static_cast<int>(Items[best]._itype);
 		const bool gold = Items[best]._itype == ItemType::Gold;
 		// Everything but a potion or a scroll has to fit the pack grid as one block. With a
