@@ -3376,8 +3376,15 @@ int DiabloMain(int argc, char **argv)
 				break;
 		}
 	} else if (std::getenv("DEVX_NEWGAME_FLAG") != nullptr) {
-		// The relaunch after a death: straight back into the saved game, no menu. A fresh world with
-		// the same hero crashed the engine before the first frame (see the note in StartGame).
+		// The relaunch after a death: straight back into the saved game, no menu. The character has
+		// to be put into Players[0] first: with gbSkipMenu the engine does not read it from the save
+		// on its own and started a level-1 stranger instead ("new game with a level-1 bot" after a
+		// death, twice reported). Reading it here is what the hero-select screen would have done.
+		const uint32_t hero = *GetOptions().Diablo.lastSinglePlayerHero;
+		gSaveNumber = hero < MAX_CHARACTERS ? hero : 0;
+		pfile_read_player_from_save(gSaveNumber, Players[0]);
+		gbSkipMenu = true;
+		gbLoadGame = true;
 		StartGame(false, true);
 	} else {
 		mainmenu_loop();
