@@ -8,6 +8,8 @@
 #include <algorithm>
 
 #include "bot/combat.h"
+#include <cstring>
+
 #include "bot/doors.h"
 #include "bot/explore.h"
 #include "bot/explore.h"
@@ -280,6 +282,27 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 				TraceFmt("bot: no step for %d ticks, cleared the blocked map and stepped out of (%d,%d)", ticks - frozenSince, self.x, self.y);
 			}
 			frozenSince = ticks;
+		}
+	}
+	// A quest errand that never gets closer is a trap for the whole floor: the trace was "act quest at
+	// (39,86)" ordered for thousands of ticks while the hero paced between (66,53) and (66,54) and the
+	// breakout re-ran the same errand every time. Write the tile off for a while once the distance stops
+	// improving, so the sweep does something else and the floor can be finished.
+	if (std::strcmp(orderKind, "quest") == 0 && orderAt.x >= 0) {
+		static Point questTarget { -1, -1 };
+		static int questBestDistance = 1 << 20;
+		static int questSince = 0;
+		const int questDistance = self.WalkingDistance(orderAt);
+		if (questTarget != orderAt || questDistance < questBestDistance) {
+			questTarget = orderAt;
+			questBestDistance = questDistance;
+			questSince = ticks;
+		} else if (ticks - questSince > 1200) {
+			TraceFmt("bot: the quest errand to (%d,%d) is not getting closer from (%d,%d), leaving it for now", orderAt.x, orderAt.y, self.x, self.y);
+			MarkBlockedFor(orderAt, 6000);
+			questTarget = { -1, -1 };
+			questBestDistance = 1 << 20;
+			questSince = ticks;
 		}
 	}
 	// Nothing attacked for a long while while a monster stands in reach: fight it.
