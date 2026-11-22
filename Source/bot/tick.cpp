@@ -347,6 +347,9 @@ void Tick()
 	}
 	// A pending walk to the stairs is serviced before any clearing logic: otherwise the
 	// order would sit unnoticed while the bot keeps fighting or saving.
+	if (wantTown && ticks % 20 == 0)
+		TraceFmt("bot: pipeline at the stair errand (wantTown=%d wantDescend=%d destAction=%d pmode=%d)", wantTown ? 1 : 0, wantDescend ? 1 : 0,
+		    static_cast<int>(player->destAction), static_cast<int>(player->_pmode));
 	if (!rushLocalWork && StairErrand(*player)) {
 		NoteOrder("stairs");
 		return;

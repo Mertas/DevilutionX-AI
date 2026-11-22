@@ -509,6 +509,10 @@ bool StairErrand(Player &player)
 	// never planned from that tile.
 	const int stairDx = std::abs(static_cast<int>(player.position.tile.x) - static_cast<int>(stair.x));
 	const int stairDy = std::abs(static_cast<int>(player.position.tile.y) - static_cast<int>(stair.y));
+	if (toTown && ticks % 20 == 0)
+		TraceFmt("bot: stair errand: portal=(%d,%d) hero=(%d,%d) walking=%d threat=%d busy=%d", stair.x, stair.y,
+		    player.position.tile.x, player.position.tile.y, player.position.tile.WalkingDistance(stair), meleeThreat,
+		    IsBusy(player) ? 1 : 0);
 	if (stairDx <= 1 && stairDy <= 1 && !IsBusy(player)) {
 		const Direction dir = GetDirection(player.position.tile, stair);
 		const bool walkable = PosOkPlayer(player, stair);
