@@ -333,10 +333,11 @@ bool OperateNearbyObject(Player &player)
 			// was pushed away) from both the sweep and the "chamber is empty" test, which is how the
 			// chamber ended up left with an unread spell book and an untouched switch. Three attempts
 			// (the limit above) still write it off for good if it really cannot be used.
-			if (IsBookObject(*object)) {
-				containerIgnored = objectPos;
-				containerIgnoreUntil = ticks + 900;
-			}
+			// Every container, not only books: the engine keeps an opened chest in the lootable list, so
+			// the sweep went back to the same chest and "searched" it again and again. Write the tile off
+			// for a while as soon as the order is given - one visit per container is enough.
+			containerIgnored = objectPos;
+			containerIgnoreUntil = ticks + (IsBookObject(*object) ? 900 : 300);
 			usefulActions++;
 			return true;
 		}
