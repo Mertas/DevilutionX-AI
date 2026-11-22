@@ -268,7 +268,12 @@ bool OperateNearbyObject(Player &player)
 	bool keepTarget = false;
 	if (objectTarget.x >= 0 && ticks < objectTargetUntil) {
 		const Object *kept = FindObjectAtPosition(objectTarget);
-		if (kept != nullptr && !kept->_oDelFlag && !IsBlocked(objectTarget)) {
+		// The remembered target must respect the same write-offs as the search: the book at (58,28)
+		// opened its text, was written off as "does not react" and was still operated for ever because
+		// the sticky target never consulted DeadObjects() or the ignore window.
+		const bool writtenOff = std::find(DeadObjects().begin(), DeadObjects().end(), objectTarget) != DeadObjects().end();
+		const bool ignoredNow = objectTarget == containerIgnored && ticks < containerIgnoreUntil;
+		if (kept != nullptr && !kept->_oDelFlag && !IsBlocked(objectTarget) && !writtenOff && !ignoredNow) {
 			Point stand {};
 			int standDistance = std::numeric_limits<int>::max();
 			for (const Direction dir : AllDirections) {
