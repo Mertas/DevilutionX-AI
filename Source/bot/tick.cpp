@@ -704,7 +704,13 @@ void Tick()
 	// loot, work, loot for hours - the hero looked like it could not make up its mind, walked
 	// between monsters with its pack open and left fights half-finished. Monsters always come
 	// first; the room has to be quiet before the pack opens.
-	if (ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player)) {
+	// A chase that has already started outranks a pile: "went after a skeleton, changed its mind,
+	// went for the gold" was the loot branch taking the tick back every time the chased monster
+	// was farther than LootSafeRadius - which is where a chase target almost always is. The pile
+	// is picked up when the fight is over (or the target is gone/ignored).
+	const bool chasePending = chaseTarget >= 0 && chaseTarget < static_cast<int>(MaxMonsters)
+	    && activeMonsterFlag[chaseTarget] && !IsMonsterDead(Monsters[chaseTarget]) && !IsMonsterIgnored(chaseTarget);
+	if (!chasePending && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player)) {
 		NoteOrder("pickup");
 		return;
 	}
