@@ -349,9 +349,11 @@ bool TownErrand(Player &player)
 				continue;
 			// What the pack actually holds: the full pack that no counter buys is diagnosed
 			// from these lines, not from guesses.
-			TraceFmt("bot: pack %d: type %d misc %d quality %d value %d identified %d junk %d miscJunk %d", i,
+			TraceFmt("bot: pack %d: type %d misc %d quality %d value %d identified %d junk %d miscJunk %d | buy=%d price=%d use=%d worn=%d score=%d wornScore=%d free=%d", i,
 			    static_cast<int>(item._itype), static_cast<int>(item._iMiscId), item._iMagical, item._iIvalue,
-			    item._iIdentified ? 1 : 0, IsJunk(player, item) ? 1 : 0, IsMiscJunk(player, item) ? 1 : 0);
+			    item._iIdentified ? 1 : 0, IsJunk(player, item) ? 1 : 0, IsMiscJunk(player, item) ? 1 : 0,
+			    SmithWouldBuy(item) ? 1 : 0, SellPrice(item), player.CanUseItem(item) ? 1 : 0,
+			    WornValueFor(player, item), GearScore(player, item), WornScoreFor(player, item), FreeInventoryCells(player));
 			if (item._itype != ItemType::Misc && item._itype != ItemType::Staff)
 				continue;
 			TraceFmt("bot: adria item %d: type %d misc %d spell %d value %d usable %d junk %d identified %d", i,
