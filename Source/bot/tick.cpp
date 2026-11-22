@@ -155,7 +155,9 @@ void Tick()
 	// Heartbeat before every guard. When the bot looks frozen the trace used to go completely silent,
 	// and from the outside a paused game, a pending action and a dead hero look identical. This line
 	// is written no matter which guard stops the tick, so the reason is always on record.
-	if (ticks % 300 == 0 && MyPlayer != nullptr) {
+	// Indexed on the call counter, not on ticks: in the menu the game tick stays at 0 and the
+	// condition would be true on every single frame.
+	if (heartbeat % 300 == 0 && MyPlayer != nullptr) {
 		TraceFmt("bot: heartbeat tick=%d enabled=%d paused=%d menu=%d pmode=%d dest=%d hp=%d order=%s%s",
 		    ticks, IsEnabled() ? 1 : 0, PauseMode, (!gbIsMultiplayer && gmenu_is_active()) ? 1 : 0,
 		    static_cast<int>(MyPlayer->_pmode), static_cast<int>(MyPlayer->destAction),
