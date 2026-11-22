@@ -257,11 +257,41 @@ bool OperateNearbyObject(Player &player)
 {
 	Point objectPos {};
 	Point standOn {};
+	// Stick to the container already being walked to. Two containers a few tiles apart made the
+	// "nearest" flip on every step, and the hero paced between them for minutes - the sarcophagus
+	// report. The target is kept while it still exists and has a free tile to stand on.
+	static Point objectTarget { -1, -1 };
+	static int objectTargetUntil = 0;
 	// Local work first. The 200-tile reach sent the hero across the floor for one bookcase
 	// while a chest stood in the room it was in, and that walk is what the "runs back and
 	// forth" report was about as much as the loot/chest flip.
-	const bool local = FindLootableObject(player, LocalWorkRadius, objectPos, standOn);
-	if (local || FindLootableObject(player, 200, objectPos, standOn)) {
+	bool keepTarget = false;
+	if (objectTarget.x >= 0 && ticks < objectTargetUntil) {
+		const Object *kept = FindObjectAtPosition(objectTarget);
+		if (kept != nullptr && !kept->_oDelFlag && !IsBlocked(objectTarget)) {
+			Point stand {};
+			int standDistance = std::numeric_limits<int>::max();
+			for (const Direction dir : AllDirections) {
+				const Point next = objectTarget + dir;
+				if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+					continue;
+				const int candidate = player.position.tile.WalkingDistance(next);
+				if (candidate < standDistance) {
+					standDistance = candidate;
+					stand = next;
+				}
+			}
+			if (standDistance != std::numeric_limits<int>::max()) {
+				objectPos = objectTarget;
+				standOn = stand;
+				keepTarget = true;
+			}
+		}
+	}
+	const bool local = keepTarget || FindLootableObject(player, LocalWorkRadius, objectPos, standOn);
+	if (keepTarget || local || FindLootableObject(player, 200, objectPos, standOn)) {
+		objectTarget = objectPos;
+		objectTargetUntil = ticks + SweepFocusTicks;
 		// The panel names the furniture, not just "a container".
 		const Object *named = FindObjectAtPosition(objectPos);
 		SetOrderDetail(named != nullptr ? std::string_view(named->name()) : std::string_view("a container"));
