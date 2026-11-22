@@ -187,7 +187,7 @@ void Tick()
 	// trip is pending says so, once every 300 ticks: the log then names the exact branch instead of
 	// leaving a silent gap ("it just stands in front of the portal").
 	const auto noteEarlyExit = [](const char *why) {
-		if (wantTown && ticks % 300 == 0 && MyPlayer != nullptr) {
+		if (wantTown && ticks % 60 == 0 && MyPlayer != nullptr) {
 			TraceFmt("bot: tick stops (%s) with wantTown, destAction=%d pmode=%d busy=%d", why,
 			    static_cast<int>(MyPlayer->destAction), static_cast<int>(MyPlayer->_pmode), IsBusy(*MyPlayer) ? 1 : 0);
 		}

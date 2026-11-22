@@ -164,7 +164,7 @@ void GoTown(Player &player, const char *why)
 		// Protect the animation for a moment: the engine needs a few frames between ACTION_SPELL
 		// and the frame that spawns the portal, and a walk order in between cancels the cast (the
 		// scroll stays in the pack and no portal ever appears).
-		portalCastUntil = ticks + 40;
+		portalCastUntil = ticks + 12;
 		Trace("bot: opening a town portal");
 	}
 }
