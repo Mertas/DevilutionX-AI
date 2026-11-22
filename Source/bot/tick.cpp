@@ -623,7 +623,12 @@ void Tick()
 	if (QuestFloorErrand(*player, self))
 		return;
 
-	if (AttackOrApproach(player, self, target, targetDistance))
+	// A pickup that is already being walked to holds the tick for a moment: the scroll two steps
+	// away was abandoned for a monster ten tiles off and the hero "tried to take it, did not, and
+	// went after a monster". Only a monster close enough to hit breaks the walk.
+	const bool pickupInProgress = pickupTarget >= 0 && ticks - pickupSince < PickupCommitTicks
+	    && ApproachableMonster(*player, 1) < 0;
+	if (!pickupInProgress && AttackOrApproach(player, self, target, targetDistance))
 		return;
 
 	// A set level (Chamber of Bone and the other side areas) is left by its own way back: the
