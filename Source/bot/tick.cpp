@@ -1008,23 +1008,17 @@ bool HandleDeath(Player *player)
 			// new world, Normal difficulty - exactly the manual ESC -> New Game -> hero -> Normal
 			// sequence, only without the clicks. Three deaths in a row fall back to getting up in
 			// place, so a lethal spot cannot turn into an endless restart.
-			if (deathsThisRun < 3) {
-				++deathsThisRun;
-				Trace("bot: died, starting a new game with the same hero");
-				RequestAutoNewGame();
-				// The engine's own "New Game": PM_QUIT for the heroes, the death menu closed, the
-				// run ended so StartGame()'s loop builds the next one. Doing the same steps by hand
-				// left the hero standing (her mode stayed PM_QUIT and the bot saw a busy player).
-				// StartGame()'s do/while only builds the next game when gbRunGameResult is true: the
-				// death path left it false, so the run ended and the engine dropped to the main menu,
-				// where the bot never ticks again - "died and no new game". Setting it here makes the
-				// loop repeat and NetInit() reopen the hero dialog, which our auto-answer fills in.
-				gbRunGameResult = true;
-				gamemenu_new_game();
-				restartRequestedTick = ticks;
-				Trace("bot: run ended for a new game (loop repeat requested)");
-				return true;
-			}
+			// Restarting the game from inside a tick cannot be done reliably: the moment the engine
+			// leaves the run (menu, hero dialog, new world) bot::Tick() is no longer called at all,
+			// so no code of ours can push it further - that is the "died and nothing happened" and
+			// the "sits in the menu for ever" reports. The launcher does it instead: exit with a
+			// distinguished code and play.cmd starts the game again with the same hero, which is the
+			// path that always worked.
+			Trace("bot: died, handing the restart to the launcher (exit code 11)");
+			RequestAutoNewGame();
+			std::fflush(nullptr);
+			std::_Exit(11);
+			return true;
 			deathsThisRun = 0;
 			Trace("bot: died three times on the same spot, getting back up in place");
 			SetPlayerHitPoints(*player, player->_pMaxHP);
