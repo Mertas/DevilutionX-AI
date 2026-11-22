@@ -254,8 +254,31 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 				MarkSweepSectorDone(sweepSector);
 			exploreGoal = { -1, -1 };
 			std::fill(blockedMap.begin(), blockedMap.end(), 0);
-			if (WanderStep(*player))
-				TraceFmt("bot: no step for %d ticks, cleared the blocked map and walked out of (%d,%d)", ticks - frozenSince, self.x, self.y);
+			// WanderStep() returns true when it merely re-issued a door errand, and a door that cannot
+			// be walked to is exactly the loop this watchdog is here to break ("no step" printed over
+			// and over with the hero in the same tile). Take one real step instead.
+			bool stepped = false;
+			for (const Direction dir : AllDirections) {
+				if (!CanStep(*player, dir))
+					continue;
+				player->walkpath[0] = static_cast<int8_t>(dir);
+				player->walkpath[1] = WALK_NONE;
+				stepped = true;
+				break;
+			}
+			if (!stepped) {
+				// Every direction is refused by the engine: forget the door the crawl keeps aiming at
+				// so the next decision is a different one, and say what the block looks like.
+				Point door {};
+				Point stand {};
+				if (FindClosedDoor(*player, door, stand)) {
+					doorIgnored = door;
+					doorIgnoreUntil = ticks + 900;
+				}
+				TraceFmt("bot: no step for %d ticks on (%d,%d) and every direction is refused, forgetting the door", ticks - frozenSince, self.x, self.y);
+			} else {
+				TraceFmt("bot: no step for %d ticks, cleared the blocked map and stepped out of (%d,%d)", ticks - frozenSince, self.x, self.y);
+			}
 			frozenSince = ticks;
 		}
 	}
