@@ -31,6 +31,9 @@ void NoteOrder(const char *kind, Point at = Point { -1, -1 });
 /** @brief Tick of the last order the bot issued (used to let a step finish). */
 extern int lastOrderIssuedTick;
 
+/** @brief Tick() call counter at the last order (monotonic even when the game tick stands still). */
+extern int lastOrderIssuedHeartbeat;
+
 /** @brief Refresh the one-line "what the bot is doing" text shown in the panel info field. */
 void UpdateStatusText();
 

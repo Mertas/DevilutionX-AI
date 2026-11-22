@@ -234,7 +234,11 @@ void Tick()
 	// few ticks after ANY order lets the hero actually move, and the cost is a reaction delay of a
 	// fraction of a second. A monster at arm's length still breaks the hold: that has to be answered
 	// immediately.
-	if (MyPlayer != nullptr && ticks - lastOrderIssuedTick < OrderHoldTicks && ApproachableMonster(*MyPlayer, 1) < 0)
+	// Counted in Tick() calls, not in game ticks: the game tick only advances AFTER this check, so
+	// holding on "ticks - lastOrderIssuedTick" deadlocked the bot - the hold never expired because the
+	// counter it was waiting on could not move. That was the "bot stands still" with the heartbeat
+	// counting up and tick stuck at the same number.
+	if (MyPlayer != nullptr && heartbeat - lastOrderIssuedHeartbeat < OrderHoldTicks && ApproachableMonster(*MyPlayer, 1) < 0)
 		return;
 	// A death has to be handled BEFORE the pause guard: the engine opens its own death menu on the
 	// same frame (MyPlayerIsDead, gamemenu_on), the guard below then returns for ever and the bot

@@ -72,6 +72,7 @@ void TraceFmt(const char *format, ...)
  * per step buried everything else.
  */
 int lastOrderIssuedTick = -100000;
+int lastOrderIssuedHeartbeat = -100000;
 
 void NoteOrder(const char *kind, Point at)
 {
@@ -89,6 +90,7 @@ void NoteOrder(const char *kind, Point at)
 	orderKind = kind;
 	orderAt = at;
 	lastOrderIssuedTick = ticks;
+	lastOrderIssuedHeartbeat = heartbeat;
 }
 
 
