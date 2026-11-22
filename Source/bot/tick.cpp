@@ -152,6 +152,15 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
  */
 void Tick()
 {
+	// Heartbeat before every guard. When the bot looks frozen the trace used to go completely silent,
+	// and from the outside a paused game, a pending action and a dead hero look identical. This line
+	// is written no matter which guard stops the tick, so the reason is always on record.
+	if (ticks % 300 == 0 && MyPlayer != nullptr) {
+		TraceFmt("bot: heartbeat tick=%d enabled=%d paused=%d menu=%d pmode=%d dest=%d hp=%d order=%s%s",
+		    ticks, IsEnabled() ? 1 : 0, PauseMode, (!gbIsMultiplayer && gmenu_is_active()) ? 1 : 0,
+		    static_cast<int>(MyPlayer->_pmode), static_cast<int>(MyPlayer->destAction),
+		    static_cast<int>(MyPlayer->_pHitPoints >> 6), orderKind, MyPlayerIsDead ? " dead=1" : "");
+	}
 	// PROBE: the movement state, so a hero that stands still can be explained from the trace.
 	// The two direction masks are the bot's own step test and the engine's PlrDirOK() over the
 	// eight directions (S,SW,W,NW,N,NE,E,SE): when they disagree the bot orders a step the
