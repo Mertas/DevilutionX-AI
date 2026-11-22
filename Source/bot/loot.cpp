@@ -253,7 +253,11 @@ int WornScoreFor(const Player &player, const Item &candidate)
 		const Item &left = player.InvBody[INVLOC_HAND_LEFT];
 		const Item &right = player.InvBody[INVLOC_HAND_RIGHT];
 		const Item &other = (&worn == &left) ? right : left;
-		if (!other.isEmpty() && other._itype == candidate._itype && !(other._itype == ItemType::Bow && player._pClass != HeroClass::Rogue))
+		// Compare within the same class of gear (weapon with weapon, armour with armour), not the exact
+		// item type: a mace in the free hand was measured against nothing and "beats worn 0", so the
+		// smith sold the bot a mace while the shield it actually needs stayed on the shelf.
+		if (!other.isEmpty() && other._iClass == candidate._iClass && other._iClass == ICLASS_WEAPON
+		    && !(other._itype == ItemType::Bow && player._pClass != HeroClass::Rogue))
 			return GearScore(player, other);
 		return 0;
 	}
@@ -277,7 +281,7 @@ int WornValueFor(const Player &player, const Item &candidate)
 		const Item &left = player.InvBody[INVLOC_HAND_LEFT];
 		const Item &right = player.InvBody[INVLOC_HAND_RIGHT];
 		const Item &other = (&worn == &left) ? right : left;
-		if (!other.isEmpty() && other._itype == candidate._itype)
+		if (!other.isEmpty() && other._iClass == candidate._iClass && other._iClass == ICLASS_WEAPON)
 			return other._iIvalue > 0 ? other._iIvalue : other._ivalue;
 		return 0;
 	}
