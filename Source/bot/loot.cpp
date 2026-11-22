@@ -476,8 +476,20 @@ int JunkValue(const Player &player)
 int MissingGearSlots(const Player &player)
 {
 	int missing = 0;
-	if (player.InvBody[INVLOC_HAND_LEFT].isEmpty() && player.InvBody[INVLOC_HAND_RIGHT].isEmpty())
+	const Item &leftHand = player.InvBody[INVLOC_HAND_LEFT];
+	const Item &rightHand = player.InvBody[INVLOC_HAND_RIGHT];
+	if (leftHand.isEmpty() && rightHand.isEmpty())
 		missing++;
+	// One hand free next to a one-handed weapon means no shield: the smith sells them and a hero
+	// without one takes every blow on the armour. A two-handed weapon or a bow/staff fills the hero's
+	// hands by itself, so that case is not "missing".
+	if (leftHand.isEmpty() != rightHand.isEmpty()) {
+		const Item &worn = leftHand.isEmpty() ? rightHand : leftHand;
+		const bool twoHanded = worn._iLoc == ILOC_TWOHAND;
+		const bool ranged = worn._itype == ItemType::Bow || worn._itype == ItemType::Staff;
+		if (!worn.isEmpty() && !twoHanded && !ranged)
+			missing++;
+	}
 	if (player.InvBody[INVLOC_CHEST].isEmpty())
 		missing++;
 	if (player.InvBody[INVLOC_HEAD].isEmpty())
