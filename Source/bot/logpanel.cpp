@@ -76,6 +76,9 @@ void StopRuntimeBot()
 		std::fill_n(MyPlayer->walkpath, MaxPathLength, WALK_NONE);
 		MyPlayer->destAction = ACTION_NONE;
 	}
+	// Say it on screen too: a bot switched off from the panel and a stuck bot look exactly alike,
+	// and the status field kept showing the last order ("CHASING ...") either way.
+	SetStatusText("bot: stopped (press Start bot)");
 	Trace("bot: stopped from the in-game panel");
 }
 
