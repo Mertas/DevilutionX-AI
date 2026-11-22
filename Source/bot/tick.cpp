@@ -54,6 +54,8 @@ void ResetRunState();
 
 /** @brief Deaths since the current game started (a fresh game resets it). */
 static int deathsThisRun = 0;
+/** @brief Tick of the last "build a new game" request, -1 when none is pending. */
+static int restartRequestedTick = -1;
 
 /** @brief Decide whether the pack, the wounds or the sweep earn a walk to town, and start it. */
 bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
@@ -194,6 +196,20 @@ void Tick()
 	};
 	if (ConsumeStateReset())
 		ResetRunState();
+	// A new game was requested and the engine has not built it yet. This check sits before every
+	// other guard (pause, menu, manual control): the screenshot of the failure was the in-game menu
+	// open over a dead hero, where the pause guard swallowed the tick for ever and the game simply
+	// sat there. While the request is pending it is repeated until the world really changes.
+	if (restartRequestedTick >= 0) {
+		if (ticks - restartRequestedTick > 90) {
+			Trace("bot: the new game did not start, repeating the engine New Game");
+			gamemenu_off();
+			gbRunGameResult = true;
+			gamemenu_new_game();
+			restartRequestedTick = ticks;
+		}
+		return;
+	}
 	// One step at a time. Every decision branch used to be free to replace the order of the previous
 	// tick, so two goals a few tiles apart made the hero alternate between them for thousands of ticks
 	// without moving ("chase" and "object", "chase" and "pickup"). While a step is running and the
@@ -1005,6 +1021,7 @@ bool HandleDeath(Player *player)
 				// loop repeat and NetInit() reopen the hero dialog, which our auto-answer fills in.
 				gbRunGameResult = true;
 				gamemenu_new_game();
+				restartRequestedTick = ticks;
 				Trace("bot: run ended for a new game (loop repeat requested)");
 				return true;
 			}
