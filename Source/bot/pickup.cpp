@@ -165,9 +165,11 @@ bool PickUpNearby(Player &player, int reach)
 	// standing in place forever: it reports "work in progress" on every tick.
 	if (ticks - pickupSince > PickupStuckTicks && self.WalkingDistance(pickupFrom) < 2) {
 		char line[160];
-		std::snprintf(line, sizeof(line), "bot: loot at (%d, %d) unreachable, ignoring it", Items[best].position.x, Items[best].position.y);
+		std::snprintf(line, sizeof(line), "bot: loot at (%d, %d) unreachable, leaving it for now", Items[best].position.x, Items[best].position.y);
 		Trace(line);
-		MarkBlocked(Items[best].position);   // the floor sweep must not wait on it either
+		// Only the pickup gives up, not the map: MarkBlocked() here poisoned the navigation for the
+		// rest of the floor, and the bot then "walked in different directions and picked nothing up"
+		// because every such tile - and the route through it - had become a wall.
 		IgnorePickup(best, Items[best].position);
 		return false;
 	}
@@ -218,7 +220,9 @@ bool PickUpNearby(Player &player, int reach)
 		wantsMove = true;
 		const Point at = Items[best].position;
 		if (!PathTo(player, at, false)) {
-			MarkBlocked(at);
+			// Do not blacken the tile: a pile that is only temporarily blocked (a monster standing
+			// on it, a barrel to smash first) becomes reachable again in a moment.
+			TraceFmt("bot: no route onto the loot at (%d,%d) yet, leaving it for now", at.x, at.y);
 			IgnorePickup(best, at);
 			return false;
 		}
