@@ -999,8 +999,13 @@ bool HandleDeath(Player *player)
 				// The engine's own "New Game": PM_QUIT for the heroes, the death menu closed, the
 				// run ended so StartGame()'s loop builds the next one. Doing the same steps by hand
 				// left the hero standing (her mode stayed PM_QUIT and the bot saw a busy player).
+				// StartGame()'s do/while only builds the next game when gbRunGameResult is true: the
+				// death path left it false, so the run ended and the engine dropped to the main menu,
+				// where the bot never ticks again - "died and no new game". Setting it here makes the
+				// loop repeat and NetInit() reopen the hero dialog, which our auto-answer fills in.
+				gbRunGameResult = true;
 				gamemenu_new_game();
-				Trace("bot: run ended for a new game (if no new game starts now, StartGame's loop is not repeating)");
+				Trace("bot: run ended for a new game (loop repeat requested)");
 				return true;
 			}
 			deathsThisRun = 0;
