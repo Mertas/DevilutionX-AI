@@ -328,6 +328,36 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 	// swing out; the mode check is deliberately narrow because PM_ATTACK lingers on its own.
 	if (player->destAction == ACTION_ATTACKMON || player->destAction == ACTION_ATTACK)
 		return true;
+	if (target >= 0 && self.WalkingDistance(Monsters[target].position.tile) > 1) {
+		// A shut door between the hero and the monster is the reason the chase paces along the
+		// wall: the route to the room goes the long way round and the door itself is never
+		// touched. A door that stands closer to the monster than the hero does is exactly a door
+		// on the way, so it is opened before the chase continues.
+		Point door {};
+		Point doorStand {};
+		if (FindClosedDoor(*player, door, doorStand)
+		    && door.WalkingDistance(Monsters[target].position.tile) < self.WalkingDistance(Monsters[target].position.tile)) {
+			if (self.WalkingDistance(door) <= 1) {
+				if (!IsBusy(*player) && player->destAction != ACTION_OPERATE) {
+					std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+					player->destAction = ACTION_OPERATE;
+					player->destParam1 = door.x;
+					player->destParam2 = door.y;
+					SetOrderDetail("door");
+					NoteOrder("door", door);
+					TraceFmt("bot: the door at (%d,%d) blocks monster %d, opening it", door.x, door.y, target);
+				}
+				return true;
+			}
+			if (PathTo(*player, doorStand, false)) {
+				SetOrderDetail("door");
+				NoteOrder("door", doorStand);
+				attackedMonster = target;
+				lastCombatTick = ticks;
+				return true;
+			}
+		}
+	}
 	if (target >= 0) {
 		// A monster that is mid-step already occupies the tile it is walking to: M_StartWalk()
 		// sets position.future and marks dMonster there at once, and DoAttack() resolves the
