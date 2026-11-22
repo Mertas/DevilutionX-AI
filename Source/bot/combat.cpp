@@ -345,14 +345,36 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		if (FindClosedDoor(*player, door, doorStand)
 		    && door.WalkingDistance(Monsters[target].position.tile) < self.WalkingDistance(Monsters[target].position.tile)) {
 			if (self.WalkingDistance(door) <= 1) {
+				// The operate order was re-issued on every tick (the trace was the same line hundreds
+				// of times a second), and a door the engine refuses to open that way - a diagonal
+				// edge, a wall on the far side - kept the hero planted next to it for ever. Count the
+				// attempts and write the door off instead of retrying.
+				static Point doorTried { -1, -1 };
+				static int doorTries = 0;
+				static int doorTriedTick = 0;
+				if (doorTried != door || ticks - doorTriedTick > 300) {
+					doorTried = door;
+					doorTries = 0;
+					doorTriedTick = ticks;
+				}
+				if (doorTries >= 8) {
+					doorIgnored = door;
+					doorIgnoreUntil = ticks + 900;
+					doorTried = { -1, -1 };
+					TraceFmt("bot: the door at (%d,%d) will not open from (%d,%d), leaving it alone", door.x, door.y, self.x, self.y);
+					return false;
+				}
 				if (!IsBusy(*player) && player->destAction != ACTION_OPERATE) {
+					++doorTries;
+					doorTriedTick = ticks;
 					std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
 					player->destAction = ACTION_OPERATE;
 					player->destParam1 = door.x;
 					player->destParam2 = door.y;
 					SetOrderDetail("door");
 					NoteOrder("door", door);
-					TraceFmt("bot: the door at (%d,%d) blocks monster %d, opening it", door.x, door.y, target);
+					if (doorTries == 1)
+						TraceFmt("bot: the door at (%d,%d) blocks monster %d, opening it", door.x, door.y, target);
 				}
 				return true;
 			}
