@@ -245,8 +245,16 @@ int WornScoreFor(const Player &player, const Item &candidate)
 	if (loc == NUM_INVLOC)
 		return 0;
 	const Item &worn = player.InvBody[loc];
-	if (worn.isEmpty())
+	if (worn.isEmpty()) {
+		// A free hand (the shield slot is empty, so a one-handed weapon targets it) must not make
+		// every spare look like an upgrade: compare with the weapon actually worn instead.
+		const Item &left = player.InvBody[INVLOC_HAND_LEFT];
+		const Item &right = player.InvBody[INVLOC_HAND_RIGHT];
+		const Item &other = (&worn == &left) ? right : left;
+		if (!other.isEmpty() && other._itype == candidate._itype && !(other._itype == ItemType::Bow && player._pClass != HeroClass::Rogue))
+			return GearScore(player, other);
 		return 0;
+	}
 	if (worn._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
 		return 0;                       // a bow in a warrior's hands is not equipment
 	// A Rogue fights with a bow: a sword in her hand is worth nothing as a weapon, so any bow
@@ -263,8 +271,14 @@ int WornValueFor(const Player &player, const Item &candidate)
 	if (loc == NUM_INVLOC)
 		return -1;
 	const Item &worn = player.InvBody[loc];
-	if (worn.isEmpty())
+	if (worn.isEmpty()) {
+		const Item &left = player.InvBody[INVLOC_HAND_LEFT];
+		const Item &right = player.InvBody[INVLOC_HAND_RIGHT];
+		const Item &other = (&worn == &left) ? right : left;
+		if (!other.isEmpty() && other._itype == candidate._itype)
+			return other._iIvalue > 0 ? other._iIvalue : other._ivalue;
 		return 0;
+	}
 	// _iIvalue is only filled in for identified magic items: an unidentified worn piece reported 0,
 	// and "a spare is junk when it does not beat the worn value" then never fired - a 350-gold sword
 	// was carried as if it were treasure and the smith was offered nothing ("sold 0" twice).
