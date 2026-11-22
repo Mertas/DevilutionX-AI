@@ -1000,6 +1000,7 @@ bool HandleDeath(Player *player)
 				// run ended so StartGame()'s loop builds the next one. Doing the same steps by hand
 				// left the hero standing (her mode stayed PM_QUIT and the bot saw a busy player).
 				gamemenu_new_game();
+				Trace("bot: run ended for a new game (if no new game starts now, StartGame's loop is not repeating)");
 				return true;
 			}
 			deathsThisRun = 0;

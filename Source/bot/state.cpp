@@ -254,4 +254,10 @@ void RequestStateReset()
 	stateResetWanted = true;
 }
 
+
+bool AutoNewGamePending()
+{
+	return autoNewGameWanted;
+}
+
 } // namespace devilution::bot

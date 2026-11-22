@@ -3212,6 +3212,8 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 		}
 		TraceStage("start: entering RunGameLoop");
 		RunGameLoop(uMsg);
+		bot::TraceFmt("diablo: run loop returned (result=%d returnToMenu=%d autoNewGame=%d)", gbRunGameResult ? 1 : 0, ReturnToMainMenu ? 1 : 0,
+		    bot::AutoNewGamePending() ? 1 : 0);
 		NetClose();
 		UnloadFonts();
 

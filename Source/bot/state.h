@@ -105,6 +105,9 @@ void RequestGameRestart();
 bool ConsumeAutoNewGame();
 void RequestAutoNewGame();
 
+/** @brief True while a new game was requested and not yet answered by the hero dialog. */
+bool AutoNewGamePending();
+
 /** @brief Forget the previous run's orders and flags (set when a new game is built). */
 bool ConsumeStateReset();
 void RequestStateReset();
