@@ -831,7 +831,10 @@ void Tick()
 		// object order issued on a tick the fight happened to skip replaced the chase order and the
 		// hero alternated between "act object" and "act chase-raw" for hundreds of ticks without
 		// moving. The sweep resumes when the fight has been quiet for a moment.
-		if (ticks - lastCombatTick < CombatSweepHoldTicks) {
+		// A chase that is already running counts as combat too: the sweep order issued on the ticks
+		// the chase did not attack (monster five tiles away, still being walked to) cancelled it, and
+		// "act chase" / "act object" alternated while the hero stood in place.
+		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0) {
 			choose = 0;
 			lootDistance = 1 << 20;
 		}
