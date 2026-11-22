@@ -247,7 +247,7 @@ void Tick()
 	// The queued-spell field is not a reliable "cast in progress" flag (it keeps the last spell), so
 	// the guard is the pending action, the cast animation, or a short window set when the order was
 	// given - never the spell id alone, which froze the bot for good after one cast.
-	if (wantTown && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL || ticks < portalCastUntil)) {
+	if (wantTown && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL)) {
 		noteEarlyExit("portal cast");
 		return;
 	}
@@ -347,9 +347,9 @@ void Tick()
 	}
 	// A pending walk to the stairs is serviced before any clearing logic: otherwise the
 	// order would sit unnoticed while the bot keeps fighting or saving.
-	if (wantTown && ticks % 20 == 0)
-		TraceFmt("bot: pipeline at the stair errand (wantTown=%d wantDescend=%d destAction=%d pmode=%d)", wantTown ? 1 : 0, wantDescend ? 1 : 0,
-		    static_cast<int>(player->destAction), static_cast<int>(player->_pmode));
+	if (wantTown)
+		TraceFmt("bot: pipeline at the stair errand tick=%d (destAction=%d pmode=%d busy=%d hp=%d)", ticks,
+		    static_cast<int>(player->destAction), static_cast<int>(player->_pmode), IsBusy(*player) ? 1 : 0, player->_pHitPoints >> 6);
 	if (!rushLocalWork && StairErrand(*player)) {
 		NoteOrder("stairs");
 		return;
