@@ -183,6 +183,15 @@ void Tick()
 
 	if (!IsEnabled())
 		return;
+	// Why does a travelling hero stand still? Every early exit that can stop the tick while a town
+	// trip is pending says so, once every 300 ticks: the log then names the exact branch instead of
+	// leaving a silent gap ("it just stands in front of the portal").
+	const auto noteEarlyExit = [](const char *why) {
+		if (wantTown && ticks % 300 == 0 && MyPlayer != nullptr) {
+			TraceFmt("bot: tick stops (%s) with wantTown, destAction=%d pmode=%d busy=%d", why,
+			    static_cast<int>(MyPlayer->destAction), static_cast<int>(MyPlayer->_pmode), IsBusy(*MyPlayer) ? 1 : 0);
+		}
+	};
 	if (ConsumeStateReset())
 		ResetRunState();
 	// A death has to be handled BEFORE the pause guard: the engine opens its own death menu on the
@@ -201,8 +210,10 @@ void Tick()
 	// Paused: the ESC game menu sets PauseMode in single player, but a menu opened on top of
 	// the game (and the multiplayer pause path) leaves the world frozen with PauseMode 0, so
 	// the menu is checked as well. Nothing ticks while the player is reading the screen.
-	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active()))
+	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active())) {
+		noteEarlyExit("paused");
 		return;
+	}
 	Player *player = MyPlayer;
 	if (player == nullptr)
 		return;
@@ -219,6 +230,7 @@ void Tick()
 			Trace("bot: auto-play switched off, manual control");
 		}
 		SetStatusText("bot: manual control (auto-play off)");
+		noteEarlyExit("manual control");
 		return;
 	}
 	if (manualControl) {
@@ -235,8 +247,10 @@ void Tick()
 	// The queued-spell field is not a reliable "cast in progress" flag (it keeps the last spell), so
 	// the guard is the pending action, the cast animation, or a short window set when the order was
 	// given - never the spell id alone, which froze the bot for good after one cast.
-	if (wantTown && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL || ticks < portalCastUntil))
+	if (wantTown && (player->destAction == ACTION_SPELL || player->_pmode == PM_SPELL || ticks < portalCastUntil)) {
+		noteEarlyExit("portal cast");
 		return;
+	}
 	// The panel info field shows what the previous tick decided, then the slate is wiped for
 	// the new decision (the player asked to see the bot's current action on screen).
 	UpdateStatusText();
