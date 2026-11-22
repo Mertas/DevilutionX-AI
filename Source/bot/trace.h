@@ -28,6 +28,9 @@ void TraceFmt(const char *format, ...)
 /** @brief Stamp the order the bot just gave, and trace a change of it. */
 void NoteOrder(const char *kind, Point at = Point { -1, -1 });
 
+/** @brief Tick of the last order the bot issued (used to let a step finish). */
+extern int lastOrderIssuedTick;
+
 /** @brief Refresh the one-line "what the bot is doing" text shown in the panel info field. */
 void UpdateStatusText();
 

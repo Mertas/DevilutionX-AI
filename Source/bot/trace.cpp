@@ -71,6 +71,8 @@ void TraceFmt(const char *format, ...)
  * to tile (a chase, an attack) is logged at most twice a second, because one "act chase" line
  * per step buried everything else.
  */
+int lastOrderIssuedTick = -100000;
+
 void NoteOrder(const char *kind, Point at)
 {
 	static char lastKind[32] = "";
@@ -86,6 +88,7 @@ void NoteOrder(const char *kind, Point at)
 	}
 	orderKind = kind;
 	orderAt = at;
+	lastOrderIssuedTick = ticks;
 }
 
 

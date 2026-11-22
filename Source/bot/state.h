@@ -61,6 +61,9 @@ constexpr int PickupCommitTicks = 90;
  */
 constexpr int MissionTicks = 900;
 
+/** @brief Ticks a running step is left alone before the bot may re-decide. */
+constexpr int OrderHoldTicks = 8;
+
 /** @brief Ticks after a fight during which the floor sweep issues no object or loot orders. */
 constexpr int CombatSweepHoldTicks = 45;
 
