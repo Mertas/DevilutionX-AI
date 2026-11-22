@@ -398,26 +398,43 @@ bool WanderStep(Player &player)
 	// is exactly this one. Try the door before the frontier crawl.
 	Point door {};
 	Point standOn {};
-	if (FindClosedDoor(player, door, standOn)) {
-		if (from.WalkingDistance(door) <= 1) {
-			int doorIndex = -1;
-			if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex))
-				return true;
-		} else if (PathTo(player, standOn, false) || PathTo(player, standOn, true)) {
+	// Keep the door that was chosen last time. Two doors a few tiles apart swapped places as the
+	// hero moved, so every order was cancelled by the next one and neither door was ever opened -
+	// "act door at (43,51)" / "act door at (43,53)" over and over with the hero standing between.
+	static Point doorTarget { -1, -1 };
+	static int doorTargetUntil = 0;
+	Point offered {};
+	Point offeredStand {};
+	const bool hasOffered = FindClosedDoor(player, offered, offeredStand);
+	if (doorTarget.x >= 0 && (ticks >= doorTargetUntil || !hasOffered || offered != doorTarget))
+		doorTarget = { -1, -1 };      // opened, written off, or another door is offered now
+	if (doorTarget.x < 0 && hasOffered) {
+		doorTarget = offered;
+		doorTargetUntil = ticks + 400;
+	}
+	if (doorTarget.x >= 0) {
+		door = doorTarget;
+		standOn = offeredStand;
+		doorTargetUntil = ticks + 400;   // still walking to it: keep the commitment alive
+	}
+	if (door.x >= 0 && from.WalkingDistance(door) <= 1) {
+		int doorIndex = -1;
+		if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex))
+			return true;
+	} else if (door.x >= 0 && (PathTo(player, standOn, false) || PathTo(player, standOn, true))) {
 			// The second try ignores the blocked map: the tiles around a door are the ones the
 			// watchdogs write off most often (a refused step, a corner), and once they are marked
 			// the route to the door fails while the way is open - "cannot reach the door round the
 			// corner", with the hero wandering beside it. A* still rejects real walls.
 			TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
-			wanderDir = Direction::NoDirection;
-			return true;
-		} else {
-			TraceFmt("bot: door at (%d,%d) cannot be reached, leaving it", door.x, door.y);
+		wanderDir = Direction::NoDirection;
+		return true;
+	} else if (door.x >= 0) {
+		TraceFmt("bot: door at (%d,%d) cannot be reached, leaving it", door.x, door.y);
 			// Only the ignore window: marking the door tile blocked hid the passage from the
 			// route search and from FindClosedDoor(), so the room behind it was lost for good.
-			doorIgnored = door;
-			doorIgnoreUntil = ticks + 1800;
-		}
+		doorIgnored = door;
+		doorIgnoreUntil = ticks + 1800;
 	}
 
 	// Keep walking the committed frontier. MarkVisited() is deliberately not called
