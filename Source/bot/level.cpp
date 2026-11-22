@@ -556,6 +556,60 @@ bool QuestFloorErrand(Player &player, Point self)
 		}
 	}
 
+
+	// Book of Blood (Q_BLOOD): reading OBJ_BLOODBOOK spawns a Blood Stone; the stone belongs on
+	// the pedestal in the same set piece (OperatePedestal takes it from the pack, opens more of the
+	// room and spawns the next one). The third stone drops the Armor of Valor and ends the quest.
+	// The stones themselves are quest items, so the ordinary loot logic picks them up; this errand
+	// only carries one to the pedestal.
+	if (Quests[Q_BLOOD].IsAvailable() && Quests[Q_BLOOD]._qvar1 >= 1) {
+		bool carriesStone = false;
+		for (int i = 0; i < player._pNumInv; i++) {
+			const Item &item = player.InvList[i];
+			if (!item.isEmpty() && item.IDidx == IDI_BLDSTONE) {
+				carriesStone = true;
+				break;
+			}
+		}
+		if (carriesStone) {
+			for (int i = 0; i < MAXOBJECTS; i++) {
+				const Object &object = Objects[i];
+				if (object._oDelFlag || object._otype != OBJ_PEDESTAL || !object.canInteractWith() || object._oVar6 >= 3)
+					continue;
+				if (self.WalkingDistance(object.position) <= 1) {
+					if (!IsBusy(player)) {
+						std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+						player.destAction = ACTION_OPERATE;
+						player.destParam1 = i;
+						player.destParam2 = 0;
+						NoteOrder("quest", object.position);
+						Trace("bot: putting the blood stone on the pedestal");
+					}
+					return true;
+				}
+				Point stand {};
+				int standDistance = 1 << 20;
+				for (const Direction dir : AllDirections) {
+					const Point next = object.position + dir;
+					if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+						continue;
+					const int candidate = self.WalkingDistance(next);
+					if (candidate < standDistance) {
+						standDistance = candidate;
+						stand = next;
+					}
+				}
+				if (standDistance == (1 << 20))
+					continue;
+				if (PathTo(player, stand, false)) {
+					NoteOrder("quest", stand);
+					return true;
+				}
+				break;
+			}
+		}
+	}
+
 	// Halls of the Blind (Q_BLIND): the book on the pedestal starts the quest (OperateBookLever
 	// sets _qvar1 = 1) and the Optic Amulet in the same set piece ends it on pickup. The sweep
 	// would find the book eventually; walking to it first means the quest is started before the
