@@ -23,6 +23,8 @@
 
 namespace devilution::bot {
 
+bool BetterThanWorn(const Player &player, const Item &candidate);   // defined below IsJunk()
+
 int SellPrice(const Item &item)
 {
 	// StartSmithSell() builds its list copies from `_ivalue` (which is `_iIvalue` only for
@@ -311,12 +313,10 @@ bool IsJunk(const Player &player, const Item &item)
 	if (item._iMagical == ITEM_QUALITY_UNIQUE)
 		return false;                       // uniques belong in the stash, not at the smith
 	if (item._iMagical != ITEM_QUALITY_NORMAL && !item._iIdentified) {
-		// Unknown magic: Cain charges the item's full value to name it, so a hero whose purse
-		// is short of that fee would carry the unknown piece for ever - and a pack full of
-		// those deadlocks the town loop (nothing to sell, nothing to identify). Such a piece
-		// is sold as it stands; one the purse can cover is named first, because a known item
-		// fetches more.
-		if (player._pGold >= item._iIvalue)
+		// Unknown magic: naming it at Cain raises the price, but identification must never keep the
+		// pack loaded ("sold not everything"). Name it only when there is room to spare; otherwise
+		// it is sold as it stands.
+		if (player._pGold >= item._iIvalue && FreeInventoryCells(player) > 8 && !BetterThanWorn(player, item))
 			return false;
 		return SmithWouldBuy(item) && SellPrice(item) > 0;
 	}
@@ -337,9 +337,11 @@ bool IsJunk(const Player &player, const Item &item)
 	const int wornValue = WornValueFor(player, item);
 	if (wornValue < 0)
 		return true;                        // there is no slot it could even go into
+	// A piece that beats what is worn is worn, not sold. Everything else goes to the smith: the pack
+	// must end the visit empty of loot, so "is this spare worth a cell" is not a question any more.
 	if (item.isEquipment() && item._iStatFlag && GearScore(player, item) > WornScoreFor(player, item) + UpgradeMargin)
-		return false;                       // a real upgrade is worn, not sold, whatever it cost
-	return item._iIvalue <= wornValue;      // a spare if it does not beat the worn piece
+		return false;
+	return true;
 }
 
 bool IsMiscJunk(const Player &player, const Item &item)
@@ -546,8 +548,10 @@ int BestUpgradePrice(const Player &player)
 			const int score = GearScore(player, candidate);
 			if (!BetterThanWorn(player, candidate))
 				continue;               // no better than what is already worn
-			if (!CanFitItemInInventory(player, candidate))
-				continue;               // no room in the pack or on the body
+			// Space is deliberately not checked here: this only sizes the withdrawal from the stash, and
+			// the pack is emptied by the sell errand right before the upgrade one. Requiring a free slot
+			// now meant the shield never raised the withdrawal, the purse stayed at 2500 and a 3100-gold
+			// shield stayed on the shelf for ever. The purchase itself still checks the space.
 			if (bestPrice < 0 || score > bestScore) {
 				bestPrice = candidate._iIvalue;
 				bestScore = score;
