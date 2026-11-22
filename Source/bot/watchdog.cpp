@@ -192,6 +192,18 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 			chaseBestDistance = distance;
 			chaseProgressTick = ticks;
 		} else if (ticks - chaseProgressTick > ChaseProgressTicks) {
+			// A monster behind a shut door is not unreachable - the door is in the way. The chase
+			// walked up to the door and paced in front of it ("walks in front of the door and does
+			// not open it"), so the door is opened before the monster is given up.
+			Point door {};
+			Point doorStand {};
+			if (FindClosedDoor(*player, door, doorStand) && door.WalkingDistance(Monsters[attackedMonster].position.tile) <= 3
+			    && PathTo(*player, doorStand, false)) {
+				TraceFmt("bot: monster %d is behind the door at (%d,%d), opening it", attackedMonster, door.x, door.y);
+				NoteOrder("door", doorStand);
+				chaseProgressTick = ticks;
+				return;
+			}
 			TraceFmt("bot: chase on monster %d is not closing (distance %d), leaving it alone", attackedMonster, distance);
 			if (attackedMonster >= 0)
 			IgnoreMonster(attackedMonster, ticks + 1800);
