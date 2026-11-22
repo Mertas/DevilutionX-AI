@@ -247,7 +247,12 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 		// Standing still with nothing to fight: the bot's own blocked map may have grown around the
 		// hero (failed routes, written-off tiles) until every direction looked like a wall. Clearing it
 		// and taking one free step is the cure - a stall in a corridor must never be permanent.
-		if (ticks - frozenSince > 90 && ticks - lastCombatTick > 90 && !IsBusy(*player) && ThreatWithin(*player, 2) < 0) {
+		if (ticks - frozenSince > 45 && ticks - lastCombatTick > 45 && !IsBusy(*player) && ThreatWithin(*player, 2) < 0) {
+			// The sweep sector the bot is walking to may be the reason nothing happens (no route,
+			// a cancelled walk): drop it together with the blocked map so a fresh one is chosen.
+			if (sweepSector.x >= 0)
+				MarkSweepSectorDone(sweepSector);
+			exploreGoal = { -1, -1 };
 			std::fill(blockedMap.begin(), blockedMap.end(), 0);
 			if (WanderStep(*player))
 				TraceFmt("bot: no step for %d ticks, cleared the blocked map and walked out of (%d,%d)", ticks - frozenSince, self.x, self.y);
