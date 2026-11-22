@@ -155,8 +155,9 @@ void Tick()
 	// Heartbeat before every guard. When the bot looks frozen the trace used to go completely silent,
 	// and from the outside a paused game, a pending action and a dead hero look identical. This line
 	// is written no matter which guard stops the tick, so the reason is always on record.
-	// Indexed on the call counter, not on ticks: in the menu the game tick stays at 0 and the
-	// condition would be true on every single frame.
+	// Counted before every guard below, so "no heartbeat at all" means bot::Tick() is not called
+	// (the engine is not in its loop), not that some guard returned early.
+	heartbeat++;
 	if (heartbeat % 300 == 0 && MyPlayer != nullptr) {
 		TraceFmt("bot: heartbeat tick=%d enabled=%d paused=%d menu=%d pmode=%d dest=%d hp=%d order=%s%s",
 		    ticks, IsEnabled() ? 1 : 0, PauseMode, (!gbIsMultiplayer && gmenu_is_active()) ? 1 : 0,
@@ -299,7 +300,6 @@ void Tick()
 	UpdateStatusText();
 	orderKind = "idle";
 	orderAt = { -1, -1 };
-	heartbeat++;
 	TraceHeartbeat(*player);
 	// Periodic perception and plan dumps. They are the "what does it see / what does it
 	// think" lines that make a stuck run diagnosable afterwards.
