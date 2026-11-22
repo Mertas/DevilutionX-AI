@@ -397,6 +397,10 @@ bool StairErrand(Player &player)
 	if (!wantTown && !wantDescend)
 		return false;
 	const bool toTown = wantTown;
+	// A quest set level (the Poisoned Water Supply, the Chamber of Bone, ...) has no stairs down:
+	// the exit is the up stairs back to the floor it was entered from. Searching for a down stair
+	// there pointed at nothing, and the hero circled the level until the floor was written off.
+	const bool wantUp = toTown || setlevel != 0;
 	Point stair {};
 	// A remembered staircase comes first: the layout is stable for the level seed, so after
 	// a town trip this walks straight to the way down instead of re-exploring the floor.
@@ -405,9 +409,9 @@ bool StairErrand(Player &player)
 	// search cannot find it and it comes first here.
 	const Point portalHome = toTown ? TownPortalOnThisFloor() : Point { -1, -1 };
 	const Point portalBack = (!toTown && leveltype == DTYPE_TOWN) ? TownPortalInTown() : Point { -1, -1 };
-	const bool remembered = portalHome.x < 0 && portalBack.x < 0 && RememberedStair(toTown, stair);
+	const bool remembered = portalHome.x < 0 && portalBack.x < 0 && RememberedStair(wantUp, stair);
 	bool found = portalHome.x >= 0 || portalBack.x >= 0 || remembered
-	    || (toTown ? FindStair(player, upMessages, 2, stair) : FindStair(player, downMessages, 1, stair));
+	    || (wantUp ? FindStair(player, upMessages, 2, stair) : FindStair(player, downMessages, 1, stair));
 	if (portalHome.x >= 0)
 		stair = portalHome;
 	if (portalBack.x >= 0) {
@@ -416,7 +420,7 @@ bool StairErrand(Player &player)
 			TraceFmt("bot: back to the dungeon through the town portal at (%d,%d)", portalBack.x, portalBack.y);
 	}
 	if (found && !remembered)
-		RememberStair(toTown, stair);
+		RememberStair(wantUp, stair);
 	if (!found) {
 		// A floor with no such staircase at all can never satisfy the order on foot. The old
 		// code simply returned "nothing to walk to" for ever, so the bot that had reached
@@ -445,7 +449,7 @@ bool StairErrand(Player &player)
 			return false;
 		}
 		if (ticks % 300 == 0)
-			TraceFmt("bot: no %s stairs on level %d", toTown ? "way up" : "way down", currlevel);
+			TraceFmt("bot: no %s stairs on level %d", wantUp ? "way up" : "way down", currlevel);
 		return false;   // nothing to walk to on this floor: the caller decides what is next
 	}
 	if (player.position.tile == stair) {
