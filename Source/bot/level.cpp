@@ -172,6 +172,16 @@ void GoTown(Player &player, const char *why)
 /** @brief Watchdog a level change the engine never serviced: the hero would stay off the active level forever. */
 bool CheckPendingLevelChange(Player *player)
 {
+	// Standing on the floor, alive and not changing levels, yet the hero's level field disagrees with
+	// the world: this is not a pending change but a stale field (a new game built from a save can
+	// leave plrlevel behind). Treating it as pending froze everything after this check for ever -
+	// "the bot stands still", with ticks stuck on the same number while the heartbeat kept counting.
+	if (player->_pmode != PM_NEWLVL && player->_pHitPoints > 0 && player->plractive && !player->isOnActiveLevel()) {
+		TraceFmt("bot: hero level %d does not match the world (%d), correcting it", player->plrlevel, currlevel);
+		player->setLevel(currlevel);
+		stallNewLvlHeartbeat = 0;
+		return false;
+	}
 	if (player->_pmode == PM_NEWLVL || !player->isOnActiveLevel()) {
 		if (stallNewLvlHeartbeat == 0) {
 			stallNewLvlHeartbeat = heartbeat;
