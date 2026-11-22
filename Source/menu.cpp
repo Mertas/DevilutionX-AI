@@ -112,6 +112,12 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 			// pick the same hero -> Normal. The dialogs are skipped and their answers are given
 			// here, so the engine builds a fresh world around that character.
 			pfile_read_player_from_save(gSaveNumber, Players[0]);
+			// A new game begins in town with a fresh dungeon: keeping the saved floor put the hero
+			// back on level 8 with the same seed and she died in the same fight five times in a row
+			// ("died at tick 2038" every time), which looks exactly like "no new game started".
+			Players[0].plrlevel = 0;
+			for (bool &visited : Players[0]._pLvlVisited)
+				visited = false;
 			dlgresult = SELHERO_NEW_DUNGEON;
 			gameData->nDifficulty = DIFF_NORMAL;
 			gbLoadGame = false;
