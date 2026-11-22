@@ -197,7 +197,13 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 			// not open it"), so the door is opened before the monster is given up.
 			Point door {};
 			Point doorStand {};
-			if (FindClosedDoor(*player, door, doorStand) && door.WalkingDistance(Monsters[attackedMonster].position.tile) <= 3
+			// "On the way" is the test, not "next to the monster": a door three tiles from the
+			// target can sit twenty tiles from the hero, and the doorway between them is the one
+			// that has to be opened. A closed door that is closer to the monster than the hero is
+			// exactly a door on the route.
+			const int heroDistance = self.WalkingDistance(Monsters[attackedMonster].position.tile);
+			if (FindClosedDoor(*player, door, doorStand)
+			    && door.WalkingDistance(Monsters[attackedMonster].position.tile) < heroDistance
 			    && PathTo(*player, doorStand, false)) {
 				TraceFmt("bot: monster %d is behind the door at (%d,%d), opening it", attackedMonster, door.x, door.y);
 				NoteOrder("door", doorStand);
