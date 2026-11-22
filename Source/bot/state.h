@@ -52,8 +52,14 @@ constexpr int LootSafeRadius = 3;
 /** @brief Ticks a pickup that is already under way keeps the tick (only a melee monster breaks it). */
 constexpr int PickupCommitTicks = 90;
 
-/** @brief Ticks one mission (the fight or the pickup) owns the decision before the other may take over. */
-constexpr int MissionTicks = 60;
+/**
+ * @brief Upper bound on how long one mission owns the decision.
+ *
+ * The mission normally ends when its goal is finished (the monster dies, the pile is picked up);
+ * this is only the safety cap for a goal that turns out to be unreachable. It must be generous -
+ * a few seconds was not enough for a walk across a room.
+ */
+constexpr int MissionTicks = 900;
 
 /** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
 constexpr int SweepFocusTicks = 150;

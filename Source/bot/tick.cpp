@@ -642,8 +642,11 @@ void Tick()
 		}
 		return;
 	}
-	if (mission == 1)
-		return;                         // the fight owns the tick until its window ends
+	if (mission == 1) {
+		// The fight could not act this tick (the target died, moved out of reach, or the errand
+		// asked for something else): drop the lock instead of holding the tick with nothing to do.
+		mission = 0;
+	}
 
 	// A set level (Chamber of Bone and the other side areas) is left by its own way back: the
 	// engine keeps the floor it was entered from, and there are no down stairs inside.
