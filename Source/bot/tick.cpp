@@ -56,6 +56,8 @@ void ResetRunState();
 static int deathsThisRun = 0;
 /** @brief Tick of the last "build a new game" request, -1 when none is pending. */
 static int restartRequestedTick = -1;
+/** @brief A death has loaded the checkpoint and the new game is still to be asked for. */
+static bool newGameAfterLoad = false;
 
 /** @brief Decide whether the pack, the wounds or the sweep earn a walk to town, and start it. */
 bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
@@ -1008,11 +1010,19 @@ bool HandleDeath(Player *player)
 			// new world, Normal difficulty - exactly the manual ESC -> New Game -> hero -> Normal
 			// sequence, only without the clicks. Three deaths in a row fall back to getting up in
 			// place, so a lethal spot cannot turn into an endless restart.
-			// Death: ask the engine for a new game and let StartGame's loop build it. This is the
-			// sequence that worked: the hero dialog answers itself (same hero, Normal, in town),
-			// so no menu choice is ever needed. The request is repeated by the watchdog at the top
-			// of Tick() if the engine does not get there, so a stuck death menu cannot stop it.
-			Trace("bot: died, starting a new game with the same hero");
+			// Death, the way the player does it by hand: "Load Game" first (the checkpoint comes back
+			// with the gear on), then "New Game" -> our hero -> Normal, and the bot carries on. The
+			// two steps are split over two ticks so the engine finishes the load before the new game
+			// is asked for; between them the bot issues no orders of its own.
+			if (!newGameAfterLoad) {
+				newGameAfterLoad = true;
+				Trace("bot: died, loading the last save");
+				std::fflush(nullptr);
+				gamemenu_load_game(false);
+				return true;
+			}
+			newGameAfterLoad = false;
+			Trace("bot: starting a new game with the loaded hero (Normal)");
 			RequestAutoNewGame();
 			gbRunGameResult = true;
 			gamemenu_new_game();
