@@ -705,6 +705,9 @@ void Tick()
 		// There is no way down inside a side area: a stale descend order from the floor that was
 		// entered from (or from the rush logic) must not make the bot run into the walls.
 		wantDescend = false;
+		// Standing inside a set level IS the visit: this is the only place that can tell it apart
+		// from a planned route that never arrived.
+		MarkChamberVisited();
 		// Read the chamber first (the books are the quest), then walk out; a long stay is a
 		// fallback so a chamber with nothing to do cannot pin the hero there.
 		if (setLevelSince < 0)

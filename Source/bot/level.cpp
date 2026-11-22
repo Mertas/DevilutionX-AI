@@ -793,10 +793,11 @@ bool ChamberOfBoneErrand(Player &player, Point self)
 	}
 	if (PathTo(player, entry, false)) {
 		NoteOrder("quest", entry);
-		// Committed: the route ends on the entrance tile, and the engine enters on arrival.
-		// Marking it here is what stops the second visit - the previous version only marked the
-		// one-step case, so a routed entry left the flag false and the errand came back.
-		chamberVisited = true;
+		// Deliberately NOT marked as visited here: a planned route is not an entry. Marking it on the
+		// commit meant one failed walk (the tile was unreachable, 2335 tiles of search found no way)
+		// closed the Chamber of Bone for the whole run - and the level reset then wrote the entrance
+		// off as blocked, so the bot walked past the quest stairs for ever. The flag is set inside the
+		// chamber instead (SetChamberVisited from the set-level block).
 		return true;
 	}
 	return false;
