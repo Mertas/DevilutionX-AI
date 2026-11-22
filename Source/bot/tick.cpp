@@ -216,11 +216,13 @@ void Tick()
 	// tick, so two goals a few tiles apart made the hero alternate between them for thousands of ticks
 	// without moving ("chase" and "object", "chase" and "pickup"). While a step is running and the
 	// order is younger than OrderHoldTicks, the bot simply lets it play.
-	// A pending action counts as progress too: the chest/door ping-pong issued ACTION_OPERATE on
-	// alternating ticks with no walkpath at all, so a step-only test never held the tick and the
-	// hero stood between two goals three tiles apart.
-	if (MyPlayer != nullptr && (MyPlayer->walkpath[0] != WALK_NONE || MyPlayer->destAction != ACTION_NONE)
-	    && ticks - lastOrderIssuedTick < OrderHoldTicks)
+	// One decision per OrderHoldTicks, whatever the previous order was: every ping-pong in the logs
+	// (chest vs door, chase vs pickup, sector vs wander) is the same thing - two branches trading the
+	// tick and each replacement cancelling the order of the previous one. Holding the decision for a
+	// few ticks after ANY order lets the hero actually move, and the cost is a reaction delay of a
+	// fraction of a second. A monster at arm's length still breaks the hold: that has to be answered
+	// immediately.
+	if (MyPlayer != nullptr && ticks - lastOrderIssuedTick < OrderHoldTicks && ApproachableMonster(*MyPlayer, 1) < 0)
 		return;
 	// A death has to be handled BEFORE the pause guard: the engine opens its own death menu on the
 	// same frame (MyPlayerIsDead, gamemenu_on), the guard below then returns for ever and the bot
