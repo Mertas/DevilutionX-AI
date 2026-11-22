@@ -826,7 +826,11 @@ void Tick()
 		// a chest" without doing either.
 		if (workKind == 1 && ticks < workUntil && lootOffered) {
 			choose = 1;
-		} else if (workKind == 2 && ticks < workUntil && furnitureOffered) {
+		} else if (workKind == 2 && ticks < workUntil) {
+			// A sarcophagus (or any container) stops being "interactable" while its opening
+			// animation runs, so it vanishes from the offer list for a few ticks. The sweep used to
+			// fall back to loot exactly then, which cancelled the operate; the container reset, was
+			// offered again, and the hero walked back and forth in front of it for ever.
 			choose = 2;
 		} else if (lootOffered && furnitureOffered) {
 			if (workKind == 1 && lootDistance <= furnitureDistance + 3)
@@ -862,6 +866,8 @@ void Tick()
 				NoteOrder("object");
 				return;
 			}
+			if (workKind == 2 && ticks < workUntil)
+				return;             // the container is opening: wait it out instead of switching to loot
 			if (PickUpNearby(*player)) {
 				workKind = 1;
 				workUntil = ticks + SweepFocusTicks;
