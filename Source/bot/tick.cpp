@@ -903,6 +903,9 @@ void ResetRunState()
 	wentToTown = false;
 	ResetTownTasks();
 	InvalidateRoomGraph();     // a new game reuses level numbers with a different plan
+	// A new game is a fresh start for the death counter as well: without this the fourth death of a
+	// session silently fell back to "get up in place" and no new game was ever built again.
+	deathsThisRun = 0;
 	Trace("bot: new game, bot state cleared");
 }
 
