@@ -181,7 +181,14 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 	}
 	if (attackedMonster >= 0) {
 		const int distance = self.WalkingDistance(Monsters[attackedMonster].position.tile);
-		if (distance < chaseBestDistance) {
+		if (distance <= 1) {
+			// Adjacent: there is nothing left to close. The timer used to expire here and ignore the
+			// very monster that was chewing on the hero, and a surrounded hero (every neighbouring
+			// tile taken) then had no route anywhere - the "stuck in the pack, never attacks" case.
+			// The swing loop guard above already covers blows that really never land.
+			chaseBestDistance = distance;
+			chaseProgressTick = ticks;
+		} else if (distance < chaseBestDistance) {
 			chaseBestDistance = distance;
 			chaseProgressTick = ticks;
 		} else if (ticks - chaseProgressTick > ChaseProgressTicks) {
