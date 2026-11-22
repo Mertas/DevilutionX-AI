@@ -623,13 +623,27 @@ void Tick()
 	if (QuestFloorErrand(*player, self))
 		return;
 
-	// A pickup that is already being walked to holds the tick for a moment: the scroll two steps
-	// away was abandoned for a monster ten tiles off and the hero "tried to take it, did not, and
-	// went after a monster". Only a monster close enough to hit breaks the walk.
-	const bool pickupInProgress = pickupTarget >= 0 && ticks - pickupSince < PickupCommitTicks
-	    && ApproachableMonster(*player, 1) < 0;
-	if (!pickupInProgress && AttackOrApproach(player, self, target, targetDistance))
+	// One mission at a time. The fight and the pickup branches used to take turns every single
+	// tick - "act chase at (23,61)" / "act pickup at (29,54)" for hundreds of ticks - and each
+	// new order cleared the step the previous one had started, so the hero stood still between
+	// two goals two tiles apart. Whichever branch acts first now owns the next MissionTicks.
+	static int mission = 0;                 // 0 none, 1 fight, 2 loot
+	static int missionUntil = 0;
+	if (ticks >= missionUntil)
+		mission = 0;
+	if (mission == 1 && target < 0 && chaseTarget < 0)
+		mission = 0;
+	if (mission == 2 && pickupTarget < 0)
+		mission = 0;
+	if (mission != 2 && AttackOrApproach(player, self, target, targetDistance)) {
+		if (mission == 0) {
+			mission = 1;
+			missionUntil = ticks + MissionTicks;
+		}
 		return;
+	}
+	if (mission == 1)
+		return;                         // the fight owns the tick until its window ends
 
 	// A set level (Chamber of Bone and the other side areas) is left by its own way back: the
 	// engine keeps the floor it was entered from, and there are no down stairs inside.
@@ -715,7 +729,9 @@ void Tick()
 	// is picked up when the fight is over (or the target is gone/ignored).
 	const bool chasePending = chaseTarget >= 0 && chaseTarget < static_cast<int>(MaxMonsters)
 	    && activeMonsterFlag[chaseTarget] && !IsMonsterDead(Monsters[chaseTarget]) && !IsMonsterIgnored(chaseTarget);
-	if (!chasePending && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player)) {
+	if (!chasePending && mission != 1 && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player)) {
+		mission = 2;
+		missionUntil = ticks + MissionTicks;
 		NoteOrder("pickup");
 		return;
 	}

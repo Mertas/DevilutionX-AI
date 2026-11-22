@@ -52,6 +52,9 @@ constexpr int LootSafeRadius = 3;
 /** @brief Ticks a pickup that is already under way keeps the tick (only a melee monster breaks it). */
 constexpr int PickupCommitTicks = 90;
 
+/** @brief Ticks one mission (the fight or the pickup) owns the decision before the other may take over. */
+constexpr int MissionTicks = 60;
+
 /** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
 constexpr int SweepFocusTicks = 150;
 
