@@ -1052,6 +1052,23 @@ bool PathTo(Player &player, Point target, bool endspace)
 			    target.x, target.y, player.position.tile.x, player.position.tile.y);
 	}
 	if (!routed) {
+		// No way to the destination: the usual reason is a shut door into the room it sits in.
+		// Whatever the destination is - a monster, a pile, a chest, the stairs - the door that
+		// stands between the hero and it is opened first, and the caller simply walks there.
+		static bool inDoorDetour = false;
+		Point door {};
+		Point doorStand {};
+		if (!inDoorDetour && FindClosedDoor(player, door, doorStand)
+		    && door.WalkingDistance(target) < player.position.tile.WalkingDistance(target)) {
+			inDoorDetour = true;
+			const bool detour = PathTo(player, doorStand, false);
+			inDoorDetour = false;
+			if (detour) {
+				if (ticks % 60 == 0)
+					TraceFmt("bot: the door at (%d,%d) is on the way to (%d,%d), opening it first", door.x, door.y, target.x, target.y);
+				return true;
+			}
+		}
 		if (ticks % 60 == 0)
 			TraceFmt("bot: no route to (%d,%d) from (%d,%d): %s after %d tiles (goal walkable %d, start walkable %d)",
 			    target.x, target.y, player.position.tile.x, player.position.tile.y, routeFail, routeExpanded,
