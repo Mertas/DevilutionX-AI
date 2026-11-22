@@ -439,6 +439,11 @@ void HandleLevelChange(Player *player, Point self)
  */
 bool QuestFloorErrand(Player &player, Point self)
 {
+	// A monster within reach outranks every quest errand. The Gharbad walk (level 4) took the tick
+	// from the fight on alternate ticks and the hero walked past the pack to him without killing
+	// anything - "goes to the exit bumping into monsters and not fighting them".
+	if (ApproachableMonster(player, 3) >= 0)
+		return false;
 	if (Quests[Q_LTBANNER].IsAvailable()) {
 		// The saved quest state can be ahead of a freshly generated level: _qvar1 says the wall
 		// into the sign chamber was opened in an earlier game while this world's set piece is
