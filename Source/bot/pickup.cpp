@@ -63,6 +63,29 @@ bool DropCheapestItem(Player &player)
  * whichever is closer, so the hero no longer finishes every coin on the floor before walking
  * to the chest standing next to it.
  */
+/**
+ * @brief True when a unique item is lying within @p reach of the hero.
+ *
+ * A room full of monsters in front of a unique is a job in order: kill them, then take it. The sweep
+ * kept trading that pickup for chests and barrels, so the amulet stayed on the floor while the hero
+ * circled the room.
+ */
+bool UniqueLootNear(const Player &player, int reach)
+{
+	const Point self = player.position.tile;
+	for (int i = 0; i < ActiveItemCount; i++) {
+		const int ii = ActiveItems[i];
+		const Item &item = Items[ii];
+		if (item.isEmpty() || item._iMagical != ITEM_QUALITY_UNIQUE)
+			continue;
+		if (dItem[item.position.x][item.position.y] == 0)
+			continue;
+		if (self.WalkingDistance(item.position) <= reach)
+			return true;
+	}
+	return false;
+}
+
 bool FindBestLoot(const Player &player, Point &at, int reach)
 {
 	const Point self = player.position.tile;

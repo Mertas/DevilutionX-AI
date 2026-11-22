@@ -837,7 +837,10 @@ void Tick()
 		// A chase that is already running counts as combat too: the sweep order issued on the ticks
 		// the chase did not attack (monster five tiles away, still being walked to) cancelled it, and
 		// "act chase" / "act object" alternated while the hero stood in place.
-		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0) {
+		// A unique lying in the room is a job in order: fight the pack that guards it first, then take
+		// it. Furniture errands kept taking the tick, so the amulet was never fetched.
+		const bool uniquePending = UniqueLootNear(*player, 15);
+		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending) {
 			choose = 0;
 			lootDistance = 1 << 20;
 		}
@@ -931,7 +934,9 @@ void Tick()
 	}
 
 	// Nothing reachable nearby: keep exploring the level for monsters or stairs.
-	if (currentArm == 1 || ticks % 3 == 0) {
+	// Same rule for the crawl: while a unique is waiting in the room, hunt and fetch instead of
+	// wandering off to another corner.
+	if (!UniqueLootNear(*player, 15) && (currentArm == 1 || ticks % 3 == 0)) {
 		NoteOrder("wander");
 		WanderStep(*player);
 	}

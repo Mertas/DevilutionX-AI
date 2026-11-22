@@ -434,7 +434,13 @@ bool WantsLootItem(const Player &player, const Item &item)
 	// it, and an unidentified unique belongs in the stash. IsJunk() deliberately refuses to
 	// judge an unidentified item, so without this line every blue drop was walked past.
 	if (item._iMagical == ITEM_QUALITY_UNIQUE) {
-		TraceFmt("bot: a unique is on the floor: %s (type %d, value %d)", item._iIName, static_cast<int>(item._itype), item._iIvalue);
+		// Once every few seconds, not once per tick: an unreachable unique (a room full of monsters in
+		// front of it) filled the whole trace with the same line.
+		static int lastUniqueReport = -1000;
+		if (ticks - lastUniqueReport > 300) {
+			lastUniqueReport = ticks;
+			TraceFmt("bot: a unique is on the floor: %s (type %d, value %d)", item._iIName, static_cast<int>(item._itype), item._iIvalue);
+		}
 		return true;                        // a unique is never left behind, named or not
 	}
 	if (item._iMagical != ITEM_QUALITY_NORMAL && !item._iIdentified)

@@ -31,6 +31,9 @@ void StartRuntimeBot()
 		return;
 	runtimeBotActive = true;
 	runtimeNormalMode = true;
+	// The field kept saying "stopped" after Start: the status text has to follow the state, not the
+	// last order.
+	SetStatusText("bot: started");
 	Trace("bot: started from the in-game panel");
 }
 

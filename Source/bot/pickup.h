@@ -27,6 +27,9 @@ int LootInterruptRadius();
 
 /** @brief Nearest wanted pile, without touching the sticky target (a distance probe). */
 bool FindBestLoot(const Player &player, Point &at, int reach = PickupReach);
+
+/** @brief True when a unique item is lying within @p reach of the hero. */
+bool UniqueLootNear(const Player &player, int reach);
 bool LootLeft(const Player &player);
 void IgnorePickup(int index, Point at);
 
