@@ -509,15 +509,25 @@ bool StairErrand(Player &player)
 	// never planned from that tile.
 	const int stairDx = std::abs(static_cast<int>(player.position.tile.x) - static_cast<int>(stair.x));
 	const int stairDy = std::abs(static_cast<int>(player.position.tile.y) - static_cast<int>(stair.y));
-	if (stairDx <= 1 && stairDy <= 1 && !IsBusy(player) && PosOkPlayer(player, stair)) {
+	if (stairDx <= 1 && stairDy <= 1 && !IsBusy(player)) {
 		const Direction dir = GetDirection(player.position.tile, stair);
-		if (dir != Direction::NoDirection) {
+		const bool walkable = PosOkPlayer(player, stair);
+		// A portal is a missile, not a piece of terrain, and the engine lets the hero walk into
+		// it even when the tile reports itself as taken (an item pile, a corpse, the portal's own
+		// presence). Only a real monster on the tile is a reason to stay: it has to be killed
+		// first, which the combat code does anyway.
+		const bool monsterOnStair = FindMonsterAtPosition(stair) != nullptr;
+		if (dir != Direction::NoDirection && (walkable || !monsterOnStair)) {
+			if (!walkable && ticks % 120 == 0)
+				TraceFmt("bot: the %s tile (%d,%d) is not walkable, stepping into it anyway", toTown ? "portal" : "stair", stair.x, stair.y);
 			player.walkpath[0] = WalkCode[static_cast<size_t>(dir)];
 			player.walkpath[1] = WALK_NONE;
 			wantsMove = true;
 			stepsTaken += 1;
 			return true;
 		}
+		if (monsterOnStair >= 0 && ticks % 120 == 0)
+			TraceFmt("bot: a monster stands on the %s tile (%d,%d), clearing it first", toTown ? "portal" : "stair", stair.x, stair.y);
 	}
 	// A route that exists is not progress. The planner happily re-issues a walk through a
 	// shut door or around a pocket, the hero paces the same tiles, experience stands still
