@@ -87,6 +87,11 @@ bool FindBestLoot(const Player &player, Point &at, int reach)
 	return found;
 }
 
+int LootInterruptRadius()
+{
+	return pickupTarget >= 0 ? 1 : LootSafeRadius;
+}
+
 bool PickUpNearby(Player &player, int reach)
 {
 	// Nothing on this floor fits the pack right now: do not spend ticks walking to piles

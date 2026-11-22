@@ -16,6 +16,15 @@ constexpr int PickupReach = 200;
 
 bool PickUpNearby(Player &player, int reach = PickupReach);
 
+/**
+ * @brief Radius in which a monster cancels looting.
+ *
+ * Narrower once a pile is already being walked to: the old fixed radius aborted the walk whenever a
+ * monster stepped inside it, the monster then left, the pile was chosen again - the hero ping-ponged
+ * between the monster and the gold. Close enough to hit still interrupts, nothing else does.
+ */
+int LootInterruptRadius();
+
 /** @brief Nearest wanted pile, without touching the sticky target (a distance probe). */
 bool FindBestLoot(const Player &player, Point &at, int reach = PickupReach);
 bool LootLeft(const Player &player);

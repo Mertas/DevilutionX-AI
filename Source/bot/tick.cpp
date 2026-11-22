@@ -342,7 +342,7 @@ void Tick()
 		Point lootAt {};
 		Point objectAt {};
 		Point standOn {};
-		rushLocalWork = (ApproachableMonster(*player, LootSafeRadius) < 0 && ticks >= pickupNoRoomUntil && FindBestLoot(*player, lootAt, RushLocalRadius))
+		rushLocalWork = (ApproachableMonster(*player, LootInterruptRadius()) < 0 && ticks >= pickupNoRoomUntil && FindBestLoot(*player, lootAt, RushLocalRadius))
 		    || FindLootableObject(*player, RushLocalRadius, objectAt, standOn) || FindBarrelToSmash(*player, RushLocalRadius, lootAt);
 	}
 	// A pending walk to the stairs is serviced before any clearing logic: otherwise the
@@ -704,7 +704,7 @@ void Tick()
 	// loot, work, loot for hours - the hero looked like it could not make up its mind, walked
 	// between monsters with its pack open and left fights half-finished. Monsters always come
 	// first; the room has to be quiet before the pack opens.
-	if (ApproachableMonster(*player, LootSafeRadius) < 0 && PickUpNearby(*player)) {
+	if (ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player)) {
 		NoteOrder("pickup");
 		return;
 	}
@@ -730,7 +730,7 @@ void Tick()
 		// the closest work: the sweep picked a pile, PickUpNearby() refused it, the chase of the
 		// nearest monster failed, and the status flipped between "chasing" and "picking up"
 		// until the town trip finally won.
-		if (ApproachableMonster(*player, LootSafeRadius) < 0 && ticks >= pickupNoRoomUntil
+		if (ApproachableMonster(*player, LootInterruptRadius()) < 0 && ticks >= pickupNoRoomUntil
 		    && FindBestLoot(*player, lootAt, rush ? RushLocalRadius : PickupReach))
 			lootDistance = self.WalkingDistance(lootAt);
 		Point objectAt {};
