@@ -1008,16 +1008,15 @@ bool HandleDeath(Player *player)
 			// new world, Normal difficulty - exactly the manual ESC -> New Game -> hero -> Normal
 			// sequence, only without the clicks. Three deaths in a row fall back to getting up in
 			// place, so a lethal spot cannot turn into an endless restart.
-			// Restarting the game from inside a tick cannot be done reliably: the moment the engine
-			// leaves the run (menu, hero dialog, new world) bot::Tick() is no longer called at all,
-			// so no code of ours can push it further - that is the "died and nothing happened" and
-			// the "sits in the menu for ever" reports. The launcher does it instead: exit with a
-			// distinguished code and play.cmd starts the game again with the same hero, which is the
-			// path that always worked.
-			Trace("bot: died, handing the restart to the launcher (exit code 11)");
+			// Death: ask the engine for a new game and let StartGame's loop build it. This is the
+			// sequence that worked: the hero dialog answers itself (same hero, Normal, in town),
+			// so no menu choice is ever needed. The request is repeated by the watchdog at the top
+			// of Tick() if the engine does not get there, so a stuck death menu cannot stop it.
+			Trace("bot: died, starting a new game with the same hero");
 			RequestAutoNewGame();
-			std::fflush(nullptr);
-			std::_Exit(11);
+			gbRunGameResult = true;
+			gamemenu_new_game();
+			restartRequestedTick = ticks;
 			return true;
 			deathsThisRun = 0;
 			Trace("bot: died three times on the same spot, getting back up in place");

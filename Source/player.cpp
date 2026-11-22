@@ -3407,18 +3407,6 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 		return;
 	}
 
-	// The bot plays unattended: end the process here, on the engine's own death frame, and let the
-	// launcher start the same hero again. This is the only place guaranteed to run - the engine
-	// opens its death menu, which pauses the game, and bot::Tick() is not called at all while the
-	// game is paused, so every restart attempt from inside a tick ended with the menu on screen and
-	// nothing happening. Exiting before the body is disturbed also leaves the checkpoint untouch
-	// (no scattered gear, no gold loss).
-	if (&player == MyPlayer && bot::IsEnabled()) {
-		bot::Trace("bot: died on the engine death frame, handing the restart to the launcher");
-		std::fflush(nullptr);
-		std::_Exit(11);
-	}
-
 	if (&player == MyPlayer) {
 		NetSendCmdParam1(true, CMD_PLRDEAD, static_cast<uint16_t>(deathReason));
 	}
