@@ -175,6 +175,31 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// bot state, so a tick that found nothing returned last tick's monster - usually the
 	// corpse the hero had just killed - and every swing after that went into empty air.
 	int target = -1;
+	// Fight what is next to the hero before anything else. The trace showed the hero surrounded by
+	// four monsters while it kept ordering a chase on one nine tiles away, alternating that order
+	// with a side-step around a corner - it never turned to the pack that was hitting it.
+	if (!escapeRun) {
+		int nearest = -1;
+		int nearestDistance = 1 << 20;
+		for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+			const Monster &monster = Monsters[i];
+			if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+				continue;
+			if (!CanMeleeAttack(*player, monster.position.tile))
+				continue;
+			if (player->getCharacterLevel() < 10 && IsForbiddenUnique(monster))
+				continue;
+			const int distance = self.WalkingDistance(monster.position.tile);
+			if (distance < nearestDistance) {
+				nearestDistance = distance;
+				nearest = i;
+			}
+		}
+		if (nearest >= 0) {
+			targetDistance = nearestDistance;
+			return nearest;
+		}
+	}
 	// The monster that just shot the hero outranks everything, including the sticky target:
 	// a ranged attacker behind a closed door is invisible to the nearest-monster scan (the
 	// door tile is not walkable), so the hero used to collect loot while arrows came through
