@@ -586,6 +586,17 @@ bool ShopSellListStep(Player &player)
 	// short end of a list that was just rebuilt by a sale). There is no stock index here -
 	// and -1 would read as belt slot 0, which is exactly how a single sale ended the visit.
 	if (cursor < 0) {
+		// A sale rebuilds the list and the highlight starts over at the top, so the walk ended at the
+		// first "Back" while the pack still held junk - "sold almost nothing in town", twice in a row.
+		// Re-open the list while there is something to sell, a few rounds at most.
+		if (shop.sellRounds < 4 && FindJunk(player) >= 0) {
+			++shop.sellRounds;
+			shop.lastCursor = -1;
+			shop.listDone = false;
+			TraceFmt("bot: sell list restarted, junk still in the pack (%d)", FindJunk(player));
+			StoreESC();             // back to the vendor menu, the Sell entry is taken again
+			return true;
+		}
 		shop.listDone = true;       // cursor stopped moving: nothing else to sell
 		StoreESC();                 // back to the vendor menu
 		return true;

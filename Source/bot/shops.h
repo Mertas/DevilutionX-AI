@@ -48,6 +48,7 @@ struct ShopVisit {
 	Point badGoal[8] {};    ///< counter tiles that turned out to be walled off
 	int badGoals = 0;
 	int sellSlot = -1;      ///< pack slot the smith is being asked about
+	int sellRounds = 0;     ///< times the sell list was re-opened for the junk still in the pack
 	int buyLine = -1;       ///< stock index the vendor is being asked about
 	int buyPrice = 0;       ///< price on the tag of the item being bought
 	bool listDone = false;  ///< the list has been walked to its end
