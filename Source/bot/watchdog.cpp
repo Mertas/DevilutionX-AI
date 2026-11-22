@@ -10,6 +10,7 @@
 #include "bot/combat.h"
 #include "bot/doors.h"
 #include "bot/explore.h"
+#include "bot/explore.h"
 #include "bot/items.h"
 #include "bot/level.h"
 #include "bot/loot.h"
@@ -242,6 +243,15 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 					BeginWallFollow();
 				TraceFmt("bot: frozen on (%d,%d) with monster %d near, stepping away", self.x, self.y, near);
 			}
+		}
+		// Standing still with nothing to fight: the bot's own blocked map may have grown around the
+		// hero (failed routes, written-off tiles) until every direction looked like a wall. Clearing it
+		// and taking one free step is the cure - a stall in a corridor must never be permanent.
+		if (ticks - frozenSince > 90 && ticks - lastCombatTick > 90 && !IsBusy(*player) && ThreatWithin(*player, 2) < 0) {
+			std::fill(blockedMap.begin(), blockedMap.end(), 0);
+			if (WanderStep(*player))
+				TraceFmt("bot: no step for %d ticks, cleared the blocked map and walked out of (%d,%d)", ticks - frozenSince, self.x, self.y);
+			frozenSince = ticks;
 		}
 	}
 	// Nothing attacked for a long while while a monster stands in reach: fight it.
