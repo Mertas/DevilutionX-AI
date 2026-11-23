@@ -80,6 +80,8 @@ bool UniqueLootNear(const Player &player, int reach)
 			continue;
 		if (dItem[item.position.x][item.position.y] == 0)
 			continue;
+		if (IsLevelTrigger(item.position))
+			continue;               // on the stairs: walking there changes the floor
 		if (self.WalkingDistance(item.position) <= reach)
 			return true;
 	}
@@ -97,6 +99,10 @@ bool FindBestLoot(const Player &player, Point &at, int reach)
 			continue;
 		const Item &item = Items[ii];
 		if (item.isEmpty() || dItem[item.position.x][item.position.y] == 0)
+			continue;
+		// Loot lying ON a staircase cannot be picked up by walking to it: stepping there changes the
+		// level first. The gold on the way up sent the hero a floor up, then down again, then up again.
+		if (IsLevelTrigger(item.position))
 			continue;
 		if (!WantsLootItem(player, item))
 			continue;
