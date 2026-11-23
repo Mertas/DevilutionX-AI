@@ -343,6 +343,14 @@ bool OperateNearbyObject(Player &player)
 			// for a while as soon as the order is given - one visit per container is enough.
 			containerIgnored = objectPos;
 			containerIgnoreUntil = ticks + (IsBookObject(*object) ? 900 : 300);
+			if (IsBookObject(*object)) {
+				// Read once, never again: a book or a lever has nothing more to give, and the attempted
+				// counter is reset by every object handled in between, so the "three tries" write-off never
+				// fired and the hero walked back to the same book every few minutes ("read the mythical
+				// book again" for the third time).
+				if (std::find(DeadObjects().begin(), DeadObjects().end(), objectPos) == DeadObjects().end())
+					DeadObjects().push_back(objectPos);
+			}
 			usefulActions++;
 			return true;
 		}
