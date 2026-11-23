@@ -308,6 +308,11 @@ void HandleLevelChange(Player *player, Point self)
 			// old rule only skipped the sweep of a *finished* floor, so every pack trip sent the
 			// hero sweeping level 1 again and the dive never got past level 3.
 			skipSweepAfterTown = townLeaveSwept || currlevel < savedLevel;
+			// The shortcut is a head start, not a permanent state: it used to stay set until the
+			// next level change, and since the loot gate keeps the floor open, a floor that came
+			// back "not finished" never swept again - the hero stood rooted with 54 items on the
+			// floor and 4000 ticks went by. It now expires on its own.
+			skipSweepUntil = skipSweepAfterTown ? ticks + SkipSweepTicks : 0;
 			if (currlevel < savedLevel) {
 				// Back in the dungeon but above the floor the trip left: keep descending.
 				wantDescend = true;

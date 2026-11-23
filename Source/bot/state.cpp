@@ -81,6 +81,7 @@ int stairBestDist = 1 << 20;
 Point stairGoal {};
 
 bool skipSweepAfterTown = false;
+int skipSweepUntil = 0;
 
 bool townLeaveSwept = false;
 

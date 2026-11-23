@@ -506,6 +506,14 @@ void Tick()
 	}
 	// A rush is a hunting pass too: it may run down the stairs, it does not stop for loot.
 	const bool lootPhaseNow = floorPhase == FloorPhase::Loot || floorPhase == FloorPhase::Quests;
+	// "Back from town, straight to the stairs" is a head start, never a permanent state. It used
+	// to hold until the next level change; on a floor that came back unfinished the loot gate
+	// refused the stairs and this shortcut refused the sweep, so the hero stood rooted among 54
+	// items while the watchdog kept "breaking it free". It now expires on its own.
+	if (skipSweepAfterTown && ticks > skipSweepUntil) {
+		skipSweepAfterTown = false;
+		Trace("bot: the walk back from town is over, resuming the floor");
+	}
 	bool rushLocalWork = false;
 	if (rush && lootPhaseNow && !IsBusy(*player)) {
 		Point lootAt {};
@@ -995,7 +1003,7 @@ void Tick()
 	// Clear is the hunting pass: coins and chests can wait (a barrel in the way is broken by
 	// PathTo itself), so the sweep of loot and furniture starts with the loot pass.
 	// (the phase gate is decided above, before the underfoot pickup)
-	if (looting && !skipSweepAfterTown) {
+	if (looting) {
 		// One queue for the floor: a pile, a chest, a bookcase, a lever or a barrel. The kind of
 		// work does not order the queue - the walk it costs does. Working one kind to exhaustion
 		// first (all the gold, then all the chests) sent the hero past the chest standing next to

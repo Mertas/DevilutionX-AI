@@ -216,6 +216,10 @@ extern Point stairGoal;
 constexpr int NewLvlGrace = 600;
 
 extern bool skipSweepAfterTown;
+/** @brief Level tick after which the "back from town, head for the stairs" shortcut expires. */
+extern int skipSweepUntil;
+/** @brief How long the shortcut outranks the sweep after a town trip (about ten seconds). */
+constexpr int SkipSweepTicks = 600;
 
 extern bool townLeaveSwept;
 
