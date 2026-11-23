@@ -840,7 +840,9 @@ void Tick()
 		// A unique lying in the room is a job in order: fight the pack that guards it first, then take
 		// it. Furniture errands kept taking the tick, so the amulet was never fetched.
 		const bool uniquePending = UniqueLootNear(*player, 15);
-		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending) {
+		// A door errand in flight outranks the sweep as well: "act door at (90,53)" and "act object"
+		// alternated every few ticks and the hero stood between the two errands.
+		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending || DoorErrandPending()) {
 			choose = 0;
 			lootDistance = 1 << 20;
 		}

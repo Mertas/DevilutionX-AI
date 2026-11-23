@@ -377,6 +377,22 @@ int exploreGoalSince = 0;
 Direction wanderDir = Direction::NoDirection;
 
 /** @brief Pick the next exploration step: one frontier at a time, held until reached. */
+/** @brief The door errand currently being carried out, if any. */
+static Point pendingDoorErrand { -1, -1 };
+static int pendingDoorUntil = 0;
+
+/**
+ * @brief True while a door errand owns the decision.
+ *
+ * A shut door is the way into the next room, so the sweep must not trade that walk for a chest next to
+ * it: "act door at (90,53)" and "act object" alternated every few ticks while the hero stood between
+ * them.
+ */
+bool DoorErrandPending()
+{
+	return pendingDoorErrand.x >= 0 && ticks < pendingDoorUntil;
+}
+
 bool WanderStep(Player &player)
 {
 	const Point from = player.position.tile;
@@ -426,7 +442,9 @@ bool WanderStep(Player &player)
 			// watchdogs write off most often (a refused step, a corner), and once they are marked
 			// the route to the door fails while the way is open - "cannot reach the door round the
 			// corner", with the hero wandering beside it. A* still rejects real walls.
-			TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
+			pendingDoorErrand = door;
+		pendingDoorUntil = ticks + 300;
+		TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
 		wanderDir = Direction::NoDirection;
 		return true;
 	} else if (door.x >= 0) {

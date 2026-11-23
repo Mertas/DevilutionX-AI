@@ -62,6 +62,8 @@ constexpr int ExploreGoalTicks = 600;   // ticks one frontier may hold the crawl
 extern Direction wanderDir;
 
 /** @brief Pick the next exploration step: one frontier at a time, held until reached. */
+bool DoorErrandPending();
+
 bool WanderStep(Player &player);
 
 /** @brief Remember which tiles the hero can see from here. */
