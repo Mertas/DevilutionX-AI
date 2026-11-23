@@ -170,6 +170,43 @@ static int ReachableLiveMonsters()
 	return count;
 }
 
+// A floor is a loot job once fewer than this many monsters are left and none is in sight.
+static const int FewMonstersLeft = 10;
+static const int FewHuntRange = 18;
+static const int FewHuntStallTicks = 900;
+
+/**
+ * @brief Few monsters left and not one of them within a short walk.
+ *
+ * The request: a floor with fewer than ten monsters left and no way to find them is a floor to
+ * loot, not to pace until the clear limit runs out. A straggler the router can bring the hero to
+ * in a short errand is still a job, so the test asks about the nearest one - behind a wall, in a
+ * room the search has not opened, or simply across the map, it is out of sight.
+ */
+static bool StragglersOutOfSight()
+{
+	if (MyPlayer == nullptr)
+		return false;
+	int alive = 0;
+	int nearest = -1;
+	for (int i = 0; i < MAXMONSTERS; i++) {
+		if (!activeMonsterFlag[i])
+			continue;
+		const Monster &monster = Monsters[i];
+		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
+			continue;
+		if (MyPlayer->getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*MyPlayer))
+			continue;
+		alive++;
+		const int walk = ReachDistanceNear(monster.position.tile);
+		if (walk >= 0 && (nearest < 0 || walk < nearest))
+			nearest = walk;
+	}
+	if (alive == 0 || alive >= FewMonstersLeft)
+		return false;
+	return nearest < 0 || nearest > FewHuntRange;
+}
+
 /**
  * @brief Advance the floor's pass when the current one has nothing left.
  *
@@ -194,6 +231,14 @@ static void UpdateFloorPhase()
 		if (ReachableLiveMonsters() > 0 && elapsed < ClearPhaseLimit)
 			return;
 		if (elapsed < ClearPhaseLimit) {
+			// Ten stragglers or fewer that the router cannot bring the hero to are not worth the
+			// rest of the clear limit: take the loot pass. They stay on the map and are dealt
+			// with on the next visit - pacing an empty room for a monster nobody can find is
+			// how a floor ends up half-looted.
+			if (ticks - lastCoverTick > FewHuntStallTicks && StragglersOutOfSight()) {
+				SetFloorPhase(FloorPhase::Loot, "few left");
+				break;
+			}
 			// Nothing left to kill and the map has stopped growing: the frontier the search
 			// still offers is one the hero cannot reach (a pocket behind a wall, a tile the
 			// pathfinder refuses). Sitting in Clear for the rest of the limit parks the hero in
