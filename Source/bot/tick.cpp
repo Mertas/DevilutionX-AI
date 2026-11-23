@@ -675,7 +675,16 @@ void Tick()
 	// other tick and the hero simply attacked him - the sign quest never advanced and the stairs
 	// down behind the sealed wall stayed unreachable. The errand only acts while the quest needs
 	// the talk, otherwise this is a no-op.
-	if (QuestFloorErrand(*player, self))
+	// The quest waits while the floor still has something to do. The player asked for that after the
+	// Chamber of Bone entrance turned out to be unreachable from where the hero stood: the errand was
+	// re-issued every other tick ("act quest at (72,39)" / "act pickup"), and the loot and the monsters
+	// of the floor were left alone while the route to the entrance kept failing.
+	Point busyLoot {};
+	Point busyObject {};
+	Point busyStand {};
+	const bool floorBusy = FindBestLoot(*player, busyLoot, 20) || FindLootableObject(*player, 20, busyObject, busyStand)
+	    || ApproachableMonster(*player, 8) >= 0;
+	if (!floorBusy && QuestFloorErrand(*player, self))
 		return;
 
 	// One mission at a time. The fight and the pickup branches used to take turns every single
