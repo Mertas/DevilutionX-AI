@@ -50,6 +50,9 @@
 
 namespace devilution::bot {
 
+/** @brief Tick of the last "door" order, whatever branch issued it. */
+static int lastDoorOrderTick = -100000;
+
 void ResetRunState();
 
 /** @brief Deaths since the current game started (a fresh game resets it). */
@@ -302,6 +305,11 @@ void Tick()
 	// The panel info field shows what the previous tick decided, then the slate is wiped for
 	// the new decision (the player asked to see the bot's current action on screen).
 	UpdateStatusText();
+	// Remember what the previous tick ordered before the slate is wiped: a door order comes from four
+	// different places (the explorer, the chase, the adjacent-door fight rule, the watchdog), and the
+	// sweep must yield to all of them, not only to the explorer's own errand.
+	if (std::strcmp(orderKind, "door") == 0)
+		lastDoorOrderTick = ticks;
 	orderKind = "idle";
 	orderAt = { -1, -1 };
 	TraceHeartbeat(*player);
@@ -842,7 +850,8 @@ void Tick()
 		const bool uniquePending = UniqueLootNear(*player, 15);
 		// A door errand in flight outranks the sweep as well: "act door at (90,53)" and "act object"
 		// alternated every few ticks and the hero stood between the two errands.
-		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending || DoorErrandPending()) {
+		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending || DoorErrandPending()
+		    || ticks - lastDoorOrderTick < 120) {
 			choose = 0;
 			lootDistance = 1 << 20;
 		}
