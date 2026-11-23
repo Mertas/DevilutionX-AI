@@ -189,7 +189,7 @@ static bool StragglersOutOfSight()
 		return false;
 	int alive = 0;
 	int nearest = -1;
-	for (int i = 0; i < MAXMONSTERS; i++) {
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
 		if (!activeMonsterFlag[i])
 			continue;
 		const Monster &monster = Monsters[i];
