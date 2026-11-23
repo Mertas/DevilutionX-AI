@@ -785,7 +785,10 @@ void Tick()
 	// The Chamber of Bone: once per run the errand walks the hero onto the entrance tile and in;
 	// the set-level block above reads the books and brings him out, and from then on the tile is
 	// blocked for the rest of the run (HandleLevelChange), so the in-out ping-pong cannot start.
-	if (ChamberOfBoneErrand(*player, self))
+	// The same rule as QuestFloorErrand: the Chamber of Bone can wait while the floor still has loot,
+	// objects or monsters. Without it the entrance errand ("act quest at (72,39)") and the pickup took
+	// turns every few ticks and neither finished.
+	if (!floorBusy && ChamberOfBoneErrand(*player, self))
 		return;
 
 	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,
