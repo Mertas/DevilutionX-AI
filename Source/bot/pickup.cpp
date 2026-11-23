@@ -88,11 +88,25 @@ bool UniqueLootNear(const Player &player, int reach)
 	return false;
 }
 
+// The pile the loot queue is walking to right now. The walk metric is rebuilt from the hero's
+// own tile (BuildReach), so "nearest" flips to a neighbouring pile on nearly every step: PathTo
+// then rewrites the walkpath the other way and the hero turns around before it reaches anything -
+// the stutter along the wall in the loot pass, taking only what the walk happened to cross.
+// The anchor holds the queue on one pile until it is taken, clearly loses, or goes stale.
+static Point lootAnchor { -1, -1 };
+static int lootAnchorUntil = 0;
+/** Tiles a rival pile must win by before the anchored one is dropped. */
+constexpr int LootStickySlack = 6;
+/** Ticks the anchor survives without being refreshed by a search that still finds it. */
+constexpr int LootAnchorTicks = 400;
+
 bool FindBestLoot(const Player &player, Point &at, int reach)
 {
 	const Point self = player.position.tile;
-	int bestDistance = reach;
+	int bestReach = -1;
 	bool found = false;
+	int anchorReach = -1;
+	bool anchorLive = false;
 	for (int i = 0; i < ActiveItemCount; i++) {
 		const int ii = ActiveItems[i];
 		if ((ii == pickupIgnored || Items[ii].position == pickupIgnoredAt) && ticks < pickupIgnoreUntil)
@@ -107,13 +121,31 @@ bool FindBestLoot(const Player &player, Point &at, int reach)
 		if (!WantsLootItem(player, item))
 			continue;
 		// Same metric the furniture comparison uses, or the two "closest" answers are not
-		// comparable and the sweep flips between a pile and a chest on every tick.
-		const int distance = self.WalkingDistance(item.position);
-		if (distance >= bestDistance)
+		// comparable and the sweep flips between a pile and a chest on every tick. And it must be
+		// the walk: a pile behind a portcullis was "two tiles away" and the hero never got there.
+		const int reachDistance = ReachDistanceNear(item.position);
+		if (reachDistance < 0 || reachDistance > reach)
 			continue;
-		bestDistance = distance;
+		if (item.position == lootAnchor && ticks < lootAnchorUntil) {
+			anchorLive = true;
+			anchorReach = reachDistance;
+			continue;
+		}
+		if (found && reachDistance >= bestReach)
+			continue;
+		bestReach = reachDistance;
 		at = item.position;
 		found = true;
+	}
+	// The anchored pile keeps the queue unless another one is cheaper by a corridor's worth.
+	if (anchorLive && (!found || anchorReach <= bestReach + LootStickySlack)) {
+		bestReach = anchorReach;
+		at = lootAnchor;
+		found = true;
+	}
+	if (found) {
+		lootAnchor = at;
+		lootAnchorUntil = ticks + LootAnchorTicks;
 	}
 	return found;
 }
@@ -184,6 +216,35 @@ bool PickUpNearby(Player &player, int reach)
 		if (keep)
 			best = pickupTarget;
 	}
+	return PickUpItemIndex(player, best);
+}
+
+/** @brief The nearest pile worth carrying within @p reach, or -1 when there is none.
+ *
+ * FindBestLoot() already answers "nearest" with the walk metric the furniture comparison uses;
+ * the queue needs the index so it can hand exactly that pile to PickUpItemIndex().
+ */
+int FindLootItem(const Player &player, int reach)
+{
+	Point at {};
+	if (!FindBestLoot(player, at, reach))
+		return -1;
+	for (int i = 0; i < ActiveItemCount; i++) {
+		if (Items[ActiveItems[i]].position == at)
+			return ActiveItems[i];
+	}
+	return -1;
+}
+
+/**
+ * @brief Take the pile with index @p best: walk to it, ask the engine for it, keep the pack honest.
+ *
+ * Split out of PickUpNearby() so the loot queue can hand the hero the pile it picked instead of
+ * letting the pickup scan re-pick one of its own.
+ */
+bool PickUpItemIndex(Player &player, int best)
+{
+	const Point self = player.position.tile;
 	if (best != pickupTarget) {
 		pickupTarget = best;
 		pickupSince = ticks;
@@ -193,7 +254,7 @@ bool PickUpNearby(Player &player, int reach)
 	SetOrderDetail(Items[best]._itype == ItemType::Gold ? std::string_view("gold") : std::string_view(Items[best].getName()));
 	// The sticky choice may be farther than the fresh nearest; the arrival test below must
 	// measure the pile actually being walked to.
-	bestDistance = std::abs(Items[best].position.x - self.x) + std::abs(Items[best].position.y - self.y);
+	const int bestDistance = std::abs(Items[best].position.x - self.x) + std::abs(Items[best].position.y - self.y);
 	// A pile behind a wall or under a shop counter would otherwise keep the bot
 	// standing in place forever: it reports "work in progress" on every tick.
 	if (ticks - pickupSince > PickupStuckTicks && self.WalkingDistance(pickupFrom) < 2) {
@@ -268,6 +329,7 @@ bool PickUpNearby(Player &player, int reach)
 	}
 	return true;
 }
+
 
 /** @brief True while loot the hero can still walk to is lying on this floor.
  *

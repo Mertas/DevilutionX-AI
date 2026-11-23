@@ -137,7 +137,14 @@ bool FindExplorationTarget(const Player &player, Point from, Point &target)
 			const Point next = tile + dir;
 			if (!InDungeonBounds(next) || seen[index(next)] == searchId)
 				continue;
-			if (!PosOkPlayer(player, next))
+			// A shut door and an unbroken barrel are passable for the plan: the router
+			// prices both as one extra action, and the ground behind them is real ground.
+			// Refusing them here made every room behind a shut door "unexplored" for ever
+			// and every barrel in a corridor look like the end of the floor - the hero then
+			// paced along the wall in front of it (the "walks along the walls" report).
+			int doorIndex = -1;
+			const bool door = GetDoorIndex(next, doorIndex);
+			if (!door && !IsBarrelBlocker(next) && !PosOkPlayer(player, next))
 				continue;
 			if (IsLevelTrigger(next))
 				continue;
@@ -262,13 +269,23 @@ Point ChooseSweepSector(const Player &player, Point current)
 				continue;
 			if (sector == current)
 				continue;
-			const Point centre { static_cast<WorldTileCoord>(x * SweepSectorSize + SweepSectorSize / 2),
-				static_cast<WorldTileCoord>(y * SweepSectorSize + SweepSectorSize / 2) };
-			if (!InDungeonBounds(centre))
-				continue;
 			if (SweepSectorDone(player, sector))
 				continue;
-			const int distance = player.position.tile.WalkingDistance(centre);
+			// The patch is only a candidate when the hero can actually walk into it. The
+			// old pick used WalkingDistance() to the centre - a straight line through any
+			// wall - so a patch across solid rock won the choice, the route failed, and the
+			// whole patch was written off as unreachable for the rest of the floor.
+			int distance = 1 << 20;
+			for (int sy = y * SweepSectorSize; sy < std::min((y + 1) * SweepSectorSize, MAXDUNY); sy++) {
+				for (int sx = x * SweepSectorSize; sx < std::min((x + 1) * SweepSectorSize, MAXDUNX); sx++) {
+					const Point tile { static_cast<WorldTileCoord>(sx), static_cast<WorldTileCoord>(sy) };
+					if (!IsTileWalkable(tile))
+						continue;
+					const int reach = ReachDistance(tile);
+					if (reach >= 0 && reach < distance)
+						distance = reach;
+				}
+			}
 			if (distance >= bestDistance)
 				continue;
 			bestDistance = distance;
@@ -291,8 +308,8 @@ Point SectorWalkTarget(const Player &player, Point sector)
 			const Point tile { static_cast<WorldTileCoord>(x), static_cast<WorldTileCoord>(y) };
 			if (IsBlocked(tile) || !PosOkPlayer(player, tile))
 				continue;
-			const int distance = tile.WalkingDistance(centre);
-			if (distance >= bestDistance)
+			const int distance = ReachDistance(tile);
+			if (distance < 0 || distance >= bestDistance)
 				continue;
 			bestDistance = distance;
 			best = tile;
@@ -417,23 +434,30 @@ bool WanderStep(Player &player)
 	// Keep the door chosen last time: two doors a few tiles apart swapped places as the hero moved,
 	// so every order was cancelled by the next one and neither door was ever opened.
 	static Point doorTarget { -1, -1 };
+	static Point doorTargetStand { -1, -1 };
 	static int doorTargetUntil = 0;
 	Point offered {};
 	Point offeredStand {};
 	const bool hasOffered = FindClosedDoor(player, offered, offeredStand);
-	if (doorTarget.x >= 0 && (ticks >= doorTargetUntil || !hasOffered || offered != doorTarget))
-		doorTarget = { -1, -1 };      // opened, written off, or another door is offered now
+	int committedDoor = -1;
+	// The commitment ends only when that door is no longer shut (opened or deleted) or the walk
+	// has taken too long. A merely *nearer* door used to cancel it, and the stand tile was then
+	// taken from that other door: the errand named one door while the route led to the second,
+	// and the two swapped every few ticks.
+	if (doorTarget.x >= 0 && (!GetDoorIndex(doorTarget, committedDoor) || ticks >= doorTargetUntil))
+		doorTarget = { -1, -1 };
 	if (doorTarget.x < 0 && hasOffered) {
 		doorTarget = offered;
+		doorTargetStand = offeredStand;
 		doorTargetUntil = ticks + 400;
 	}
 	// Only a real closed door may be walked to. The old copy of this block used "door.x >= 0" as
 	// the guard, which (0,0) satisfies - and with no door offered the hero set off for the top-left
 	// corner of the map for ever ("door errand at (0,0), dist 55", "no route to (0,0)").
-	const bool haveDoor = hasOffered && doorTarget.x >= 0;
+	const bool haveDoor = doorTarget.x >= 0;
 	if (haveDoor) {
 		door = doorTarget;
-		standOn = offeredStand;
+		standOn = doorTargetStand;
 		doorTargetUntil = ticks + 400;   // still walking to it: keep the commitment alive
 	}
 	if (haveDoor && from.WalkingDistance(door) <= 1) {
@@ -446,11 +470,18 @@ bool WanderStep(Player &player)
 		// door fails while the way is open. A* still rejects real walls.
 		pendingDoorErrand = door;
 		pendingDoorUntil = ticks + 300;
-		TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
+		// The same errand is re-issued every few ticks while the hero walks; tracing each retry
+		// buried the real orders under hundreds of identical lines.
+		static Point tracedDoorErrand { -1, -1 };
+		if (door.x != tracedDoorErrand.x || door.y != tracedDoorErrand.y) {
+			tracedDoorErrand = door;
+			TraceFmt("bot: door errand at (%d,%d), dist %d", door.x, door.y, from.WalkingDistance(door));
+		}
 		wanderDir = Direction::NoDirection;
 		return true;
 	} else if (haveDoor) {
 		TraceFmt("bot: door at (%d,%d) cannot be reached, leaving it", door.x, door.y);
+		doorTarget = { -1, -1 };
 		// Only the ignore window: marking the door tile blocked hid the passage from the route search
 		// and from FindClosedDoor(), so the room behind it was lost for good.
 		doorIgnored = door;

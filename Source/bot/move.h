@@ -72,6 +72,23 @@ bool PathTo(Player &player, Point target, bool endspace);
 
 bool ReachableTo(Player &player, Point goal);
 
+/**
+ * @brief Steps from the hero to @p tile over real ground: floor, shut doors and barrels.
+ *
+ * The straight-line WalkingDistance() ignores walls, so every plan built on it picked targets
+ * behind them and then wrote them off when the route failed. This is the router's own geometry
+ * (the engine's step rule, doors and barrels priced as one action) grown into a distance field,
+ * so a caller can ask "which of these is really closest" and get an honest answer.
+ * @return the cost in tenths of a step (10 straight, 14 diagonal), -1 when unreachable.
+ */
+int ReachDistance(Point tile);
+
+/** @brief Like ReachDistance(), but @p tile itself may be occupied (a monster, a chest). */
+int ReachDistanceNear(Point tile);
+
+/** @brief Forget the field: a door opened, a barrel broke, the hero moved on. */
+void InvalidateReachField();
+
 Point FloodWaypoint(Player &player, Point target, int steps);
 
 extern std::array<Point, MaxDungeonLevel + 1> downStairMemory;

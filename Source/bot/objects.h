@@ -20,7 +20,32 @@ int DeadObjectCount();
 bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos, Point &standOn);
 bool FindBarrelToSmash(const Player &player, int maxDistance, Point &barrel);
 bool HasWorkLeft(const Player &player);
+/** @brief Loot still lying on this floor: a pile, a chest, a bookcase, a barrel. */
+bool LootWorkLeft(const Player &player);
+/** @brief Untouched containers and standing barrels the sweep still counts as work. */
+int RemainingObjectWork();
+/** @brief One line per reason plus every leftover named, for a floor declared clean. */
+void TraceLootAudit(const Player &player);
 bool OperateNearbyObject(Player &player);
+
+/** @brief What the loot queue is about to work on: the kind never orders the queue, the walk does. */
+enum class LootKind {
+	None,
+	Item,
+	Object,
+	Barrel,
+};
+
+struct LootTarget {
+	LootKind kind = LootKind::None;
+	int index = -1;      ///< pile index for LootKind::Item
+	int distance = 0;    ///< tiles of walking the job costs, as ReachDistance() measures it
+	Point at {};
+	Point stand {};
+};
+
+/** @brief Work the cheapest job on the floor: nearest pile, container or barrel, whatever it is. */
+int LootStep(Player &player);
 
 extern Point containerIgnored;
 extern int containerIgnoreUntil;

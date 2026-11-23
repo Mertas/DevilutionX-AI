@@ -7,9 +7,14 @@
 
 #include "bot/doors.h"
 #include "bot/explore.h"
+#include "bot/loot.h"
 #include "bot/move.h"
 #include "bot/nav.h"
+#include "bot/pickup.h"
 #include "bot/state.h"
+
+#include <algorithm>
+#include <limits>
 #include "bot/trace.h"
 #include "diablo.h"
 #include "objects.h"
@@ -151,7 +156,7 @@ bool IsBookObject(const Object &object)
 bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos, Point &standOn)
 {
 	bool found = false;
-	int bestDistance = maxDistance;
+	int bestReach = -1;
 	for (int i = 0; i < MAXOBJECTS; i++) {
 		const Object &object = Objects[i];
 		if (!IsLootableObject(object))
@@ -162,8 +167,13 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 			continue;
 		if (std::find(DeadObjects().begin(), DeadObjects().end(), object.position) != DeadObjects().end())
 			continue;                   // used once, or no reaction: never again this run
-		const int distance = player.position.tile.WalkingDistance(object.position);
-		if (distance >= bestDistance)
+		// The walk, not the crow: a chest behind a portcullis or in a sealed pocket used to win
+		// every comparison on WalkingDistance and the hero stood at the bars until the caps ran
+		// out. Unreachable is not a candidate at all.
+		const int reach = ReachDistanceNear(object.position);
+		if (reach < 0 || reach > maxDistance)
+			continue;
+		if (found && reach >= bestReach)
 			continue;
 		Point stand {};
 		int standDistance = std::numeric_limits<int>::max();
@@ -171,8 +181,8 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 			const Point next = object.position + dir;
 			if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
 				continue;
-			const int candidate = player.position.tile.WalkingDistance(next);
-			if (candidate < standDistance) {
+			const int candidate = ReachDistance(next);
+			if (candidate >= 0 && candidate < standDistance) {
 				standDistance = candidate;
 				stand = next;
 			}
@@ -187,7 +197,7 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 		}
 		objectPos = object.position;
 		standOn = stand;
-		bestDistance = distance;
+		bestReach = reach;
 		found = true;
 	}
 	return found;
@@ -197,20 +207,28 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 bool FindBarrelToSmash(const Player &player, int maxDistance, Point &barrel)
 {
 	bool found = false;
-	int bestDistance = maxDistance;
+	int bestReach = -1;
 	for (int i = 0; i < MAXOBJECTS; i++) {
 		const Object &object = Objects[i];
 		if (object._oDelFlag || !object.IsBreakable() || !object._oSolidFlag)
+			continue;
+		// Standing on the tile ends the story: a smashed barrel keeps its entry in the object
+		// list for a while, so the queue kept picking the tile under the hero's own feet,
+		// PathTo() answered "already there", no step was ever taken and the loot pass froze
+		// on the spot (only a walk-out on the stall timer broke the loop).
+		if (object.position == player.position.tile || object.position == player.position.future)
 			continue;
 		// A barrel the bot failed to reach once is still a passage: the blocked map must not
 		// hide it (that is how a corridor behind a barrel became unreachable for good). The
 		// temporary ignore window set by the caller is the only filter here.
 		if (object.position == containerIgnored && ticks < containerIgnoreUntil)
 			continue;
-		const int distance = player.position.tile.WalkingDistance(object.position);
-		if (distance >= bestDistance)
+		const int reach = ReachDistanceNear(object.position);
+		if (reach < 0 || reach > maxDistance)
 			continue;
-		bestDistance = distance;
+		if (found && reach >= bestReach)
+			continue;
+		bestReach = reach;
 		barrel = object.position;
 		found = true;
 	}
@@ -234,16 +252,165 @@ bool HasWorkLeft(const Player &player)
 	Point stand {};
 	if (FindClosedDoor(player, door, stand))
 		return true;
-	if (FindLootableObject(player, 200, target, stand))
+	if (FindLootableObject(player, LootReachAll, target, stand))
 		return true;
 	Point barrel {};
-	return FindBarrelToSmash(player, 200, barrel);
+	return FindBarrelToSmash(player, LootReachAll, barrel);
+}
+
+/**
+ * @brief Anything still to collect on this floor: a pile, a chest, a bookcase, a barrel.
+ *
+ * The floor is not over while loot is lying on it, and HasWorkLeft() does not answer that
+ * question: it counts the frontier and shut doors too, so once the map was walked the hero
+ * took the stairs with gold and chests left behind. The pack is the last word on a floor,
+ * not the coverage map.
+ */
+/**
+ * @brief Why the sweep thinks the floor is clean: one tally line per reason.
+ *
+ * Never guess at a filter: a chest can be skipped as blocked, written off as dead, in its
+ * ignore window, without a route, too far for the radius, or with no free tile beside it.
+ * The tally says which of those actually fires.
+ */
+void TraceLootAudit(const Player &player)
+{
+	int lootable = 0;
+	int blocked = 0;
+	int dead = 0;
+	int ignored = 0;
+	int unreachable = 0;
+	int far = 0;
+	int nostand = 0;
+	Point sample { -1, -1 };
+	for (int i = 0; i < MAXOBJECTS; i++) {
+		const Object &object = Objects[i];
+		if (!IsLootableObject(object))
+			continue;
+		lootable++;
+		sample = object.position;
+		if (IsBlocked(object.position)) {
+			blocked++;
+			continue;
+		}
+		if (object.position == containerIgnored && ticks < containerIgnoreUntil) {
+			ignored++;
+			continue;
+		}
+		if (std::find(DeadObjects().begin(), DeadObjects().end(), object.position) != DeadObjects().end()) {
+			dead++;
+			continue;
+		}
+		const int reach = ReachDistanceNear(object.position);
+		if (reach < 0) {
+			unreachable++;
+			continue;
+		}
+		if (reach > 200) {
+			far++;
+			continue;
+		}
+		bool standFound = false;
+		for (const Direction dir : AllDirections) {
+			const Point next = object.position + dir;
+			if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+				continue;
+			if (ReachDistance(next) >= 0)
+				standFound = true;
+		}
+		if (!standFound)
+			nostand++;
+	}
+	TraceFmt("bot: loot audit: lootable=%d blocked=%d dead=%d ignored=%d unreachable=%d far=%d nostand=%d (sample %d,%d)",
+	    lootable, blocked, dead, ignored, unreachable, far, nostand, sample.x, sample.y);
+	// A tally says how many doors closed, not which one. Name every container that is left,
+	// with the flag that killed it: the next report must not need another run to explain a
+	// floor declared clean while chests still stand on it.
+	int named = 0;
+	for (int i = 0; i < MAXOBJECTS && named < 12; i++) {
+		const Object &object = Objects[i];
+		if (!IsLootableObject(object))
+			continue;
+		named++;
+		const bool deadOne = std::find(DeadObjects().begin(), DeadObjects().end(), object.position) != DeadObjects().end();
+		const bool ignoredNow = object.position == containerIgnored && ticks < containerIgnoreUntil;
+		TraceFmt("bot: loot audit object type=%d at (%d,%d) blocked=%d dead=%d ignored=%d reach=%d",
+		    static_cast<int>(object._otype), object.position.x, object.position.y,
+		    IsBlocked(object.position) ? 1 : 0, deadOne ? 1 : 0, ignoredNow ? 1 : 0,
+		    ReachDistanceNear(object.position));
+	}
+	// The piles: it is not enough that "loose" is non-zero - most of them may be pieces the
+	// pack policy refuses. Say how many the collection order wants and where the first ones lie.
+	int floorItems = 0;
+	int wantedItems = 0;
+	int offMap = 0;
+	int onStairs = 0;
+	int listedItem = 0;
+	for (int i = 0; i < MAXITEMS; i++) {
+		const Item &item = Items[i];
+		if (item.isEmpty())
+			continue;
+		floorItems++;
+		const bool onMap = dItem[item.position.x][item.position.y] != 0;
+		if (!onMap)
+			offMap++;
+		if (IsLevelTrigger(item.position))
+			onStairs++;
+		if (!WantsLootItem(player, item))
+			continue;
+		wantedItems++;
+		if (listedItem < 10) {
+			listedItem++;
+			TraceFmt("bot: loot audit item type=%d value=%d gold=%d at (%d,%d) map=%d stairs=%d reach=%d",
+			    static_cast<int>(item._itype), item._iIvalue, item.isGold() ? 1 : 0,
+			    item.position.x, item.position.y, onMap ? 1 : 0, IsLevelTrigger(item.position) ? 1 : 0,
+			    ReachDistanceNear(item.position));
+		}
+	}
+	TraceFmt("bot: loot audit items: floor=%d wanted=%d offmap=%d onstairs=%d", floorItems, wantedItems, offMap, onStairs);
+}
+
+bool LootWorkLeft(const Player &player)
+{
+	if (FindLootItem(player, LootReachAll) >= 0)
+		return true;
+	Point target {};
+	Point stand {};
+	if (FindLootableObject(player, LootReachAll, target, stand))
+		return true;
+	Point barrel {};
+	const bool barrelLeft = FindBarrelToSmash(player, LootReachAll, barrel);
+	if (!barrelLeft && ticks % 300 == 0)
+		TraceLootAudit(player);
+	return barrelLeft;
+}
+
+int RemainingObjectWork()
+{
+	const std::vector<Point> &dead = DeadObjects();
+	int count = 0;
+	for (int i = 0; i < MAXOBJECTS; i++) {
+		const Object &object = Objects[i];
+		if (object._oDelFlag)
+			continue;
+		if (std::find(dead.begin(), dead.end(), object.position) != dead.end())
+			continue;
+		const bool container = IsLootableObject(object) && !IsBlocked(object.position);
+		const bool barrel = object.IsBreakable() && object._oSolidFlag;
+		if (container || barrel)
+			count++;
+	}
+	return count;
 }
 
 Point containerIgnored {};
 int containerIgnoreUntil = 0;
 Point operateAttempted {};
 int operateAttempts = 0;
+// The object the loot queue chose. It outranks "nearest" for the next few ticks, so
+// the search below cannot pull the hero to a chest the queue had already beaten.
+Point objectForced {};
+int objectForcedUntil = 0;
 
 /**
  * @brief Go use the nearest useful object on the floor: search furniture, then barrels.
@@ -262,6 +429,11 @@ bool OperateNearbyObject(Player &player)
 	// report. The target is kept while it still exists and has a free tile to stand on.
 	static Point objectTarget { -1, -1 };
 	static int objectTargetUntil = 0;
+	// The loot queue compares every candidate on the floor and may pick this object while a
+	// nearer-looking one exists. Honour the choice: it becomes the kept target, with the
+	// same write-off and free-tile checks as any other.
+	if (objectForced.x >= 0 && ticks < objectForcedUntil)
+		objectTarget = objectForced;
 	// Local work first. The 200-tile reach sent the hero across the floor for one bookcase
 	// while a chest stood in the room it was in, and that walk is what the "runs back and
 	// forth" report was about as much as the loot/chest flip.
@@ -280,8 +452,11 @@ bool OperateNearbyObject(Player &player)
 				const Point next = objectTarget + dir;
 				if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
 					continue;
-				const int candidate = player.position.tile.WalkingDistance(next);
-				if (candidate < standDistance) {
+				// The real walk, not the crow: WalkingDistance picked the tile behind the wall when
+				// a usable one was two steps around it, PathTo failed and the container was left
+				// alone for the rest of the run.
+				const int candidate = ReachDistance(next);
+				if (candidate >= 0 && candidate < standDistance) {
 					standDistance = candidate;
 					stand = next;
 				}
@@ -294,7 +469,7 @@ bool OperateNearbyObject(Player &player)
 		}
 	}
 	const bool local = keepTarget || FindLootableObject(player, LocalWorkRadius, objectPos, standOn);
-	if (keepTarget || local || FindLootableObject(player, 200, objectPos, standOn)) {
+	if (keepTarget || local || FindLootableObject(player, LootReachAll, objectPos, standOn)) {
 		objectTarget = objectPos;
 		objectTargetUntil = ticks + SweepFocusTicks;
 		// The panel names the furniture, not just "a container".
@@ -356,15 +531,18 @@ bool OperateNearbyObject(Player &player)
 		}
 		if (PathTo(player, standOn, false))
 			return true;
-		// Out of reach (a wall or a shut door in the way): leave it be for a while.
-		TraceFmt("bot: object at (%d,%d) cannot be reached, leaving it", objectPos.x, objectPos.y);
+		// Out of reach for the moment: a shut door, a monster in the way, a body on the step.
+		// Leave it alone for a while but do NOT write the tile off for good - MarkBlocked() is
+		// the permanent list and FindLootableObject() skips everything on it. One failed walk
+		// used to hide the container from every later search: 71 objects on the floor and the
+		// loot pass opened none of them.
+		TraceFmt("bot: object at (%d,%d) cannot be reached for now (stand (%d,%d))", objectPos.x, objectPos.y, standOn.x, standOn.y);
 		containerIgnored = objectPos;
-		containerIgnoreUntil = ticks + 900;
-		MarkBlocked(objectPos);
+		containerIgnoreUntil = ticks + 300;
 		return false;
 	}
 	Point barrel {};
-	if (FindBarrelToSmash(player, LocalWorkRadius, barrel) || FindBarrelToSmash(player, 200, barrel)) {
+	if (FindBarrelToSmash(player, LocalWorkRadius, barrel) || FindBarrelToSmash(player, LootReachAll, barrel)) {
 		SetOrderDetail("a barrel");
 		// The route ends ON the barrel (endspace=false) so PathTo() stops at it and smashes it,
 		// the same way it opens a shut door in the way. Ending next to it left the hero standing
@@ -379,5 +557,104 @@ bool OperateNearbyObject(Player &player)
 	return false;
 }
 
+/**
+ * @brief The next job on the floor, of whatever kind is cheapest to walk to.
+ *
+ * One queue, not a pass per kind. Everything the hero can do here - a pile of gold, a weapon,
+ * a chest, a bookcase, a lever, a barrel - is a candidate, each measured with the walk it
+ * costs, and the cheapest candidate wins. A chest standing next to the hero therefore comes
+ * before a coin across the room, which is what "efficient" means here.
+ *
+ * @return 0 nothing to do, 1 picking a pile up, 2 operating an object, 3 going for a barrel.
+ */
+int LootStep(Player &player)
+{
+	// A candidate that refuses the tick - the pile cannot be reached after all, the chest has
+	// no free tile to stand on - is dropped and the queue is asked again, so the rest of the
+	// floor still gets the tick. Before this the whole queue stood still on the first refusal
+	// and the sweep walked the hero off to the stairs with a chest standing next to it.
+	bool itemOk = true;
+	bool objectOk = true;
+	bool barrelOk = true;
+
+	for (int round = 0; round < 3; round++) {
+		LootTarget pick;
+		int bestDistance = std::numeric_limits<int>::max();
+
+		// Piles: gold, weapons, potions, quest pieces - FindLootItem() already skips the ones the
+		// pack will not take and the ones written off.
+		const int item = itemOk ? FindLootItem(player, LootReachAll) : -1;
+		if (item >= 0) {
+			const int distance = ReachDistanceNear(Items[item].position);
+			if (distance >= 0 && distance < bestDistance) {
+				bestDistance = distance;
+				pick.kind = LootKind::Item;
+				pick.index = item;
+				pick.at = Items[item].position;
+			}
+		}
+
+		// Containers, books and levers. FindLootableObject() answers "nearest", which is exactly
+		// the one candidate this queue needs from that kind.
+		Point objectPos {};
+		Point standOn {};
+		int objectReach = -1;
+		if (objectOk && FindLootableObject(player, LootReachAll, objectPos, standOn))
+			// The same walk metric the piles and the barrels are measured with. ReachDistance()
+			// read the one stand tile FindLootableObject happened to hand back, so a chest that
+			// could be worked from a neighbour read "unreachable" and lost against every pile.
+			objectReach = ReachDistanceNear(objectPos);
+		if (objectReach >= 0 && objectReach < bestDistance) {
+			bestDistance = objectReach;
+			pick.kind = LootKind::Object;
+			pick.at = objectPos;
+			pick.stand = standOn;
+		}
+
+		// Barrels are smashed through the route code, so the nearest one is a candidate like any
+		// other: a barrel in the way is cheaper than a chest across the room.
+		Point barrel {};
+		if (barrelOk && FindBarrelToSmash(player, LootReachAll, barrel)) {
+			const int distance = ReachDistanceNear(barrel);
+			if (distance >= 0 && distance < bestDistance) {
+				bestDistance = distance;
+				pick.kind = LootKind::Barrel;
+				pick.at = barrel;
+			}
+		}
+
+		pick.distance = bestDistance == std::numeric_limits<int>::max() ? -1 : bestDistance;
+
+		switch (pick.kind) {
+		case LootKind::Item:
+			if (PickUpItemIndex(player, pick.index))
+				return 1;
+			itemOk = false;         // this pile will not come: let the rest of the queue try
+			break;
+		case LootKind::Object:
+			objectForced = pick.at;
+			objectForcedUntil = ticks + SweepFocusTicks;
+			if (OperateNearbyObject(player))
+				return 2;
+			// It would not do (no free tile, out of reach): let the rest of the queue have the tick.
+			objectForcedUntil = 0;
+			objectOk = false;
+			break;
+		case LootKind::Barrel:
+			SetOrderDetail("a barrel");
+			if (PathTo(player, pick.at, false))
+				return 3;
+			containerIgnored = pick.at;
+			containerIgnoreUntil = ticks + 900;
+			barrelOk = false;
+			break;
+		case LootKind::None:
+			return 0;               // the queue is empty, nothing here to report
+		}
+	}
+	if (ticks % 300 == 0)
+		TraceFmt("bot: loot queue idle with candidates left (item=%d object=%d barrel=%d)", itemOk ? 1 : 0, objectOk ? 1 : 0, barrelOk ? 1 : 0);
+	return 0;
+}
 
 } // namespace devilution::bot

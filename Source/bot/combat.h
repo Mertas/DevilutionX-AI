@@ -23,6 +23,14 @@ constexpr int RangedAttackRange = 7;
  */
 constexpr int SameRoomPenalty = 40;
 
+/**
+ * @brief Distance penalty for a monster in another room while the Clear pass hunts the floor.
+ *
+ * Small enough that the rest of the floor is fair game (the hero walks to the next room instead
+ * of circling its own), large enough that anything still standing here comes first.
+ */
+constexpr int CrossRoomPenalty = 8;
+
 int LiveMonsterCount();
 
 /** @brief Living monsters on the loaded map only (another level's monsters and the hero's golem excluded). */

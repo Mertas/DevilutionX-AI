@@ -160,6 +160,7 @@ set(libdevilutionx_SRCS
   bot/tick.cpp
   bot/log.cpp
   bot/logpanel.cpp
+  bot/hud.cpp
   bot/trace.cpp
   bot/watchdog.cpp
   bot/combat.cpp

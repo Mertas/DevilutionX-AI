@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "bot/explore.h"
+#include "bot/move.h"
 #include "bot/trace.h"
 
 #include "levels/gendung.h"
@@ -87,7 +88,10 @@ void BuildRoomGraph()
 	for (int y = 0; y < MAXDUNY; y++) {
 		for (int x = 0; x < MAXDUNX; x++) {
 			const Point tile { static_cast<WorldTileCoord>(x), static_cast<WorldTileCoord>(y) };
-			walk[Index(tile)] = (door[Index(tile)] != 0 || TerrainWalkable(tile)) ? 1 : 0;
+			// A barrel or an urn in a doorway is not a wall: the hero smashes it and walks
+			// on. Leaving them out cut rooms and passages out of the graph for good, because
+			// the graph is built once per level and never rebuilt after a smash.
+			walk[Index(tile)] = (door[Index(tile)] != 0 || IsBarrelBlocker(tile) || TerrainWalkable(tile)) ? 1 : 0;
 		}
 	}
 
@@ -296,7 +300,12 @@ int NextRoomTarget(const Player &player, Point from, Point &target)
 		for (const Point tile : room.tiles) {
 			if (!PosOkPlayer(player, tile))
 				continue;
-			const int distance = from.WalkingDistance(tile);
+			// The real route, not a straight line: a room across a wall used to win the
+			// pick on WalkingDistance(), the route failed, and MarkRoomDone() lost the room
+			// for the rest of the floor.
+			const int distance = ReachDistance(tile);
+			if (distance < 0)
+				continue;
 			if (distance < entryDistance) {
 				entryDistance = distance;
 				entry = tile;

@@ -411,6 +411,12 @@ bool WantsLootItem(const Player &player, const Item &item)
 		return false;
 	if (item.isGold() || item._iClass == ICLASS_QUEST)
 		return true;
+	// A floor is left empty, not half-empty. While the pack has room to spare every piece
+	// with a price tag comes along; the "is this worth a cell" debate below only starts when
+	// the pack fills up, and that is what the walk home is for. The reported symptom was a
+	// floor declared looted with dozens of piles still lying on it.
+	if (FreeInventoryCells(player) > 6 && SellPrice(item) > 0)
+		return true;
 	if (item._itype == ItemType::Misc) {
 		// A warrior has no spells worth drinking for: mana potions are dead weight. Do not
 		// pick them up, do not stock them on the belt, do not buy them.

@@ -142,6 +142,115 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 }
 
 /**
+ * @brief Monsters alive on this floor that the hero can actually walk up to.
+ *
+ * "There is a monster" is not the same as "there is a job": a monster behind a sealed wall, in a
+ * pocket the hero cannot enter, or on the other side of a portcullis kept the clear pass busy for
+ * the rest of the run. The reach field answers the question with the same geometry the router
+ * uses, so an unreachable monster is ignored instead of being chased into a corner.
+ */
+static int ReachableLiveMonsters()
+{
+	int count = 0;
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		if (!activeMonsterFlag[i])
+			continue;
+		const Monster &monster = Monsters[i];
+		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
+			continue;               // the hero's own golem is not a job
+		if (ReachDistanceNear(monster.position.tile) < 0)
+			continue;
+		count++;
+	}
+	return count;
+}
+
+/**
+ * @brief Advance the floor's pass when the current one has nothing left.
+ *
+ * The order is the request: clear the floor of monsters and of the fog first, then take every
+ * item and every container, and only then walk the quest. Each pass also has a cap, so a floor
+ * with one unreachable corner still ends. Inside a side area (the Chamber of Bone and friends)
+ * the pass is frozen: that area is walked by the set-level code of the tick, and switching the
+ * phase there would send the hero back up before the chamber is done.
+ */
+static void UpdateFloorPhase()
+{
+	if (setlevel || MyPlayer == nullptr)
+		return;
+	if (floorPhaseLevel != currlevel) {
+		ResetFloorPhase(currlevel == 0 ? "town" : "new floor");
+		return;
+	}
+	const int elapsed = ticks - floorPhaseSince;
+	Point ignored {};
+	switch (floorPhase) {
+	case FloorPhase::Clear:
+		if (ReachableLiveMonsters() > 0 && elapsed < ClearPhaseLimit)
+			return;
+		if (elapsed < ClearPhaseLimit) {
+			// Nothing left to kill and the map has stopped growing: the frontier the search
+			// still offers is one the hero cannot reach (a pocket behind a wall, a tile the
+			// pathfinder refuses). Sitting in Clear for the rest of the limit parks the hero in
+			// an empty room - p10 spent 7600 ticks there with the coverage frozen at 3012.
+			if (ReachableLiveMonsters() == 0 && ticks - lastCoverTick > ClearStallTicks) {
+				SetFloorPhase(FloorPhase::Loot, "no frontier");
+				break;
+			}
+			Point frontier {};
+			if (FindExplorationTarget(*MyPlayer, MyPlayer->position.tile, frontier))
+				return;         // the map still has somewhere to go
+		}
+		SetFloorPhase(FloorPhase::Loot, ReachableLiveMonsters() > 0 ? "clear cap" : "cleared");
+		break;
+	case FloorPhase::Loot:
+		if (elapsed >= LootPhaseLimit) {
+			// The cap used to end the pass no matter what the floor looked like: the hero went
+			// down the stairs with gold, chests and barrels still waiting behind. A floor is
+			// left when the floor is empty, so the cap only applies to an empty one.
+			if (!LootWorkLeft(*MyPlayer)) {
+				SetFloorPhase(FloorPhase::Quests, "loot cap");
+				break;
+			}
+			if (levelTicks >= LootHoldLimit) {
+				Trace("bot: loot has held the floor past the hold limit, moving on with loot still on it");
+				SetFloorPhase(FloorPhase::Quests, "loot hold over");
+				break;
+			}
+			if (ticks % 600 == 0)
+				TraceFmt("bot: loot pass over the cap (%d ticks) with work still on the floor, keeping at it", elapsed);
+			return;
+		}
+		if (FindBestLoot(*MyPlayer, ignored, LootReachAll))
+			return;
+		if (FindLootableObject(*MyPlayer, LootReachAll, ignored, ignored))
+			return;
+		if (FindBarrelToSmash(*MyPlayer, LootReachAll, ignored))
+			return;
+		// Nothing the queue wants is left. Dump the audit right here, not on a tick that may
+		// never come: this is the exact moment the floor was declared clean with chests and
+		// piles still on it.
+		TraceLootAudit(*MyPlayer);
+		SetFloorPhase(FloorPhase::Quests, "looted");
+		break;
+	case FloorPhase::Quests:
+		// Loot that showed up after the loot pass (a pack killed on the way to the quest, a
+		// pile the hero walked past) sends the hero back: the floor is not done while it has
+		// something to collect on it.
+		if (LootWorkLeft(*MyPlayer)) {
+			SetFloorPhase(FloorPhase::Loot, "loot left");
+			break;
+		}
+		if (QuestWorkLeft() && elapsed < QuestPhaseLimit)
+			return;
+		SetFloorPhase(FloorPhase::Done, QuestWorkLeft() ? "quest cap" : "no quests");
+		break;
+	case FloorPhase::Done:
+		break;
+	}
+}
+
+/**
  * @brief One tick of the bot: the whole decision pipeline, once per game frame.
  *
  * The phases run in a fixed order and the first one that takes an order ends the tick with an
@@ -383,7 +492,10 @@ void Tick()
 	// Not inside a set level: the engine reuses currlevel there (the Chamber of Bone reports the
 	// number 2), so the rush logic read the chamber as "floor 2", demanded a way down and spent
 	// the tick on "no way down stairs on level 2" instead of clearing the chamber.
-	const bool rush = !setlevel && currlevel > 0 && currlevel < RushStopLevel && player->getCharacterLevel() >= RushLevel && !wantTown;
+	// Rush is retired by the player's decision: the clear pass kills every monster on the
+	// floor, deep or shallow. The flag stays so the rush-only branches below keep compiling,
+	// but nothing turns it on again.
+	const bool rush = false;
 	if (rush && !wantDescend && !IsBusy(*player)) {
 		wantDescend = true;
 		stairOrderTick = ticks;
@@ -392,8 +504,10 @@ void Tick()
 		stairGoal = Point { -1, -1 };
 		TraceFmt("bot: hero is level %d on floor %d, rushing down to floor %d", player->getCharacterLevel(), currlevel, RushStopLevel);
 	}
+	// A rush is a hunting pass too: it may run down the stairs, it does not stop for loot.
+	const bool lootPhaseNow = floorPhase == FloorPhase::Loot || floorPhase == FloorPhase::Quests;
 	bool rushLocalWork = false;
-	if (rush && !IsBusy(*player)) {
+	if (rush && lootPhaseNow && !IsBusy(*player)) {
 		Point lootAt {};
 		Point objectAt {};
 		Point standOn {};
@@ -432,7 +546,33 @@ void Tick()
 	const bool lowHealth = player->_pHitPoints * 2 < player->_pMaxHP;
 	// A quiet floor is not a finished floor: as long as a frontier or a shut door is
 	// left, the bot keeps walking instead of running to town and straight back down.
-	const bool moreToExplore = HasWorkLeft(*player);
+	// Full-floor scans are expensive: HasWorkLeft() walks every door, container and barrel,
+	// LootLeft() runs a BFS over the whole level, and UpdateFloorPhase() repeats both in its
+	// Loot pass. Run several times per tick they cost tens of milliseconds - the bot played at
+	// a third of the frame rate. A ten-tick snapshot is fresh enough for a decision that only
+	// gates the staircase.
+	struct WorkSnapshot {
+		bool hasWork = false;
+		bool lootLeft = false;
+		bool usefulObjects = false;
+	};
+	static WorkSnapshot workSnapshot;
+	static Point workSnapshotTile { -1, -1 };
+	static int workSnapshotAt = -1;
+	const Point workTile = player->position.tile;
+	if (workSnapshotAt < 0 || ticks - workSnapshotAt >= 10 || workTile.x != workSnapshotTile.x || workTile.y != workSnapshotTile.y) {
+		workSnapshot = WorkSnapshot {};
+		workSnapshot.hasWork = HasWorkLeft(*player);
+		workSnapshot.lootLeft = LootLeft(*player);
+		Point cachedObject {};
+		Point cachedStand {};
+		Point cachedBarrel {};
+		workSnapshot.usefulObjects = FindLootableObject(*player, LootReachAll, cachedObject, cachedStand)
+		    || FindBarrelToSmash(*player, LootReachAll, cachedBarrel);
+		workSnapshotTile = workTile;
+		workSnapshotAt = ticks;
+	}
+	const bool moreToExplore = workSnapshot.hasWork;
 	// Never take the stairs while something is still on the hero's heels: monsters used to
 	// chase her all the way down the steps. The level counts as finished only when nothing
 	// alive is within reach of the staircase dash.
@@ -459,7 +599,7 @@ void Tick()
 	// Loot the hero cannot reach - an item in a pocket behind a door the bot wrote off, a pile
 	// in a walled-off corner - must not hold the floor for ever: the bot used to stand on a
 	// fully explored level, unable to path to the last item, and never take the stairs.
-	if (!moreToExplore && LootLeft(*player)) {
+	if (!moreToExplore && workSnapshot.lootLeft) {
 		if (lootStuckSince < 0)
 			lootStuckSince = ticks;
 	} else {
@@ -470,11 +610,15 @@ void Tick()
 		lootHopelessReported = true;
 		TraceFmt("bot: loot left for %d ticks without a way to it, calling the floor swept", LootGiveUpTicks);
 	}
-	const bool swept = !moreToExplore && (!LootLeft(*player) || lootHopeless);
-	if (swept && sweptSince < 0)
+	const bool sweptNow = !moreToExplore && (!workSnapshot.lootLeft || lootHopeless);
+	if (sweptNow && sweptSince < 0)
 		sweptSince = ticks;
-	else if (!swept)
+	else if (!sweptNow)
 		sweptSince = -1;
+	// One quiet tick must not end the floor: on the first ticks of a new level the reach field
+	// is not built yet, every scan reports "nothing left" and the hero walked straight back to
+	// the stairs. The verdict has to hold for a moment before it is believed.
+	const bool swept = sweptNow && sweptSince >= 0 && ticks - sweptSince >= SweepConfirmTicks;
 	// Clearing the monsters is not the same as finishing the floor: the hero used to dive
 	// the moment the last one fell, with rooms unseen and loot still lying in them. The
 	// stairs wait for the sweep; only a floor that has stopped yielding new tiles may be
@@ -489,17 +633,22 @@ void Tick()
 		lastCoveredTiles = coveredTiles;
 		lastCoverTick = ticks;
 	}
+	if (ticks % 10 == 0 || floorPhaseLevel != currlevel)
+		UpdateFloorPhase();
+
 	const bool exploreStalled = ticks - lastCoverTick > ExploreStallTicks;
 	if (levelTicks > LevelLimit && !swept && !exploreStalled && ticks % 3000 == 0)
 		TraceFmt("bot: floor over the clock (%d ticks) but still growing, keeping the sweep at %d tiles", levelTicks, coveredTiles);
 	// Known, reachable work (a chest, a bookcase, a barrel) is never abandoned on the stall
 	// timer: the timer only covers ground the bot cannot find. Without this the sweep walked
 	// across already-known ground towards a chest, saw "no new tiles", and dived past it.
-	Point leftoverObject {};
-	Point leftoverStand {};
-	Point leftoverBarrel {};
-	const bool usefulObjectsLeft = FindLootableObject(*player, 200, leftoverObject, leftoverStand)
-	    || FindBarrelToSmash(*player, 200, leftoverBarrel);
+	const bool usefulObjectsLeft = workSnapshot.usefulObjects;
+	// Loot on the floor outranks every timer. HasWorkLeft() does not count loose piles, so a
+	// floor whose furniture was finished and whose map was walked announced "almost done" and
+	// took the stairs with gold and gear lying in plain sight. The pack is asked directly.
+	// The one exception is a floor that has long outlived its budget: whatever the pack keeps
+	// answering, a hero who cannot finish a floor must still be able to leave it.
+	const bool lootPending = LootWorkLeft(*player) && levelTicks < LootHoldLimit;
 	// A hard cap per floor. The sweep can legitimately take a while, but one floor spent
 	// 1.5 million ticks (eight hours) on a pack it could not finish - the floor timer only
 	// looked at "coverage stopped growing", and a few far barrels kept the fallback off.
@@ -511,7 +660,7 @@ void Tick()
 	// floor is finished and nothing is hunting nearby - only distant monsters and a few
 	// unreachable loose items remain. Searching the last dark corner for them is the
 	// end-of-floor circling the player sees; after a short grace the way down matters more.
-	const bool almostDone = !usefulObjectsLeft && chasers == 0 && levelTicks > 8000;
+	const bool almostDone = !usefulObjectsLeft && !lootPending && chasers == 0 && levelTicks > 8000;
 	if (almostDone && floorOverdue == false && ticks % 600 == 0)
 		TraceFmt("bot: floor practically done (no containers/barrels left, no hunters), taking the stairs after %d ticks", levelTicks);
 	// Every monster is worth killing: they drop gold and gear even when the kill gives no
@@ -519,9 +668,22 @@ void Tick()
 	const bool tooShallow = false;
 	if (tooShallow && ticks % 600 == 0)
 		TraceFmt("bot: level %d is far below the hero (level %d), kills are worth nothing here; taking the stairs", currlevel, player->getCharacterLevel());
-	const bool floorDone = floorOverdue || almostDone || tooShallow
-	    || ((skipSweepAfterTown || chasers == 0 || holdExpired)
-	        && (skipSweepAfterTown || swept || (exploreStalled && levelTicks > 12000)));
+	// The passes own the schedule now. almostDone and swept are still the valves they always were,
+	// but a floor with quest work left does not end on them: that is the whole point of the third
+	// pass (before it, a chest twenty tiles away could postpone the sign quest for a whole run).
+	const bool questPending = QuestWorkLeft();
+	// The passes own the floor. The legacy valves (swept sweep, no chasers, almost done) end
+	// a floor only after the schedule has run: with them active during Clear/Loot the bot went
+	// straight from "clear -> loot (cleared)" to the stairs and never picked anything up, and
+	// a floor that was "almost done" skipped the quest pass entirely. The pass caps
+	// (ClearPhaseLimit/LootPhaseLimit/QuestPhaseLimit) are what bounds each pass now.
+	const bool passPending = floorPhase == FloorPhase::Clear || floorPhase == FloorPhase::Loot;
+	const bool legacyDone = (skipSweepAfterTown || chasers == 0 || holdExpired)
+	    && (skipSweepAfterTown || swept || (exploreStalled && levelTicks > 12000));
+	const bool floorDone = floorPhase == FloorPhase::Done
+	    || (!passPending && !questPending && !lootPending && (floorOverdue || almostDone || legacyDone));
+	if (lootPending && ticks % 600 == 0)
+		TraceFmt("bot: descent held, loot still on the floor (%s)", floorPhase == FloorPhase::Loot ? "loot pass" : "after the passes");
 	if (skipSweepAfterTown && !floorDone && ticks % 600 == 0)
 		Trace("bot: back from town, skipping the sweep and heading for the stairs");
 	if (swept && !floorDone && ticks % 1800 == 0)
@@ -651,6 +813,14 @@ void Tick()
 
 	int targetDistance = 1;
 	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
+	if (floorPhase != FloorPhase::Clear && target >= 0 && targetDistance > DefenseRadius) {
+		// The hero is looting or running an errand: a far monster is the next pass's job, and
+		// chasing it now is exactly the back-and-forth the passes exist to stop. ChooseTarget has
+		// already armed the chase, so clearing target alone would leave chasePending in charge.
+		target = -1;
+		chaseTarget = -1;
+		targetDistance = 1;
+	}
 	// The sticky target must obey the ignore list: a monster that was written off (it swings
 	// back through a railing, it never makes contact) used to stay the chosen target, so the
 	// hero ordered the same hopeless attack for thousands of ticks and never moved on.
@@ -679,11 +849,11 @@ void Tick()
 	// Chamber of Bone entrance turned out to be unreachable from where the hero stood: the errand was
 	// re-issued every other tick ("act quest at (72,39)" / "act pickup"), and the loot and the monsters
 	// of the floor were left alone while the route to the entrance kept failing.
-	Point busyLoot {};
-	Point busyObject {};
-	Point busyStand {};
-	const bool floorBusy = FindBestLoot(*player, busyLoot, 20) || FindLootableObject(*player, 20, busyObject, busyStand)
-	    || ApproachableMonster(*player, 8) >= 0;
+	// The errands are the third pass. "Busy" is no longer a local probe of loot and monsters: a
+	// pile twenty tiles away used to look like company and the errand fired anyway, which is how
+	// the quests kept interrupting the clear. The pass itself says whether the floor is done with
+	// its own work, and the Chamber of Bone gate below reads the same flag.
+	const bool floorBusy = floorPhase != FloorPhase::Quests;
 	if (!floorBusy && QuestFloorErrand(*player, self))
 		return;
 
@@ -744,8 +914,8 @@ void Tick()
 		Point lootLeft {};
 		Point objectLeft {};
 		Point objectStand {};
-		const bool lootOnFloor = FindBestLoot(*player, lootLeft, 200);
-		const bool objectsOnFloor = FindLootableObject(*player, 200, objectLeft, objectStand);
+		const bool lootOnFloor = FindBestLoot(*player, lootLeft, LootReachAll);
+		const bool objectsOnFloor = FindLootableObject(*player, LootReachAll, objectLeft, objectStand);
 		const bool cleaned = cleared && !lootOnFloor && !objectsOnFloor;
 		// Loot that is carried but not sold keeps the visit open: a full pack goes home first (GoTown
 		// clears chamberVisited, so the chamber is entered again afterwards to finish the job).
@@ -802,7 +972,9 @@ void Tick()
 	// is picked up when the fight is over (or the target is gone/ignored).
 	const bool chasePending = chaseTarget >= 0 && chaseTarget < static_cast<int>(MaxMonsters)
 	    && activeMonsterFlag[chaseTarget] && !IsMonsterDead(Monsters[chaseTarget]) && !IsMonsterIgnored(chaseTarget);
-	if (!chasePending && mission != 1 && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player)) {
+	// Clear is the hunting pass: the pack stays shut while monsters still breathe on this floor.
+	const bool looting = floorPhase == FloorPhase::Loot || floorPhase == FloorPhase::Quests;
+	if (looting && !chasePending && mission != 1 && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player, 1)) {
 		mission = 2;
 		missionUntil = ticks + MissionTicks;
 		NoteOrder("pickup");
@@ -820,112 +992,27 @@ void Tick()
 	// trip the floor is fresh and the sweep would be a waste: only the stairs matter. The sweep
 	// only runs while the room is quiet: walking into a pack to grab a coin is how the hero
 	// ended up threading between monsters with its pack open.
-	if (!skipSweepAfterTown) {
-		// Whatever is closest wins: a pile of loot, a chest, a bookcase or a barrel. Doing one
-		// kind of work to exhaustion first sent the hero past the chest standing next to it
-		// and back across the room for the coin it had left behind.
-		int lootDistance = 1 << 20;
-		Point lootAt {};
-		// A pack that cannot take anything (a just-refused pickup) must not keep offering loot as
-		// the closest work: the sweep picked a pile, PickUpNearby() refused it, the chase of the
-		// nearest monster failed, and the status flipped between "chasing" and "picking up"
-		// until the town trip finally won.
-		if (ApproachableMonster(*player, LootInterruptRadius()) < 0 && ticks >= pickupNoRoomUntil
-		    && FindBestLoot(*player, lootAt, rush ? RushLocalRadius : PickupReach))
-			lootDistance = self.WalkingDistance(lootAt);
-		Point objectAt {};
-		Point standOn {};
-		int objectDistance = 1 << 20;
-		if (FindLootableObject(*player, rush ? RushLocalRadius : 200, objectAt, standOn))
-			objectDistance = self.WalkingDistance(standOn);
-		Point barrelAt {};
-		int barrelDistance = 1 << 20;
-		if (FindBarrelToSmash(*player, rush ? RushLocalRadius : 200, barrelAt))
-			barrelDistance = self.WalkingDistance(barrelAt);
-		const int furnitureDistance = objectDistance < barrelDistance ? objectDistance : barrelDistance;
-		// Whatever is closest wins, but the choice is sticky: two targets a tile apart made the
-		// sweep order "object" and "pickup" on alternating ticks, which rewrote the route before
-		// the engine could walk it. A different kind of work has to be clearly closer (three
-		// tiles) before the bot switches.
-		static int workKind = 0;        // 0 none, 1 loot, 2 furniture
-		static int workUntil = 0;       // the chosen kind is kept until this tick
-		int choose = 0;
-		// While the hero has been fighting in the last moments, the sweep keeps its hands off: an
-		// object order issued on a tick the fight happened to skip replaced the chase order and the
-		// hero alternated between "act object" and "act chase-raw" for hundreds of ticks without
-		// moving. The sweep resumes when the fight has been quiet for a moment.
-		// A chase that is already running counts as combat too: the sweep order issued on the ticks
-		// the chase did not attack (monster five tiles away, still being walked to) cancelled it, and
-		// "act chase" / "act object" alternated while the hero stood in place.
-		// A unique lying in the room is a job in order: fight the pack that guards it first, then take
-		// it. Furniture errands kept taking the tick, so the amulet was never fetched.
+	// Clear is the hunting pass: coins and chests can wait (a barrel in the way is broken by
+	// PathTo itself), so the sweep of loot and furniture starts with the loot pass.
+	// (the phase gate is decided above, before the underfoot pickup)
+	if (looting && !skipSweepAfterTown) {
+		// One queue for the floor: a pile, a chest, a bookcase, a lever or a barrel. The kind of
+		// work does not order the queue - the walk it costs does. Working one kind to exhaustion
+		// first (all the gold, then all the chests) sent the hero past the chest standing next to
+		// it and back across the room for a coin it had left behind.
+		// The sweep keeps its hands off while a fight is still in the air: an object order issued
+		// on a tick the fight happened to skip replaced the chase order and the hero alternated
+		// between the two without moving. A unique lying in the room is a job in order - fight the
+		// pack that guards it first, then take it - and a door errand outranks the sweep as well.
 		const bool uniquePending = UniqueLootNear(*player, 15);
-		// A door errand in flight outranks the sweep as well: "act door at (90,53)" and "act object"
-		// alternated every few ticks and the hero stood between the two errands.
 		const bool sweepBlocked = ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending
 		    || DoorErrandPending() || ticks - lastDoorOrderTick < 120;
-		if (sweepBlocked) {
-			choose = 0;
-			lootDistance = 1 << 20;
-		}
-		const bool lootOffered = lootDistance < (1 << 20);
-		const bool furnitureOffered = furnitureDistance < (1 << 20);
-		// The chosen kind is held for SweepFocusTicks even if the other one is a little closer:
-		// when both targets are unreachable each attempt fails on its own tick, and re-choosing
-		// every tick made the hero visibly alternate between "picking up the sign" and "opening
-		// a chest" without doing either.
-		if (workKind == 1 && ticks < workUntil && lootOffered) {
-			choose = 1;
-		} else if (workKind == 2 && ticks < workUntil) {
-			// A sarcophagus (or any container) stops being "interactable" while its opening
-			// animation runs, so it vanishes from the offer list for a few ticks. The sweep used to
-			// fall back to loot exactly then, which cancelled the operate; the container reset, was
-			// offered again, and the hero walked back and forth in front of it for ever.
-			choose = 2;
-		} else if (lootOffered && furnitureOffered) {
-			if (workKind == 1 && lootDistance <= furnitureDistance + 3)
-				choose = 1;
-			else if (workKind == 2 && furnitureDistance <= lootDistance + 3)
-				choose = 2;
-			else
-				choose = lootDistance <= furnitureDistance ? 1 : 2;
-		} else if (lootOffered) {
-			choose = 1;
-		} else if (furnitureOffered) {
-			choose = 2;
-		}
-		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
-		// detour before wandering off. This is what makes the sweep finish the level.
-		if (!sweepBlocked && choose == 1) {
-			if (PickUpNearby(*player)) {
-				workKind = 1;
-				workUntil = ticks + SweepFocusTicks;
-				NoteOrder("pickup", lootAt);
+		if (!sweepBlocked && ticks >= pickupNoRoomUntil) {
+			const int work = LootStep(*player);
+			if (work != 0) {
+				NoteOrder(work == 1 ? "pickup" : (work == 2 ? "object" : "barrel"));
 				return;
 			}
-			if (OperateNearbyObject(*player)) {
-				workKind = 2;
-				workUntil = ticks + SweepFocusTicks;
-				NoteOrder("object");
-				return;
-			}
-		} else if (!sweepBlocked && choose == 2) {
-			if (OperateNearbyObject(*player)) {
-				workKind = 2;
-				workUntil = ticks + SweepFocusTicks;
-				NoteOrder("object");
-				return;
-			}
-			if (workKind == 2 && ticks < workUntil)
-				return;             // the container is opening: wait it out instead of switching to loot
-			if (PickUpNearby(*player)) {
-				workKind = 1;
-				workUntil = ticks + SweepFocusTicks;
-				NoteOrder("pickup", lootAt);
-				return;
-			}
-		} else {
-			workKind = 0;
 		}
 	}
 
@@ -934,10 +1021,46 @@ void Tick()
 	// zig-zags between two half-finished corners for the whole floor (the "runs back and
 	// forth" report). The sector is only a movement plan: monsters, loot and furniture are
 	// still handled by the rules above, which are all local.
-	if (currlevel > 0 && !rush && !skipSweepAfterTown && !wantTown && !wantDescend && !IsBusy(*player)) {
-		if (sweepSector.x < 0 || SectorOf(self) != sweepSector) {
-			sweepSector = SectorOf(self);
+	// sweepDest is the patch the hero is walking to. It is not the same thing as sweepSector
+	// (the patch the hero stands in): the old code reset sweepSector to the *current* patch on
+	// every tick until the hero arrived, so SweepSectorDone() answered for the old patch, the
+	// sweep kept dispatching, and the wander rewrote the walkpath between two dispatches. The
+	// hero paced on one tile while "act sector" and "act wander" alternated - the spiral.
+	static Point sweepDest { -1, -1 };
+	// A monster the hero can reach inside this radius owns the movement: dispatching a walk to the
+	// next patch on the same tick cancelled the chase route, the chase re-issued on the next tick,
+	// and the hero ran between two plans without reaching either ("act chase" / "act sector" in a
+	// loop around one room, coverage frozen for a thousand ticks).
+	const bool combatOwnsMove = ApproachableMonster(*player, 12) >= 0;
+	if (currlevel > 0 && !rush && !skipSweepAfterTown && !wantTown && !wantDescend && !combatOwnsMove && !IsBusy(*player)) {
+		const Point here = SectorOf(self);
+		if (sweepSector.x < 0) {
+			sweepSector = here;
 			sweepSectorSince = ticks;
+			sweepDest = { -1, -1 };      // a new floor: no stale patch to walk to
+		}
+		if (sweepDest.x >= 0) {
+			if (here == sweepDest) {
+				// Arrived: this patch is now the one being worked.
+				sweepSector = here;
+				sweepSectorSince = ticks;
+				sweepDest = { -1, -1 };
+			} else {
+				// A walk to another patch is a commitment: while it runs nobody else may
+				// steer. Re-issue only when the path has run dry.
+				if (player->walkpath[0] == WALK_NONE) {
+					const Point walkTo = SectorWalkTarget(*player, sweepDest);
+					if (walkTo.x < 0 || !PathTo(*player, walkTo, true)) {
+						TraceFmt("bot: patch (%d,%d) cannot be walked into, working this one", sweepDest.x, sweepDest.y);
+						sweepDest = { -1, -1 };
+						sweepSector = here;
+						sweepSectorSince = ticks;
+					} else {
+						NoteOrder("sector", walkTo);
+					}
+				}
+				return;
+			}
 		}
 		const bool cleared = SweepSectorDone(*player, sweepSector);
 		const bool tired = ticks - sweepSectorSince > SweepSectorLimit;
@@ -947,12 +1070,16 @@ void Tick()
 			if (next.x >= 0) {
 				const Point walkTo = SectorWalkTarget(*player, next);
 				if (walkTo.x >= 0 && PathTo(*player, walkTo, true)) {
-					sweepSector = next;
-					sweepSectorSince = ticks;
+					sweepDest = next;
 					NoteOrder("sector", walkTo);
 					return;
 				}
-				MarkSweepSectorDone(next);  // no route into it: give it up
+				// Only a patch with no reachable tile at all is written off. A step the
+				// engine refused this moment must not cost the whole patch: the old line
+				// marked it done on every failed PathTo, which is how whole corners of the
+				// floor vanished from the sweep.
+				if (walkTo.x < 0 || ReachDistance(walkTo) < 0)
+					MarkSweepSectorDone(next);
 			}
 		}
 	}
@@ -960,7 +1087,18 @@ void Tick()
 	// Nothing reachable nearby: keep exploring the level for monsters or stairs.
 	// Same rule for the crawl: while a unique is waiting in the room, hunt and fetch instead of
 	// wandering off to another corner.
-	if (!UniqueLootNear(*player, 15) && (currentArm == 1 || ticks % 3 == 0)) {
+	// A monster the hero can actually reach owns the next few ticks. Wander used to run on
+	// every third tick regardless, and against a monster behind a shut door it rewrote the
+	// walkpath right after the chase had ordered a step: the hero stepped at the door, the
+	// wander stepped back, and the pair repeated for thousands of ticks ("the bot chases a
+	// monster behind a closed door"). Chasing and opening the door is the sweep's job until
+	// the monster is dead or ignored.
+	const bool engaged = ApproachableMonster(*player, 6) >= 0;
+	// The loot pass is a committed walk: while piles are still lying on this floor the queue owns
+	// the movement. A wander step rewrote the walkpath to the pile every third tick, so the hero
+	// cut a small zigzag along the wall and took only what the walk happened to cross.
+	const bool lootOwnsMove = floorPhase == FloorPhase::Loot && LootWorkLeft(*player);
+	if (!engaged && !lootOwnsMove && !UniqueLootNear(*player, 15) && (currentArm == 1 || ticks % 3 == 0)) {
 		NoteOrder("wander");
 		WanderStep(*player);
 	}

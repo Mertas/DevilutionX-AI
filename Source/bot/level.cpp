@@ -720,6 +720,28 @@ bool QuestFloorErrand(Player &player, Point self)
 }
 
 /**
+ * @brief Is a quest of this floor still waiting for the hero?
+ *
+ * The three floor-bound quests the bot actually walks are the banner of the Halls of the Blind,
+ * Gharbad the Weak and the Chamber of Bone. The chamber keeps its own visited flag, the two
+ * others keep their own quest state, so this is the same answer the errands themselves use -
+ * which is exactly what the phase machine has to trust.
+ */
+bool QuestWorkLeft()
+{
+	if (setlevel)
+		return false;            // inside a side area the chamber errand is out of scope
+	if (Quests[Q_LTBANNER]._qlevel == currlevel && Quests[Q_LTBANNER]._qactive == QUEST_ACTIVE)
+		return true;
+	if (Quests[Q_GARBUD]._qlevel == currlevel && Quests[Q_GARBUD]._qactive == QUEST_ACTIVE)
+		return true;
+	if (Quests[Q_SCHAMB]._qlevel == currlevel && Quests[Q_SCHAMB]._qactive == QUEST_ACTIVE
+	    && Quests[Q_SCHAMB]._qslvl != 0 && !chamberVisited)
+		return true;
+	return false;
+}
+
+/**
  * @brief The Chamber of Bone (Q_SCHAMB): walk into the entrance on floor 6, read the books
  * inside and come back out.
  *

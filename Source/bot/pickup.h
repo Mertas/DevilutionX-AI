@@ -16,6 +16,12 @@ constexpr int PickupReach = 200;
 
 bool PickUpNearby(Player &player, int reach = PickupReach);
 
+/** @brief Nearest pile worth carrying within @p reach, or -1. */
+int FindLootItem(const Player &player, int reach);
+
+/** @brief Pick up exactly this pile (the loot queue already chose it). */
+bool PickUpItemIndex(Player &player, int best);
+
 /**
  * @brief Radius in which a monster cancels looting.
  *

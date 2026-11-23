@@ -33,6 +33,14 @@ extern int portalCastUntil;
 bool QuestFloorErrand(Player &player, Point self);
 
 /** @brief True when the Chamber of Bone has already been entered in this run. */
+/**
+ * @brief Is a quest of this floor still waiting for the hero?
+ *
+ * The quest pass runs last and it must know when there is nothing left to wait for, otherwise a
+ * finished floor keeps the hero standing at the stairs until the cap expires.
+ */
+bool QuestWorkLeft();
+
 bool ChamberVisited();
 
 /** @brief Forget the chamber visit (a brand-new game starts from scratch). */

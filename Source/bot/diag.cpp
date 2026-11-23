@@ -17,6 +17,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 #include "bot/combat.h"
 #include "bot/doors.h"
@@ -118,14 +120,14 @@ void TraceHeartbeat(const Player &player)
 		return;
 	char line[512];
 	std::snprintf(line, sizeof(line),
-	    "bot: hb=%d tick=%d self=(%d,%d) level=%d plrlevel=%d active=%d plractive=%d pmode=%d act=%d walk0=%d frame=%d/%d tpf=%d tc=%d tmp=(%d,%d) fut=(%d,%d) hp=%d steps=%d refused=%d attacks=%d descents=%d lvlT=%d quiet=%d cov=%d why=%s",
+	    "bot: hb=%d tick=%d self=(%d,%d) level=%d plrlevel=%d active=%d plractive=%d pmode=%d act=%d walk0=%d frame=%d/%d tpf=%d tc=%d tmp=(%d,%d) fut=(%d,%d) hp=%d steps=%d refused=%d attacks=%d descents=%d lvlT=%d quiet=%d cov=%d phase=%s why=%s",
 	    heartbeat, ticks, player.position.tile.x, player.position.tile.y, currlevel, player.plrlevel,
 	    player.isOnActiveLevel() ? 1 : 0, player.plractive ? 1 : 0, static_cast<int>(player._pmode), static_cast<int>(player.destAction),
 	    static_cast<int>(player.walkpath[0]), player.AnimInfo.currentFrame, player.AnimInfo.numberOfFrames,
 	    static_cast<int>(player.AnimInfo.ticksPerFrame), player.AnimInfo.tickCounterOfCurrentFrame,
 	    player.position.temp.x, player.position.temp.y, player.position.future.x, player.position.future.y,
 	    player._pHitPoints, stepsTaken, stepsRefused, attacksMade, descents,
-	    levelTicks, quietTicks, VisitedTiles(), lastOrderWhy);
+	    levelTicks, quietTicks, VisitedTiles(), FloorPhaseName(floorPhase), lastOrderWhy);
 	Trace(line);
 }
 
@@ -265,8 +267,8 @@ void TraceWork(const Player &player)
 	Point barrel {};
 	Point door {};
 	const bool hasFrontier = FindExplorationTarget(player, player.position.tile, frontier);
-	const bool hasLoot = FindLootableObject(player, 200, loot, stand);
-	const bool hasBarrel = FindBarrelToSmash(player, 200, barrel);
+	const bool hasLoot = FindLootableObject(player, LootReachAll, loot, stand);
+	const bool hasBarrel = FindBarrelToSmash(player, LootReachAll, barrel);
 	const bool hasDoor = FindClosedDoor(player, door, stand);
 	int ignoredCount = 0;
 	int ignoredFirst = -1;
@@ -397,6 +399,40 @@ std::string DiagnosticsReport()
 	}
 	add("objects: lootable=%d closedDoors=%d dead=%d items=%d", lootable, closedDoors, DeadObjectCount(), ActiveItemCount);
 	add("monsters: alive=%d onLevel=%d near8=%d near30=%d", LiveMonsterCount(), LiveLevelMonsterCount(), NearbyMonsters(*MyPlayer, 8), NearbyMonsters(*MyPlayer, 30));
+	// The map the Clear pass hunts by: living monsters per room, and the nearest one. This is the
+	// floor plan in one line - who is where, right now - so the copy shows what the hero knows.
+	{
+		const int roomCount = RoomCount();
+		std::vector<int> perRoom(roomCount > 0 ? static_cast<size_t>(roomCount) : 0, 0);
+		int unmapped = 0;
+		int counted = 0;
+		int nearestDistance = 1 << 20;
+		Point nearestTile {};
+		for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+			const Monster &monster = Monsters[i];
+			if (!activeMonsterFlag[i] || IsMonsterDead(monster) || !InDungeonBounds(monster.position.tile))
+				continue;
+			const Point tile = monster.position.tile;
+			const int room = RoomAt(tile);
+			if (room >= 0 && room < roomCount)
+				perRoom[room]++;
+			else
+				unmapped++;
+			counted++;
+			const int distance = MyPlayer != nullptr ? MyPlayer->position.tile.WalkingDistance(tile) : 0;
+			if (distance < nearestDistance) {
+				nearestDistance = distance;
+				nearestTile = tile;
+			}
+		}
+		std::string per;
+		for (int room = 0; room < roomCount; room++) {
+			if (perRoom[room] == 0)
+				continue;
+			per += std::to_string(room) + ":" + std::to_string(perRoom[room]) + " ";
+		}
+		add("monster map: %d known, nearest=(%d,%d) d=%d, corridors=%d | %s", counted, nearestTile.x, nearestTile.y, nearestDistance, unmapped, per.c_str());
+	}
 	out += RoomGraphSummary();
 	add("input: mouse=(%d,%d) curs=(%d,%d) pcurs=%d pcursmonst=%d pcursitem=%d invflag=%d",
 	    MousePosition.x, MousePosition.y, cursPosition.x, cursPosition.y, pcurs, pcursmonst, pcursitem, invflag ? 1 : 0);

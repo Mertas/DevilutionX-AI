@@ -30,6 +30,34 @@ constexpr int StashWithdrawTarget = 2500;
 /** @brief Gold the purse keeps back so the next trip can pay for potions and repairs. */
 constexpr int StashGoldReserve = 1500;
 
+/**
+ * @brief The three passes over a floor, in the order the player asked for them.
+ *
+ * Clear: kill every monster the hero can walk to and reveal the floor (barrels that stand on
+ * the route are smashed by the router on the way). Loot: every item on the ground, every
+ * chest, bookcase, sarcophagus and barrel. Quests: the floor's quest work. Done: the stairs.
+ */
+enum class FloorPhase : int {
+	Clear = 0,
+	Loot = 1,
+	Quests = 2,
+	Done = 3,
+};
+
+const char *FloorPhaseName(FloorPhase phase);
+extern FloorPhase floorPhase;
+extern int floorPhaseSince;
+extern int floorPhaseLevel;
+void ResetFloorPhase(const char *why);
+void SetFloorPhase(FloorPhase phase, const char *why);
+
+// The caps below keep a pass from becoming a way of life. A pass that runs into its cap hands the
+// floor to the next one, so a single unreachable corner can never trap the hero on one level.
+constexpr int ClearPhaseLimit = 24000;   ///< hunt ticks before the loot pass takes what it can
+constexpr int LootPhaseLimit = 12000;    ///< loot ticks before the quests get their turn
+constexpr int QuestPhaseLimit = 8000;    ///< quest ticks before the stairs win
+constexpr int DefenseRadius = 6;         ///< in loot/quests a farther monster is not chased
+
 /** @brief Set when equipping a better piece put the old one in the pack: sell it next trip. */
 extern bool gearSaleWanted;
 
@@ -82,6 +110,15 @@ constexpr int RushLocalRadius = 4;
 
 /** @brief Furniture this close is finished before the rest of the floor is searched. */
 constexpr int LocalWorkRadius = 12;
+
+/**
+ * @brief The loot pass owns the whole floor.
+ *
+ * This is not a radius, it is "as far as the walk can go": on a big level the far corner is
+ * 1000-1200 steps away by corridor, and the old 200 silently wrote that half of the floor off
+ * ("far=25" for every container left, then "looted" and down the stairs).
+ */
+constexpr int LootReachAll = 3000;
 
 /** @brief How long a monster that hit the hero stays the priority target. */
 constexpr int AttackerMemory = 900;
@@ -330,9 +367,22 @@ constexpr int RestockRetryTicks = 6000;
 
 constexpr int LevelLimit = 12000;
 
+/**
+ * @brief How long loot on the floor may hold the stairs.
+ *
+ * A floor is left only when it has nothing left to collect, but a chest the hero cannot reach
+ * or a pile the pack keeps writing off must never seal a floor forever: past this many ticks
+ * the descent goes through and the trace says how much was still lying there.
+ */
+constexpr int LootHoldLimit = 30000;
+
 constexpr int DescentHoldLimit = 900;
 
+/** @brief Ticks a "floor swept" verdict must hold before the stairs are taken. */
+constexpr int SweepConfirmTicks = 90;
+
 constexpr int ExploreStallTicks = 4000;
+constexpr int ClearStallTicks = 1500;    ///< Clear pass ticks with nothing to kill and no new ground before the loot pass
 
 extern int lastPotionTick;
 

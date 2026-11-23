@@ -29,6 +29,7 @@
 #include "bot/nav.h"
 #include "bot/state.h"
 #include "diablo.h"
+#include "objects.h"
 #include "monster.h"
 
 namespace devilution::bot {
@@ -169,6 +170,43 @@ int ApproachableMonster(const Player &player, int radius)
 }
 
 /** @brief Score the monsters and return the closest one worth attacking (-1 when none). */
+/**
+ * @brief True when the hero can walk the straight line to @p to without opening or smashing
+ *        anything on the way.
+ *
+ * The raw chase is myopic: StepTowards only tries to shrink the walking distance, and its
+ * wall-follow fallback walks into a shut door or a wall pocket just as happily as it walks
+ * across an open room. At three tiles that reads in the trace as "the bot chases a monster
+ * behind a closed door": the hero paced in front of the door and stepped back every third
+ * tick for thousands of ticks. A shut door, a barrel or a wall on the line means the route
+ * search (which opens doors) has to take over instead.
+ */
+static bool OpenLineOfWalk(const Player &player, Point from, Point to)
+{
+	const int spanX = to.x - from.x;
+	const int spanY = to.y - from.y;
+	const int steps = (std::abs(spanX) > std::abs(spanY)) ? std::abs(spanX) : std::abs(spanY);
+	if (steps == 0)
+		return true;
+	if (steps > 6)
+		return false;
+	Point tile = from;
+	for (int i = 0; i < steps; i++) {
+		const int restX = to.x - tile.x;
+		const int restY = to.y - tile.y;
+		const Point next { tile.x + ((restX > 0) - (restX < 0)), tile.y + ((restY > 0) - (restY < 0)) };
+		if (next == to)
+			return true;
+		int doorIndex = -1;
+		if (GetDoorIndex(next, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed)
+			return false;
+		if (!InDungeonBounds(next) || !PosOkPlayer(player, next) || !CanStep(player, GetDirection(tile, next)))
+			return false;
+		tile = next;
+	}
+	return true;
+}
+
 int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance)
 {
 	// Local, never a carried-over global: the old code wrote `target` straight into the
@@ -264,7 +302,12 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// whole floor with the descent already decided is how the hero ran from one side of a
 	// pocket to the other instead of walking around the wall to the steps.
 	const bool errandPending = wantTown || wantDescend;
-	int reach = swept ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
+	// The Clear pass walks on the floor map, not on what happens to be visible: every monster the
+	// engine keeps on the level has a tile in Monsters[], so there is no reason to sweep blind.
+	// The small radius is what the player sees as "circling with nothing to do" - the diagnostics
+	// showed 109 monsters alive on the level and near30=0, so every candidate was out of reach.
+	const bool huntFloor = !errandPending && floorPhase == FloorPhase::Clear;
+	int reach = (swept || huntFloor) ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
 	if (errandPending)
 		reach = std::min(reach, 6);
 	targetDistance = (target >= 0) ? 1 : reach + 1;
@@ -297,7 +340,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		// monster elsewhere only wins when nothing is left in this room.
 		int distance = self.WalkingDistance(position);
 		if (selfRoom >= 0 && RoomAt(position) != selfRoom)
-			distance += SameRoomPenalty;
+			distance += huntFloor ? CrossRoomPenalty : SameRoomPenalty;
 		// Adjacent behind a wall is not an attackable target: the blow would land on the wall
 		// and the player sees no monster there at all. Only skip the "through the wall" cases;
 		// a real adjacent monster still gets fought.
@@ -330,6 +373,15 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// cannot arrive (the old behaviour paced in front of closed doors for thousands of
 	// ticks). Doors and barrels are passable for this test, so a monster behind a shut door
 	// or a stack of barrels is still fair game: the route opens/smashes them.
+	if (huntFloor && target >= 0 && targetDistance > 10) {
+		static int lastHuntTrace = 0;
+		if (ticks - lastHuntTrace >= 150) {
+			lastHuntTrace = ticks;
+			TraceFmt("floor hunt: %d monsters known on level, target #%d at (%d,%d) d=%d",
+			    LiveLevelMonsterCount(), target, Monsters[target].position.tile.x,
+			    Monsters[target].position.tile.y, targetDistance);
+		}
+	}
 	if (target >= 0 && !WalkReachable(*player, Monsters[target].position.tile)) {
 		IgnoreMonster(target, ticks + 1800);
 		target = -1;
@@ -367,8 +419,32 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// on the way, so it is opened before the chase continues.
 		Point door {};
 		Point doorStand {};
-		if (FindClosedDoor(*player, door, doorStand)
+		// One door per errand. FindClosedDoor() answers with the nearest shut door every tick,
+		// and as the hero walked the answer flipped between two doors of the same room: the
+		// trace showed "act door at (83,36)" / "act door at (79,38)" alternating for hundreds
+		// of ticks and neither door opened. The chosen door is kept until it is open, the
+		// target changes, the stand tile is taken or the errand runs out of time.
+		constexpr int DoorCommitTicks = 900;
+		static int doorCommitTarget = -1;
+		static Point doorCommitAt {};
+		static Point doorCommitStand {};
+		static int doorCommitUntil = 0;
+		int commitIndex = -1;
+		bool doorChosen = false;
+		if (doorCommitTarget == target && ticks < doorCommitUntil && GetDoorIndex(doorCommitAt, commitIndex)
+		    && PosOkPlayer(*player, doorCommitStand)) {
+			door = doorCommitAt;
+			doorStand = doorCommitStand;
+			doorChosen = true;
+		} else if (FindClosedDoor(*player, door, doorStand)
 		    && door.WalkingDistance(Monsters[target].position.tile) < self.WalkingDistance(Monsters[target].position.tile)) {
+			doorCommitTarget = target;
+			doorCommitAt = door;
+			doorCommitStand = doorStand;
+			doorCommitUntil = ticks + DoorCommitTicks;
+			doorChosen = true;
+		}
+		if (doorChosen) {
 			if (self.WalkingDistance(door) <= 1) {
 				// ACTION_OPERATE wants the OBJECT INDEX in destParam1, not the tile. Passing x/y made
 				// the engine ignore the order, so this branch re-issued it every tick for ever ("the
@@ -391,6 +467,9 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				lastCombatTick = ticks;
 				return true;
 			}
+			// The walk to the door stand failed: drop the commitment so the next tick is free to
+			// pick again instead of repeating the same impossible errand.
+			doorCommitTarget = -1;
 		}
 	}
 	if (target >= 0) {
@@ -513,7 +592,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// long routes round a wall, and in the open it flipped the step north-south beside a
 		// monster that stood two tiles east - the hero danced between (67,32) and (67,33)
 		// while the route east was re-planned every other tick.
-		if (liveDistance <= 3 && StepTowards(*player, monsterTile)) {
+		if (liveDistance <= 3 && OpenLineOfWalk(*player, self, monsterTile) && StepTowards(*player, monsterTile)) {
 			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase-raw", monsterTile);
 			attackedMonster = target;

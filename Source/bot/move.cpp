@@ -952,7 +952,11 @@ bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt, bool ig
 			continue;               // a better route to this tile was pushed since
 		const Point tile { static_cast<WorldTileCoord>(node.index % MAXDUNX), static_cast<WorldTileCoord>(node.index / MAXDUNX) };
 		++routeExpanded;
-		if (endspace ? tile.WalkingDistance(goal) <= 1 : tile == goal) {
+		// endspace means "get next to it" - but the start tile must not count: the
+		// route came back with no steps, PathTo said "no route", and the sweep never
+		// entered the next patch while frontiers and rooms were written off as
+		// unreachable. Exact arrival still wins.
+		if (tile == goal || (endspace && tile != start && tile.WalkingDistance(goal) <= 1)) {
 			reached = tile;
 			break;
 		}
@@ -1026,6 +1030,8 @@ bool PathTo(Player &player, Point target, bool endspace)
 	// from the tile the step actually landed on.
 	if (player._pmode != PM_STAND)
 		return true;
+	if (target == player.position.tile)
+		return true;             // nothing to walk: the caller is already there
 	// A route that still starts with a legal step is kept: the search costs a few
 	// milliseconds and every caller asks again on the next tick. The first step is re-checked
 	// against the engine's own PlrDirOK() (inside CanStep) every tick, so a monster that
@@ -1347,6 +1353,147 @@ Point FloodWaypoint(Player &player, Point target, int steps)
 	const int pick = std::min(length, steps) - 1;
 	const Point waypoint = chain[length - 1 - pick];
 	return waypoint == start ? Point { -1, -1 } : waypoint;
+}
+
+// ===== Reach field =====
+//
+// One honest distance field per plan. Every "what is closest" decision in the bot used
+// WalkingDistance() - a straight line through walls - so a room behind a wall won the pick,
+// the route failed, and the room was written off for the rest of the floor. The field below
+// uses the same geometry as the router (the engine's step rule, shut doors and barrels as
+// priced detours) and answers the only question that matters: can the hero get there, and
+// which target is really nearest.
+
+namespace {
+
+constexpr int ReachCount = MAXDUNX * MAXDUNY;
+
+struct ReachEntry {
+	int32_t cost;
+	int32_t index;
+};
+
+std::array<int32_t, ReachCount> reachDist {};
+std::array<ReachEntry, ReachCount * 8> reachHeap {};
+int reachHeapSize = 0;
+
+void ReachPush(int32_t cost, int32_t index)
+{
+	if (reachHeapSize >= static_cast<int>(reachHeap.size()))
+		return;
+	int at = reachHeapSize++;
+	reachHeap[static_cast<size_t>(at)] = { cost, index };
+	while (at > 0) {
+		const int parent = (at - 1) / 2;
+		if (reachHeap[static_cast<size_t>(parent)].cost <= reachHeap[static_cast<size_t>(at)].cost)
+			break;
+		std::swap(reachHeap[static_cast<size_t>(parent)], reachHeap[static_cast<size_t>(at)]);
+		at = parent;
+	}
+}
+
+ReachEntry ReachPop()
+{
+	const ReachEntry top = reachHeap[0];
+	reachHeap[0] = reachHeap[static_cast<size_t>(--reachHeapSize)];
+	int at = 0;
+	while (true) {
+		const int left = at * 2 + 1;
+		const int right = left + 1;
+		if (left >= reachHeapSize)
+			break;
+		int child = left;
+		if (right < reachHeapSize && reachHeap[static_cast<size_t>(right)].cost < reachHeap[static_cast<size_t>(left)].cost)
+			child = right;
+		if (reachHeap[static_cast<size_t>(at)].cost <= reachHeap[static_cast<size_t>(child)].cost)
+			break;
+		std::swap(reachHeap[static_cast<size_t>(at)], reachHeap[static_cast<size_t>(child)]);
+		at = child;
+	}
+	return top;
+}
+
+int32_t ReachIndex(Point tile)
+{
+	return static_cast<int32_t>(tile.x) + static_cast<int32_t>(tile.y) * MAXDUNX;
+}
+
+/** @brief The router's tile test, without the bot's temporary write-offs. */
+bool ReachStepOpen(const Player &player, Point from, Point to)
+{
+	if (!WalkStepAllowed(from, to))
+		return false;
+	int doorIndex = -1;
+	if (GetDoorIndex(to, doorIndex) && doorIndex >= 0 && Objects[doorIndex]._oVar4 == DoorClosed)
+		return true;                // one action away, not a wall
+	if (IsBarrelBlocker(to))
+		return true;                // smashed on the way
+	return PosOkPlayer(player, to);
+}
+
+Point reachFrom { -1, -1 };
+int reachBuiltTick = -1;
+bool reachDirty = true;
+
+void BuildReach(const Player &player)
+{
+	reachDirty = false;
+	reachFrom = player.position.tile;
+	reachBuiltTick = ticks;
+	reachDist.fill(-1);
+	reachHeapSize = 0;
+	if (!InDungeonBounds(reachFrom))
+		return;
+	reachDist[static_cast<size_t>(ReachIndex(reachFrom))] = 0;
+	ReachPush(0, ReachIndex(reachFrom));
+	while (reachHeapSize > 0) {
+		const ReachEntry entry = ReachPop();
+		if (entry.cost > reachDist[static_cast<size_t>(entry.index)])
+			continue;
+		const Point tile { static_cast<WorldTileCoord>(entry.index % MAXDUNX),
+			static_cast<WorldTileCoord>(entry.index / MAXDUNX) };
+		for (const Direction dir : AllDirections) {
+			const Point next = tile + dir;
+			if (!InDungeonBounds(next) || !ReachStepOpen(player, tile, next))
+				continue;
+			const int32_t step = (next.x != tile.x && next.y != tile.y) ? 14 : 10;
+			const int32_t nextCost = entry.cost + step;
+			const size_t index = static_cast<size_t>(ReachIndex(next));
+			if (reachDist[index] >= 0 && reachDist[index] <= nextCost)
+				continue;
+			reachDist[index] = nextCost;
+			ReachPush(nextCost, static_cast<int32_t>(index));
+		}
+	}
+}
+
+} // namespace
+
+void InvalidateReachField()
+{
+	reachDirty = true;
+	reachFrom = Point { -1, -1 };
+}
+
+int ReachDistance(Point tile)
+{
+	const Player *player = MyPlayer;
+	if (player == nullptr || !InDungeonBounds(tile))
+		return -1;
+	if (reachDirty || reachFrom != player->position.tile || ticks - reachBuiltTick >= 20)
+		BuildReach(*player);
+	return reachDist[static_cast<size_t>(ReachIndex(tile))];
+}
+
+int ReachDistanceNear(Point tile)
+{
+	int best = ReachDistance(tile);
+	for (const Direction dir : AllDirections) {
+		const int distance = ReachDistance(tile + dir);
+		if (distance >= 0 && (best < 0 || distance < best))
+			best = distance;
+	}
+	return best;
 }
 
 std::array<Point, MaxDungeonLevel + 1> downStairMemory {};

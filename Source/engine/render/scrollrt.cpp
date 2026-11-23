@@ -13,6 +13,7 @@
 
 #include "DiabloUI/ui_flags.hpp"
 #include "automap.h"
+#include "bot/hud.h"
 #include "bot/logpanel.h"
 #include "controls/plrctrls.h"
 #include "cursor.h"
@@ -1275,6 +1276,7 @@ void DrawView(const Surface &out, Point startPosition)
 	gmenu_draw(out);
 	doom_draw(out);
 	bot::DrawLogPanel(out);
+	bot::DrawFloorHud(out);
 	DrawInfoBox(out);
 	UpdateLifeManaPercent(); // Update life/mana totals before rendering any portion of the flask.
 	DrawLifeFlaskUpper(out);

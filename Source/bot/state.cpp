@@ -5,6 +5,7 @@
  */
 #include "bot/shops.h"
 #include "bot/state.h"
+#include "bot/trace.h"
 
 namespace devilution::bot {
 
@@ -272,6 +273,50 @@ void RequestStateReset()
 bool AutoNewGamePending()
 {
 	return autoNewGameWanted;
+}
+
+// ===== Floor phases =====
+//
+// The floor is worked in three passes, and every pass has its own idea of "done". The old bot
+// had one mixed sweep: a coin in reach cancelled a chase, a chest took the tick from a route,
+// and the quest errand fought the loot for the same tick. The player sees that as a hero who
+// runs back and forth and never finishes anything.
+
+FloorPhase floorPhase = FloorPhase::Clear;
+int floorPhaseSince = 0;
+int floorPhaseLevel = -1;
+
+const char *FloorPhaseName(FloorPhase phase)
+{
+	switch (phase) {
+	case FloorPhase::Clear:
+		return "clear";
+	case FloorPhase::Loot:
+		return "loot";
+	case FloorPhase::Quests:
+		return "quests";
+	case FloorPhase::Done:
+		return "done";
+	}
+	return "?";
+}
+
+void ResetFloorPhase(const char *why)
+{
+	floorPhase = FloorPhase::Clear;
+	floorPhaseSince = ticks;
+	floorPhaseLevel = currlevel;
+	TraceFmt("bot: floor phase -> clear (%s)", why);
+}
+
+void SetFloorPhase(FloorPhase phase, const char *why)
+{
+	if (floorPhase == phase)
+		return;
+	TraceFmt("bot: floor phase %s -> %s (%s)", FloorPhaseName(floorPhase), FloorPhaseName(phase), why);
+	floorPhase = phase;
+	floorPhaseSince = ticks;
+	floorPhaseLevel = currlevel;
 }
 
 } // namespace devilution::bot
