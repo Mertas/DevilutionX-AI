@@ -158,6 +158,11 @@ static int ReachableLiveMonsters()
 		const Monster &monster = Monsters[i];
 		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
 			continue;               // the hero's own golem is not a job
+		// A unique the bot refuses to fight is not a job either: it counted here, so the hero
+		// sat on the cleared floor for the whole Clear limit waiting for a Butcher he had been
+		// told to leave alone, with eleven chests still shut.
+		if (MyPlayer->getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*MyPlayer))
+			continue;
 		if (ReachDistanceNear(monster.position.tile) < 0)
 			continue;
 		count++;
@@ -246,6 +251,13 @@ static void UpdateFloorPhase()
 		SetFloorPhase(FloorPhase::Done, QuestWorkLeft() ? "quest cap" : "no quests");
 		break;
 	case FloorPhase::Done:
+		// The last pass is not a licence to walk past a shut chest: loot that showed up after
+		// the passes (a chest the hero was standing on, a pile behind the last kill) sends the
+		// hero back to the loot pass instead of holding her at the stairs with it in sight.
+		if (LootWorkLeft(*MyPlayer)) {
+			SetFloorPhase(FloorPhase::Loot, "loot left late");
+			break;
+		}
 		break;
 	}
 }

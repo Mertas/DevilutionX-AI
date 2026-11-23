@@ -343,31 +343,38 @@ void TraceLootAudit(const Player &player)
 	// pack policy refuses. Say how many the collection order wants and where the first ones lie.
 	int floorItems = 0;
 	int wantedItems = 0;
-	int offMap = 0;
+	int refusedItems = 0;
+	int carriedItems = 0;
 	int onStairs = 0;
 	int listedItem = 0;
 	for (int i = 0; i < MAXITEMS; i++) {
 		const Item &item = Items[i];
 		if (item.isEmpty())
 			continue;
+		// Only what the map grid points at lies on the floor. The rest of the array is the
+		// hero's pack, her belt and her worn gear: counting those made a swept floor read
+		// "floor=36 wanted=30 offmap=36" and sent two runs hunting a pile that was in her pack.
+		if (dItem[item.position.x][item.position.y] != i + 1) {
+			carriedItems++;
+			continue;
+		}
 		floorItems++;
-		const bool onMap = dItem[item.position.x][item.position.y] != 0;
-		if (!onMap)
-			offMap++;
 		if (IsLevelTrigger(item.position))
 			onStairs++;
-		if (!WantsLootItem(player, item))
+		if (!WantsLootItem(player, item)) {
+			refusedItems++;
 			continue;
+		}
 		wantedItems++;
 		if (listedItem < 10) {
 			listedItem++;
 			TraceFmt("bot: loot audit item type=%d value=%d gold=%d at (%d,%d) map=%d stairs=%d reach=%d",
 			    static_cast<int>(item._itype), item._iIvalue, item.isGold() ? 1 : 0,
-			    item.position.x, item.position.y, onMap ? 1 : 0, IsLevelTrigger(item.position) ? 1 : 0,
+			    item.position.x, item.position.y, 1, IsLevelTrigger(item.position) ? 1 : 0,
 			    ReachDistanceNear(item.position));
 		}
 	}
-	TraceFmt("bot: loot audit items: floor=%d wanted=%d offmap=%d onstairs=%d", floorItems, wantedItems, offMap, onStairs);
+	TraceFmt("bot: loot audit items: floor=%d wanted=%d refused=%d carried=%d onstairs=%d", floorItems, wantedItems, refusedItems, carriedItems, onStairs);
 }
 
 bool LootWorkLeft(const Player &player)

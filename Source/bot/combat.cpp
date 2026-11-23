@@ -146,6 +146,18 @@ int ThreatWithin(const Player &player, int radius)
  * floor was left with monsters still standing in it. Reachability is checked here, so a
  * monster sealed behind a wall does not stop the sweep for ever either.
  */
+/**
+ * @brief Whether a hero below level ten may take on the scripted uniques (the Butcher, Leoric).
+ *
+ * The ban exists so a fresh hero does not feed himself to them, but a floor that is otherwise
+ * empty must not stall on one: the hero sat out the whole Clear limit beside a Butcher he had
+ * been told to leave alone. While she is near full she may try; below that the old ban holds.
+ */
+bool MayFightForbiddenUnique(const Player &player)
+{
+	return player._pHitPoints > player._pMaxHP * 7 / 10;
+}
+
 int ApproachableMonster(const Player &player, int radius)
 {
 	int best = -1;
@@ -156,7 +168,7 @@ int ApproachableMonster(const Player &player, int radius)
 			continue;
 		if (IsMonsterUnhittable(i) || IsMonsterIgnored(i))
 			continue;
-		if (player.getCharacterLevel() < 10 && IsForbiddenUnique(monster))
+		if (player.getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(player))
 			continue;
 		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
 		if (distance > radius || distance >= bestDistance)
@@ -225,7 +237,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 				continue;
 			if (!CanMeleeAttack(*player, monster.position.tile))
 				continue;
-			if (player->getCharacterLevel() < 10 && IsForbiddenUnique(monster))
+			if (player->getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*player))
 				continue;
 			const int distance = self.WalkingDistance(monster.position.tile);
 			if (distance < nearestDistance) {
