@@ -413,7 +413,22 @@ bool TownErrand(Player &player)
 		PickTownTask(player, identifyPending, savingForIdentify);
 		if (shop.task == ShopTask::None && townStop == TownStop::None) {
 			// The whole route is done: standing in town proves nothing, take the way down.
-			Trace("bot: the town route is done, taking the way down");
+			// Once the goal depth is reached the descent is over for good (Descend() just returns),
+			// so this branch used to print the same line on every single tick while the hero stood
+			// in town - a million-line loop in the trace.
+			static int reportedTick = -1;
+			if (goalReached) {
+				if (reportedTick != townStartTick) {
+					reportedTick = townStartTick;
+					SetStatusText("bot: goal reached, staying home");
+					TraceFmt("bot: the goal is reached (level %d), the run is complete; nothing left to do in town", TargetDungeonLevel);
+				}
+				return true;
+			}
+			if (reportedTick != townStartTick) {
+				reportedTick = townStartTick;
+				Trace("bot: the town route is done, taking the way down");
+			}
 			Descend(player);
 			return true;
 		}
