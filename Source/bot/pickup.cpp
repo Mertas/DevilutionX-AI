@@ -144,6 +144,10 @@ bool PickUpNearby(Player &player, int reach)
 			continue;
 		if (dItem[item.position.x][item.position.y] == 0)
 			continue;
+		// Gold lying ON a staircase: walking there changes the floor before the item is taken, which
+		// is the up-down-up loop the player reported. The stairs belong to the stair errand alone.
+		if (IsLevelTrigger(item.position))
+			continue;
 		if (!WantsLootItem(player, item)) {
 			// Luggage nobody will wear or sell: block its tile so the floor sweep does not
 			// wait for it either. It is still picked up if it ever becomes useful, because
