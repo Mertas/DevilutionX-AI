@@ -411,6 +411,11 @@ int operateAttempts = 0;
 // the search below cannot pull the hero to a chest the queue had already beaten.
 Point objectForced {};
 int objectForcedUntil = 0;
+// The loot target the queue is walking to right now, the closest walk distance it ever got to
+// it, and since when. LootStep() drops the target when the distance stops shrinking.
+Point lootStuckAt { -1, -1 };
+int lootStuckBest = 1 << 30;
+int lootStuckSince = 0;
 
 /**
  * @brief Go use the nearest useful object on the floor: search furniture, then barrels.
@@ -624,6 +629,40 @@ int LootStep(Player &player)
 		}
 
 		pick.distance = bestDistance == std::numeric_limits<int>::max() ? -1 : bestDistance;
+
+		// A target the path code accepts but the walk never delivers must not own the queue for
+		// ever. One floor spent 2400 ticks pacing between (79,31) and (83,32) - "no step for 46
+		// ticks", "the corner blocks the step" - while the same chest stayed loot=1(78,30) and
+		// 54 items lay about. Count the ticks on one target and drop it once the walk distance
+		// stops shrinking, so the rest of the floor still gets collected; it comes back after
+		// LootIgnoreTicks if the hero is somewhere else by then.
+		if (pick.kind != LootKind::None) {
+			const bool improved = pick.at == lootStuckAt && bestDistance < lootStuckBest;
+			if (pick.at != lootStuckAt || improved) {
+				lootStuckAt = pick.at;
+				lootStuckBest = bestDistance;
+				lootStuckSince = ticks;
+			} else if (ticks - lootStuckSince > LootStuckTicks) {
+				TraceFmt("bot: dropping the loot target (%d,%d) after %d ticks without getting closer (reach %d)", pick.at.x, pick.at.y, ticks - lootStuckSince, bestDistance);
+				if (pick.kind == LootKind::Item) {
+					pickupIgnored = pick.index;
+					pickupIgnoredAt = pick.at;
+					pickupIgnoreUntil = ticks + LootIgnoreTicks;
+					itemOk = false;
+				} else {
+					containerIgnored = pick.at;
+					containerIgnoreUntil = ticks + LootIgnoreTicks;
+					objectForcedUntil = 0;
+					if (pick.kind == LootKind::Object)
+						objectOk = false;
+					else
+						barrelOk = false;
+				}
+				lootStuckAt = { -1, -1 };
+				lootStuckBest = std::numeric_limits<int>::max();
+				continue;
+			}
+		}
 
 		switch (pick.kind) {
 		case LootKind::Item:

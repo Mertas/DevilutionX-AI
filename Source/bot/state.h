@@ -120,6 +120,11 @@ constexpr int LocalWorkRadius = 12;
  */
 constexpr int LootReachAll = 3000;
 
+/** @brief Ticks the loot queue may spend on one target without getting closer before dropping it. */
+constexpr int LootStuckTicks = 600;
+/** @brief How long a dropped loot target stays written off. */
+constexpr int LootIgnoreTicks = 3000;
+
 /** @brief How long a monster that hit the hero stays the priority target. */
 constexpr int AttackerMemory = 900;
 
