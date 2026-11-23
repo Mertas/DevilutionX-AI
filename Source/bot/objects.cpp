@@ -413,9 +413,9 @@ Point objectForced {};
 int objectForcedUntil = 0;
 // The loot target the queue is walking to right now, the closest walk distance it ever got to
 // it, and since when. LootStep() drops the target when the distance stops shrinking.
-Point lootStuckAt { -1, -1 };
-int lootStuckBest = 1 << 30;
-int lootStuckSince = 0;
+Point lootTargetAt { -1, -1 };
+int lootTargetBest = 1 << 30;
+int lootTargetSince = 0;
 
 /**
  * @brief Go use the nearest useful object on the floor: search furniture, then barrels.
@@ -637,13 +637,13 @@ int LootStep(Player &player)
 		// stops shrinking, so the rest of the floor still gets collected; it comes back after
 		// LootIgnoreTicks if the hero is somewhere else by then.
 		if (pick.kind != LootKind::None) {
-			const bool improved = pick.at == lootStuckAt && bestDistance < lootStuckBest;
-			if (pick.at != lootStuckAt || improved) {
-				lootStuckAt = pick.at;
-				lootStuckBest = bestDistance;
-				lootStuckSince = ticks;
-			} else if (ticks - lootStuckSince > LootStuckTicks) {
-				TraceFmt("bot: dropping the loot target (%d,%d) after %d ticks without getting closer (reach %d)", pick.at.x, pick.at.y, ticks - lootStuckSince, bestDistance);
+			const bool improved = pick.at == lootTargetAt && bestDistance < lootTargetBest;
+			if (pick.at != lootTargetAt || improved) {
+				lootTargetAt = pick.at;
+				lootTargetBest = bestDistance;
+				lootTargetSince = ticks;
+			} else if (ticks - lootTargetSince > LootStuckTicks) {
+				TraceFmt("bot: dropping the loot target (%d,%d) after %d ticks without getting closer (reach %d)", pick.at.x, pick.at.y, ticks - lootTargetSince, bestDistance);
 				if (pick.kind == LootKind::Item) {
 					pickupIgnored = pick.index;
 					pickupIgnoredAt = pick.at;
@@ -658,8 +658,8 @@ int LootStep(Player &player)
 					else
 						barrelOk = false;
 				}
-				lootStuckAt = { -1, -1 };
-				lootStuckBest = std::numeric_limits<int>::max();
+				lootTargetAt = { -1, -1 };
+				lootTargetBest = std::numeric_limits<int>::max();
 				continue;
 			}
 		}
