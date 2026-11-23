@@ -850,8 +850,9 @@ void Tick()
 		const bool uniquePending = UniqueLootNear(*player, 15);
 		// A door errand in flight outranks the sweep as well: "act door at (90,53)" and "act object"
 		// alternated every few ticks and the hero stood between the two errands.
-		if (ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending || DoorErrandPending()
-		    || ticks - lastDoorOrderTick < 120) {
+		const bool sweepBlocked = ticks - lastCombatTick < CombatSweepHoldTicks || chaseTarget >= 0 || uniquePending
+		    || DoorErrandPending() || ticks - lastDoorOrderTick < 120;
+		if (sweepBlocked) {
 			choose = 0;
 			lootDistance = 1 << 20;
 		}
@@ -883,7 +884,7 @@ void Tick()
 		}
 		// Anything still useful on the floor - a chest, a bookcase, a barrel - is worth a
 		// detour before wandering off. This is what makes the sweep finish the level.
-		if (choose == 1) {
+		if (!sweepBlocked && choose == 1) {
 			if (PickUpNearby(*player)) {
 				workKind = 1;
 				workUntil = ticks + SweepFocusTicks;
@@ -896,7 +897,7 @@ void Tick()
 				NoteOrder("object");
 				return;
 			}
-		} else if (choose == 2) {
+		} else if (!sweepBlocked && choose == 2) {
 			if (OperateNearbyObject(*player)) {
 				workKind = 2;
 				workUntil = ticks + SweepFocusTicks;
