@@ -126,7 +126,8 @@ extern int savedLevel;
 /** @brief Orders that actually did something; the stuck watchdogs read it. */
 extern int usefulActions;
 
-constexpr int TargetDungeonLevel = 10;
+/** @brief Deepest floor the run aims for; DEVX_BOT_GOAL overrides it (default 16, Diablo's lair). */
+extern int TargetDungeonLevel;
 
 extern bool goalReached;
 
