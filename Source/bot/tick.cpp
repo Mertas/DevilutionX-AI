@@ -242,6 +242,16 @@ static void UpdateFloorPhase()
 	Point ignored {};
 	switch (floorPhase) {
 	case FloorPhase::Clear:
+		// The count is the engine's: LiveLevelMonsterCount() only sees monsters standing on the
+		// loaded map, while a raw pass over activeMonsterFlag also sees the floor the hero came
+		// from - a live floor read "13 alive" with one imp left on it, and the hero paced an
+		// empty level until the clear limit ran out. Ten monsters or fewer is a floor to loot,
+		// not one to search: they are still fought inside the defence radius on the way, the
+		// rest waits for the next visit.
+		if (currlevel > 0 && LiveLevelMonsterCount() < FewMonstersLeft) {
+			SetFloorPhase(FloorPhase::Loot, "few left");
+			break;
+		}
 		if (ReachableLiveMonsters() > 0 && elapsed < ClearPhaseLimit)
 			return;
 		if (elapsed < ClearPhaseLimit) {
