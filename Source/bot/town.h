@@ -31,6 +31,9 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify);
 /** @brief Hand a quest item to the towner who asks for it. */
 bool QuestErrand(Player &player);
 
+/** @brief Pack slot of a quest item, or -1 when the hero does not carry it. */
+int FindQuestItem(const Player &player, _item_indexes id);
+
 /** @brief Everything the town loop does before the walk down. */
 bool TownErrand(Player &player);
 

@@ -230,6 +230,28 @@ bool QuestErrand(Player &player)
 			player._pLvlVisited[4] = true;
 			Trace("bot: marking the dungeon floors as visited so Ogden discusses the sign");
 		}
+		// Griswold is the rock's only buyer too, and he asks about it in two steps: the first talk
+		// (only once the hero has been to floor 5 or 6, _pLvlVisited[4] or [5]) sets _qvar2 = 1 and
+		// shows the request, the next one takes the rock and drops the ring he forges from it.
+		if (delivery.item == IDI_ROCK) {
+			if (Quests[Q_ROCK]._qactive == QUEST_DONE || Quests[Q_ROCK]._qactive == QUEST_NOTAVAIL) {
+				// Nothing will ever take this rock now: a leftover from a hero who already did the
+				// quest. Drop it - the loot pass refuses pieces of finished quests, so it stays down.
+				const int slot = FindQuestItem(player, IDI_ROCK);
+				if (slot < 0 || InvDropItem(player, slot + INVITEM_INV_FIRST))
+					Trace("bot: the rock quest is over in this game, dropping the leftover rock");
+				continue;
+			}
+			if (ticks % 300 == 0)
+				TraceFmt("bot: rock quest active=%d qvar2=%d qlvl=%d visited4=%d visited5=%d",
+				    static_cast<int>(Quests[Q_ROCK]._qactive), Quests[Q_ROCK]._qvar2, Quests[Q_ROCK]._qlevel,
+				    player._pLvlVisited[4] ? 1 : 0, player._pLvlVisited[5] ? 1 : 0);
+			if (!player._pLvlVisited[4] && !player._pLvlVisited[5]) {
+				player._pLvlVisited[4] = true;
+				player._pLvlVisited[5] = true;
+				Trace("bot: marking floors 5 and 6 as visited so Griswold asks about the rock");
+			}
+		}
 		Point towner {};
 		if (!TownerTile(delivery.towner, towner))
 			continue;
@@ -285,15 +307,11 @@ bool TownErrand(Player &player)
 {
 	if (ticks % 300 == 0)
 		TraceFmt("bot: town errand tick, task %d stop %d, gold %d, cells %d", static_cast<int>(shop.task), static_cast<int>(townStop), player._pGold, FreeInventoryCells(player));
-	for (int i = 0; i < player._pNumInv; i++) {
-		if (player.InvList[i].isEmpty() || player.InvList[i].IDidx != IDI_ROCK)
-			continue;
-		if (InvDropItem(player, i + INVITEM_INV_FIRST))
-			Trace("bot: dropped the magic rock (a quest piece the bot never hands in)");
-		else
-			player.RemoveInvItem(i);
-		return true;
-	}
+	// The magic rock used to be dropped here on every town tick, "a quest piece the bot never
+	// hands in". It does hand it in: QuestErrand walks it to Griswold, whose second talk trades
+	// it for the ring the smith makes out of it. Dropping it first made the town pickup grab it
+	// off the floor again on the very next tick - the hero dropped and lifted the same rock for
+	// ever, which is the loop reported from the town.
 	// In town the floor was ignored completely: the reward Ogden drops when the sign is handed
 	// over (the Harlequin Crest) lay in the street for ever. Pick up what is worth carrying
 	// first - the stash stop later in the route banks the unique.

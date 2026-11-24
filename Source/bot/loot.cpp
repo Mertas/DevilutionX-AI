@@ -18,6 +18,7 @@
 #include "diablo.h"
 #include "itemdat.h"
 #include "inv.h"
+#include "quests.h"
 #include "qol/stash.h"
 #include "spells.h"
 
@@ -398,6 +399,29 @@ bool HasMiscJunk(const Player &player)
 }
 
 /**
+ * @brief The quest a carried piece belongs to, or Q_INVALID when it belongs to none.
+ *
+ * Only the pieces the town errands know a buyer for are listed: everything else on the
+ * ICLASS_QUEST list (the anvil, the staff of Lazarus) is handled by the engine when it is
+ * picked up and must keep being picked up.
+ */
+static quest_id QuestForQuestItem(_item_indexes id)
+{
+	switch (id) {
+	case IDI_BANNER:
+		return Q_LTBANNER;
+	case IDI_ROCK:
+		return Q_ROCK;
+	case IDI_MUSHROOM:
+	case IDI_FUNGALTM:
+	case IDI_BRAIN:
+		return Q_MUSHROOM;
+	default:
+		return Q_INVALID;
+	}
+}
+
+/**
  * @brief True when a pile on the floor is worth walking over.
  *
  * Gold, quest pieces, consumables and anything the smith pays for are always worth it.
@@ -409,8 +433,19 @@ bool WantsLootItem(const Player &player, const Item &item)
 {
 	if (item.isEmpty())
 		return false;
-	if (item.isGold() || item._iClass == ICLASS_QUEST)
+	if (item.isGold())
 		return true;
+	if (item._iClass == ICLASS_QUEST) {
+		// A piece of a quest that is over - or that was never offered in this game - has no buyer
+		// left. The town errand drops such leftovers; without this gate the town pickup lifted
+		// the magic rock off the floor again on the next tick, and the bot dropped and picked up
+		// the same rock for ever instead of walking away.
+		const quest_id quest = QuestForQuestItem(item.IDidx);
+		if (quest != Q_INVALID
+		    && (Quests[quest]._qactive == QUEST_DONE || Quests[quest]._qactive == QUEST_NOTAVAIL))
+			return false;
+		return true;
+	}
 	// A floor is left empty, not half-empty. While the pack has room to spare every piece
 	// with a price tag comes along; the "is this worth a cell" debate below only starts when
 	// the pack fills up, and that is what the walk home is for. The reported symptom was a

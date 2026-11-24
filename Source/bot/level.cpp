@@ -22,6 +22,7 @@
 #include "gamemenu.h"
 
 #include "monster.h"
+#include "items.h"
 #include "quests.h"
 
 #include "bot/pickup.h"
@@ -267,6 +268,11 @@ void FinishFloor(Player *player, bool almostDone)
 	if (!skipSweepAfterTown && !almostDone && PickUpNearby(*player))
 		return;
 	Descend(*player);
+	// The walk itself. Descend() only raises the flag; the staircase is reached through
+	// StairErrand(), and the tick returns right after this call - so without it the flag sat
+	// set for ever: the L4 trace showed "looking for the stairs down" once, then a hero
+	// standing on (56,61) with 22 monsters around her and not one step towards the stairs.
+	StairErrand(*player);
 	return;
 }
 
@@ -458,6 +464,13 @@ bool QuestFloorErrand(Player &player, Point self)
 	// from the fight on alternate ticks and the hero walked past the pack to him without killing
 	// anything - "goes to the exit bumping into monsters and not fighting them".
 	if (ApproachableMonster(player, 6) >= 0 || chaseTarget >= 0)
+		return false;
+	// The sign in the pack is Ogden's business, not Snotspill's. The engine turns a blow at
+	// Snotspill into TalktoMonster(), and his TEXT_BANNER11 branch takes the sign out of the
+	// pack and closes the quest on the spot - no walk to Tristram, no reward, and the tavern
+	// never heard about it (the L4 trace: the banner was handed over at the stairs). While the
+	// hero carries it the only errand left is the trip home, which the town code runs.
+	if (FindQuestItem(player, IDI_BANNER) >= 0)
 		return false;
 	if (Quests[Q_LTBANNER].IsAvailable()) {
 		// The saved quest state can be ahead of a freshly generated level: _qvar1 says the wall

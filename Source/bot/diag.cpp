@@ -369,11 +369,12 @@ std::string DiagnosticsReport()
 	add("bot state: order=%s at=(%d,%d) why=%s wantTown=%d wantDescend=%d pickupNoRoom=%d chamberVisited=%d",
 	    orderKind, orderAt.x, orderAt.y, lastOrderWhy, wantTown ? 1 : 0, wantDescend ? 1 : 0, pickupNoRoomUntil > ticks ? 1 : 0,
 	    ChamberVisited() ? 1 : 0);
-	add("quests: LTBANNER a=%d v1=%d v2=%d | SCHAMB a=%d v1=%d qlvl=%d pos=(%d,%d) | GARBUD a=%d v1=%d",
+	add("quests: LTBANNER a=%d v1=%d v2=%d | SCHAMB a=%d v1=%d qlvl=%d pos=(%d,%d) | GARBUD a=%d v1=%d | ROCK a=%d v2=%d qlvl=%d",
 	    static_cast<int>(Quests[Q_LTBANNER]._qactive), Quests[Q_LTBANNER]._qvar1, Quests[Q_LTBANNER]._qvar2,
 	    static_cast<int>(Quests[Q_SCHAMB]._qactive), Quests[Q_SCHAMB]._qvar1, Quests[Q_SCHAMB]._qlevel,
 	    Quests[Q_SCHAMB].position.x, Quests[Q_SCHAMB].position.y,
-	    static_cast<int>(Quests[Q_GARBUD]._qactive), Quests[Q_GARBUD]._qvar1);
+	    static_cast<int>(Quests[Q_GARBUD]._qactive), Quests[Q_GARBUD]._qvar1,
+	    static_cast<int>(Quests[Q_ROCK]._qactive), Quests[Q_ROCK]._qvar2, Quests[Q_ROCK]._qlevel);
 	if (player != nullptr) {
 		static const int downMessages[] = { WM_DIABNEXTLVL };
 		static const int upMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };

@@ -46,6 +46,7 @@
 #include "options.h"
 #include "menu.h"
 #include "player.h"
+#include "items.h"
 #include "quests.h"
 #include "utils/log.hpp"
 
@@ -110,6 +111,26 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 	// Only after the floor is finished: a mid-floor walk home reloads the level, so the whole
 	// sweep starts over for the price of one old sword.
 	const bool gearTrip = gearSaleWanted && hasJunk && (swept || floorDone);
+	// Ogden's sign has exactly one buyer in the game, and it is not Snotspill: his talk takes
+	// the banner out of the pack and closes the quest on the spot (the L4 trace handed it over
+	// at the stairs, and Tristram never heard about it). The moment the banner is in the pack
+	// the trip home outranks everything else - including a descend order already raised.
+	const bool signTrip = currlevel > 0 && FindQuestItem(*player, IDI_BANNER) >= 0;
+	if (NormalMode() && signTrip && !wantTown) {
+		if (wantDescend) {
+			wantDescend = false;
+			stairOrderTick = ticks;
+			stairIssuedTick = ticks;
+			stairBestDist = 1 << 20;
+			stairGoal = Point { -1, -1 };
+		}
+		if (IsBusy(*player))
+			player->Stop();
+		Autosave();
+		townLeaveSwept = swept || floorDone;
+		GoTown(*player, "Ogden's sign");
+		return true;
+	}
 	// On the way back from town the floor was just reloaded and skipSweepAfterTown is set, so
 	// floorDone is true before a single tile is seen. Selling its loot now sends the hero home
 	// again, and the trip back reloads the floor again: a town <-> dungeon loop that never
@@ -240,6 +261,19 @@ static void UpdateFloorPhase()
 		return;
 	}
 	const int elapsed = ticks - floorPhaseSince;
+	// Monsters sealed off when a pass ended come out later: the sign chamber's wall opens, a
+	// door is smashed, a room behind the pack is entered. The L4 trace ended Clear with 26
+	// monsters alive, then the chamber opened, 22 of them became reachable - and the floor was
+	// already in "done", where nothing is fought. A real pack (ten or more, the same line the
+	// clear pass uses) sends the floor back to Clear once. Once per level only: a floor whose
+	// cap keeps expiring with the same unreachable pack must not ping-pong between passes.
+	static int recalledLevel = -1;
+	if (floorPhase != FloorPhase::Clear && recalledLevel != currlevel
+	    && ReachableLiveMonsters() >= FewMonstersLeft) {
+		recalledLevel = currlevel;
+		SetFloorPhase(FloorPhase::Clear, "monsters came out");
+		return;
+	}
 	Point ignored {};
 	switch (floorPhase) {
 	case FloorPhase::Clear:
@@ -800,8 +834,16 @@ void Tick()
 	if (MaybeGoTown(player, lowHealth, swept, floorDone))
 		return;
 	if (floorDone) {
-		FinishFloor(player, almostDone);
-		return;
+		// A finished floor is still a dungeon. On the L4 stairs the phase said "done" with
+		// twenty-two monsters standing on the hero: FinishFloor only raised the descend flag,
+		// StairErrand broke on the melee threat and the tick returned - the hero idled in the
+		// pack, took the hits and never swung once. A monster the hero can reach and fight
+		// holds the floor open, and the ordinary combat path below takes it.
+		const bool runningHome = wantTown && player->_pHitPoints * 2 < player->_pMaxHP && CountBeltPotions(*player) == 0;
+		if (runningHome || ApproachableMonster(*player, DefenseRadius) < 0) {
+			FinishFloor(player, almostDone);
+			return;
+		}
 	}
 
 	// A hurt hero with no potions who is already on the way home does not stop to fight a

@@ -123,6 +123,12 @@ int ThreatWithin(const Player &player, int radius)
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
 			continue;
+		// A monster with a talk message cannot be fought: the engine turns a blow at it into
+		// TalktoMonster(), which for Snotspill means handing over whatever quest piece the hero
+		// carries. Counting it as a threat froze her next to him - she "swung" (the engine
+		// talked), nothing died, and the walk was cancelled every tick.
+		if (CanTalkToMonst(monster))
+			continue;
 		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
 		// Sleeping neighbours behind a wall are the exploration code's business, not a
 		// reason to abort a route: only a monster that has the hero as its target, or one
