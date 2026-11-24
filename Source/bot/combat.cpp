@@ -147,11 +147,12 @@ int ThreatWithin(const Player &player, int radius)
  * monster sealed behind a wall does not stop the sweep for ever either.
  */
 /**
- * @brief Whether a hero below level ten may take on the scripted uniques (the Butcher, Leoric).
+ * @brief Whether the hero is healthy enough to take on the scripted uniques (the Butcher, Leoric).
  *
- * The ban exists so a fresh hero does not feed himself to them, but a floor that is otherwise
- * empty must not stall on one: the hero sat out the whole Clear limit beside a Butcher he had
- * been told to leave alone. While she is near full she may try; below that the old ban holds.
+ * The ban exists so a wounded hero does not feed herself to them. It used to apply below level ten
+ * only, which is how a level-18 hero fought the Butcher at two thirds of her health and died: the
+ * rule is about the health, not the level. While she is near full she may try; below that she
+ * walks away and the floor ends with the unique alive.
  */
 bool MayFightForbiddenUnique(const Player &player)
 {
@@ -168,7 +169,7 @@ int ApproachableMonster(const Player &player, int radius)
 			continue;
 		if (IsMonsterUnhittable(i) || IsMonsterIgnored(i))
 			continue;
-		if (player.getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(player))
+		if (IsForbiddenUnique(monster) && !MayFightForbiddenUnique(player))
 			continue;
 		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
 		if (distance > radius || distance >= bestDistance)
@@ -237,7 +238,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 				continue;
 			if (!CanMeleeAttack(*player, monster.position.tile))
 				continue;
-			if (player->getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*player))
+			if (IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*player))
 				continue;
 			const int distance = self.WalkingDistance(monster.position.tile);
 			if (distance < nearestDistance) {
@@ -292,7 +293,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		const Monster &sticky = Monsters[attackedMonster];
 		if (activeMonsterFlag[attackedMonster] && !IsMonsterDead(sticky) && !CanTalkToMonst(sticky)
 		    && !IsMonsterUnhittable(attackedMonster) && !IsMonsterIgnored(attackedMonster)
-		    && !(player->getCharacterLevel() < 10 && IsForbiddenUnique(sticky))
+		    && !(IsForbiddenUnique(sticky) && !MayFightForbiddenUnique(*player))
 		    && self.WalkingDistance(sticky.position.tile) <= 2) {
 			targetDistance = 1;
 			return attackedMonster;
@@ -303,7 +304,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	const Monster *facingMonster = FindMonsterAtPosition(self + player->_pdir);
 	const int facingIndex = facingMonster != nullptr ? static_cast<int>(facingMonster - Monsters) : -1;
 	if (facingMonster != nullptr && facingIndex >= 0 && activeMonsterFlag[facingIndex] && !IsMonsterDead(*facingMonster) && !CanTalkToMonst(*facingMonster) && CanMeleeAttack(*player, facingMonster->position.tile)
-	    && !(player->getCharacterLevel() < 10 && IsForbiddenUnique(*facingMonster))) {
+	    && !(IsForbiddenUnique(*facingMonster) && !MayFightForbiddenUnique(*player))) {
 		target = static_cast<int>(facingMonster - Monsters);
 	}
 	// Each strategy looks at a different radius: explorer ignores distant monsters,
@@ -319,6 +320,24 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// The small radius is what the player sees as "circling with nothing to do" - the diagnostics
 	// showed 109 monsters alive on the level and near30=0, so every candidate was out of reach.
 	const bool huntFloor = !errandPending && floorPhase == FloorPhase::Clear;
+	// A hunt target is a promise. With a hundred monsters on a deep floor every tick re-scored
+	// them from scratch, the pick flipped whenever two were nearly equidistant, and each flip
+	// threw the walkpath away: a level-4 trace read 1803 steps walked and 25 swings landed,
+	// the hero walking back and forth between two rooms and hitting nothing. Once a target is
+	// chosen it is kept until it dies, becomes unreachable, or the chase runs out of time.
+	static constexpr int HuntAnchorTicks = 600;
+	static int huntAnchor = -1;
+	static int huntAnchorUntil = 0;
+	if (huntFloor && target < 0 && huntAnchor >= 0) {
+		const Monster &held = Monsters[huntAnchor];
+		const bool heldValid = ticks < huntAnchorUntil && activeMonsterFlag[huntAnchor] && !IsMonsterDead(held)
+		    && !CanTalkToMonst(held) && (held.flags & MFLAG_GOLEM) == 0 && !IsMonsterIgnored(huntAnchor)
+		    && InDungeonBounds(held.position.tile) && !IsTileSolid(held.position.tile)
+		    && WalkReachable(*player, held.position.tile);
+		if (heldValid)
+			return huntAnchor;
+		huntAnchor = -1;
+	}
 	int reach = (swept || huntFloor) ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
 	if (errandPending)
 		reach = std::min(reach, 6);
@@ -339,7 +358,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		if (CanTalkToMonst(monster))
 			continue;
 		// Do not pick a fight with the Butcher or Leoric before level 10.
-		if (MyPlayer != nullptr && MyPlayer->getCharacterLevel() < 10 && IsForbiddenUnique(monster))
+		if (IsForbiddenUnique(monster) && (MyPlayer == nullptr || !MayFightForbiddenUnique(*MyPlayer)))
 			continue;
 		// A monster standing inside a wall is unhittable: the hero swings at the wall for ever.
 		// This is the "attacking air" loop the trace shows as a swing that never lands.
@@ -400,6 +419,16 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	}
 	if (escapeRun)
 		target = -1;                    // do not stop to fight: the stairs are the way out
+
+	// Remember the pick so the next tick does not throw its walkpath away (see above).
+	if (huntFloor && target >= 0) {
+		if (huntAnchor != target) {
+			huntAnchor = target;
+			huntAnchorUntil = ticks + HuntAnchorTicks;
+		}
+	} else if (target < 0) {
+		huntAnchor = -1;
+	}
 
 	return target;
 }
