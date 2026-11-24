@@ -18,6 +18,7 @@
 #include "bot/trace.h"
 #include "diablo.h"
 #include "objects.h"
+#include "quests.h"
 
 namespace devilution::bot {
 
@@ -71,7 +72,13 @@ bool IsLootableObject(const Object &object)
 	case OBJ_TCHEST1:
 	case OBJ_TCHEST2:
 	case OBJ_TCHEST3:
-	case OBJ_SIGNCHEST:             // Ogden's sign: opens once Snotspill has been spoken to
+	// Ogden's sign: the engine's OperateInnSignChest only opens this chest once Snotspill has
+	// been spoken to (Quests[Q_LTBANNER]._qvar1 == 2). Listing it unconditionally made the sealed
+	// chamber a permanent "chest still on the floor": the loot pass walked to it for ever, the
+	// operate order did nothing, the container landed in the ignore list and the floor was then
+	// declared looted with the box still shut and the hero standing next to it.
+	case OBJ_SIGNCHEST:
+		return Quests[Q_LTBANNER]._qvar1 >= 2;
 	case OBJ_SARC:
 	case OBJ_L5SARC:
 	// The Chamber of Bone books: OBJ_BOOK2R shows the warning, OBJ_BOOK2L teaches the Guardian

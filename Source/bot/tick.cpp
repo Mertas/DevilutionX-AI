@@ -46,6 +46,7 @@
 #include "options.h"
 #include "menu.h"
 #include "player.h"
+#include "quests.h"
 #include "utils/log.hpp"
 
 namespace devilution::bot {
@@ -315,7 +316,7 @@ static void UpdateFloorPhase()
 		TraceLootAudit(*MyPlayer);
 		SetFloorPhase(FloorPhase::Quests, "looted");
 		break;
-	case FloorPhase::Quests:
+	case FloorPhase::Quests: {
 		// Loot that showed up after the loot pass (a pack killed on the way to the quest, a
 		// pile the hero walked past) sends the hero back: the floor is not done while it has
 		// something to collect on it.
@@ -323,10 +324,16 @@ static void UpdateFloorPhase()
 			SetFloorPhase(FloorPhase::Loot, "loot left");
 			break;
 		}
-		if (QuestWorkLeft() && elapsed < QuestPhaseLimit)
+		const bool questsLeft = QuestWorkLeft();
+		if (questsLeft && elapsed < QuestPhaseLimit)
 			return;
-		SetFloorPhase(FloorPhase::Done, QuestWorkLeft() ? "quest cap" : "no quests");
+		if (!questsLeft)
+			TraceFmt("bot: quests closed as done on level %d: banner qactive=%d qvar1=%d qlvl=%d avail=%d setlevel=%d",
+			    currlevel, static_cast<int>(Quests[Q_LTBANNER]._qactive), static_cast<int>(Quests[Q_LTBANNER]._qvar1),
+			    static_cast<int>(Quests[Q_LTBANNER]._qlevel), Quests[Q_LTBANNER].IsAvailable() ? 1 : 0, setlevel ? 1 : 0);
+		SetFloorPhase(FloorPhase::Done, questsLeft ? "quest cap" : "no quests");
 		break;
+	}
 	case FloorPhase::Done:
 		// The last pass is not a licence to walk past a shut chest: loot that showed up after
 		// the passes (a chest the hero was standing on, a pile behind the last kill) sends the

@@ -736,6 +736,12 @@ bool QuestWorkLeft()
 {
 	if (setlevel)
 		return false;            // inside a side area the chamber errand is out of scope
+	// The sign chest cannot be opened before the talk, so a floor holding it sealed has quest
+	// work left whatever _qactive says: a saved game can leave the quest in QUEST_INIT while
+	// IsAvailable() is already true, and the phase machine then closed as "no quests" with the
+	// chest still shut, the wall still up and the stairs down unreachable behind it.
+	if (Quests[Q_LTBANNER].IsAvailable() && Quests[Q_LTBANNER]._qvar1 < 2)
+		return true;
 	if (Quests[Q_LTBANNER]._qlevel == currlevel && Quests[Q_LTBANNER]._qactive == QUEST_ACTIVE)
 		return true;
 	if (Quests[Q_GARBUD]._qlevel == currlevel && Quests[Q_GARBUD]._qactive == QUEST_ACTIVE)
