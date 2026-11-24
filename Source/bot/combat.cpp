@@ -156,7 +156,11 @@ int ThreatWithin(const Player &player, int radius)
  */
 bool MayFightForbiddenUnique(const Player &player)
 {
-	return player._pHitPoints > player._pMaxHP * 7 / 10;
+	// Two thirds of the health is no margin against the scripted uniques: the Butcher took a
+	// full-health hero from six thousand points to forty in a dozen swings and the hit stun
+	// never let her take a step, so the potion is the only thing that buys a way out. No potion,
+	// no fight - the floor ends with the unique alive and the next visit brings a full belt.
+	return player._pHitPoints > player._pMaxHP * 7 / 10 && CountBeltPotions(player) > 0;
 }
 
 int ApproachableMonster(const Player &player, int radius)

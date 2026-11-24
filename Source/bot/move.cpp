@@ -493,6 +493,26 @@ bool StairErrand(Player &player)
 	const int meleeThreat = ThreatWithin(player, 1);
 	if (!pushThrough && meleeThreat >= 0 && !IsMonsterUnhittable(meleeThreat))
 		return false;
+	// A hero who is being hit is not walking anywhere: the engine keeps her in hit stun, the
+	// order dies on the next frame and the boss finishes her on the spot - that is how a hero
+	// with ten points left stood ten tiles from her own portal until the Butcher swung again.
+	// Below a sixth of her health with nothing in the belt the climb out is taken at once; a
+	// level change is the only move the engine cannot interrupt.
+	if (toTown && player._pHitPoints * 6 < player._pMaxHP && CountBeltPotions(player) == 0) {
+		TraceFmt("bot: emergency climb out at hp=%d/%d (no potions)", player._pHitPoints, player._pMaxHP);
+		SettleForLevelChange(player);
+		StartNewLvl(player, WM_DIABPREVLVL, 0);
+		levelStartTick = ticks;
+		quietTicks = 0;
+		levelTicks = 0;
+		stairsGuard = 90;
+		wantTown = false;
+		stairIssuedTick = ticks;
+		stairOrderTick = ticks;
+		stairBestDist = 1 << 20;
+		stairGoal = Point { -1, -1 };
+		return false;
+	}
 	if (IsBusy(player))
 		return true;
 	// The give-up clock measures a floor walked without getting any closer, not the length
