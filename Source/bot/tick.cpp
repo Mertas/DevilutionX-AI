@@ -142,18 +142,32 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 }
 
 /**
- * @brief Monsters alive on this floor that the hero can actually walk up to.
+ * @brief A monster is on this floor only when the tile map points at it.
  *
- * "There is a monster" is not the same as "there is a job": a monster behind a sealed wall, in a
- * pocket the hero cannot enter, or on the other side of a portcullis kept the clear pass busy for
- * the rest of the run. The reach field answers the question with the same geometry the router
- * uses, so an unreachable monster is ignored instead of being chased into a corner.
+ * Monsters[] keeps the slot of every unique the hero has ever met, and the engine does not
+ * clear the dead ones of a floor she has left: a level-3 trace read "13 alive" while
+ * LiveLevelMonsterCount() found one - the other twelve had no dMonster marker at all. Counting
+ * phantoms kept Clear open for its whole limit ("one mob on the floor, the bot paces the wall")
+ * and made the straggler rule see monsters that do not exist. The tile map is the same proof
+ * the engine itself uses to place a monster.
  */
+static bool MonsterOnThisFloor(int index)
+{
+	const Monster &monster = Monsters[index];
+	const auto occupied = [index](Point at) {
+		if (at.x < 0 || at.x >= MAXDUNX || at.y < 0 || at.y >= MAXDUNY)
+			return false;
+		const int value = dMonster[at.x][at.y];
+		return value == index + 1 || value == -(index + 1);
+	};
+	return occupied(monster.position.tile) || occupied(monster.position.future);
+}
+
 static int ReachableLiveMonsters()
 {
 	int count = 0;
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-		if (!activeMonsterFlag[i])
+		if (!activeMonsterFlag[i] || !MonsterOnThisFloor(i))
 			continue;
 		const Monster &monster = Monsters[i];
 		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
@@ -190,7 +204,7 @@ static bool StragglersOutOfSight()
 	int alive = 0;
 	int nearest = -1;
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
-		if (!activeMonsterFlag[i])
+		if (!activeMonsterFlag[i] || !MonsterOnThisFloor(i))
 			continue;
 		const Monster &monster = Monsters[i];
 		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
@@ -243,12 +257,20 @@ static void UpdateFloorPhase()
 			// still offers is one the hero cannot reach (a pocket behind a wall, a tile the
 			// pathfinder refuses). Sitting in Clear for the rest of the limit parks the hero in
 			// an empty room - p10 spent 7600 ticks there with the coverage frozen at 3012.
-			if (ReachableLiveMonsters() == 0 && ticks - lastCoverTick > ClearStallTicks) {
-				SetFloorPhase(FloorPhase::Loot, "no frontier");
+			// Nothing to kill and nothing to explore ends Clear right here. The coverage stall
+			// timer used to be the only key, and any four fresh tiles (a barrel smashed beside
+			// the hero) reset it: a floor with a dozen monsters behind a wall the router cannot
+			// enter paced along the wall for thousands of ticks with sixty piles in plain sight.
+			Point frontier {};
+			const bool hasFrontier = FindExplorationTarget(*MyPlayer, MyPlayer->position.tile, frontier);
+			if (ReachableLiveMonsters() == 0 && elapsed > ClearStallTicks / 5
+			    && (!hasFrontier || ticks - lastCoverTick > ClearStallTicks)) {
+				// Say which of the two it was: "no frontier" is a map the search refuses,
+				// "nothing to explore" is a map that is walked out.
+				SetFloorPhase(FloorPhase::Loot, hasFrontier ? "no frontier" : "nothing to explore");
 				break;
 			}
-			Point frontier {};
-			if (FindExplorationTarget(*MyPlayer, MyPlayer->position.tile, frontier))
+			if (hasFrontier)
 				return;         // the map still has somewhere to go
 		}
 		SetFloorPhase(FloorPhase::Loot, ReachableLiveMonsters() > 0 ? "clear cap" : "cleared");
