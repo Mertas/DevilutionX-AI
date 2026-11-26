@@ -12,6 +12,7 @@
 
 #include "bot/combat.h"
 #include "bot/explore.h"
+#include "bot/items.h"
 #include "bot/loot.h"
 #include "bot/rooms.h"
 #include "bot/move.h"
@@ -41,6 +42,8 @@ bool DropCheapestItem(Player &player)
 		const Item &item = player.InvList[i];
 		if (item.isEmpty() || item.isGold() || item._iClass == ICLASS_QUEST)
 			continue;
+		if (item._iMagical == ITEM_QUALITY_UNIQUE)
+			continue;               // a unique keeps its pack slot: the stash errand collects it
 		if (item._iIvalue >= cheapestValue)
 			continue;
 		cheapest = i;
@@ -312,6 +315,10 @@ bool PickUpItemIndex(Player &player, int best)
 		townSoldOut = false;                // new loot, so the smith is worth another visit
 		packFull = false;                   // something fitted, so the pack is not the blocker
 		TraceFmt("bot: picked up item %d (type %d) at (%d, %d)", best, type, at.x, at.y);
+		// An elixir of strength is a point of strength the moment it is opened, and a point
+		// wasted the moment it is not: the pack carried it to the stash for a hundred runs
+		// while the hero's attribute sat below the cap. Drink it while standing on the spot.
+		DrinkStatElixir(player);
 		usefulActions++;
 		return true;
 	}
@@ -319,7 +326,17 @@ bool PickUpItemIndex(Player &player, int best)
 	if (!IsBusy(player)) {
 		wantsMove = true;
 		const Point at = Items[best].position;
-		if (!PathTo(player, at, false)) {
+		bool walked = PathTo(player, at, false);
+		if (!walked && Items[best]._iClass == ICLASS_QUEST) {
+			for (const Direction dir : AllDirections) {
+				const Point next = at + dir;
+				if (InDungeonBounds(next) && PosOkPlayer(player, next) && PathTo(player, next, false)) {
+					walked = true;
+					break;
+				}
+			}
+		}
+		if (!walked) {
 			// Do not blacken the tile: a pile that is only temporarily blocked (a monster standing
 			// on it, a barrel to smash first) becomes reachable again in a moment.
 			TraceFmt("bot: no route onto the loot at (%d,%d) yet, leaving it for now", at.x, at.y);

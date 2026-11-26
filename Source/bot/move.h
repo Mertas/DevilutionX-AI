@@ -24,6 +24,9 @@ bool StepTowards(Player &player, Point target);
 
 bool StairErrand(Player &player);
 
+/** @brief Trace a 19x19 picture of the tiles around the stairs, marking what refuses the router. */
+void TraceStairsProbe(Point stairs);
+
 void ForceDescend(Player &player);
 
 /** @brief Order the walk down to the next dungeon level. */

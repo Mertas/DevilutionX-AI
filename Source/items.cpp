@@ -3188,6 +3188,11 @@ void SetupItem(Item &item)
 	    && item._iMagical != ITEM_QUALITY_NORMAL;
 }
 
+void SetupUniqueItem(const Player &player, Item &item, _unique_items uid)
+{
+	GetUniqueItem(player, item, uid);
+}
+
 Item *SpawnUnique(_unique_items uid, Point position, std::optional<int> level /*= std::nullopt*/, bool sendmsg /*= true*/, bool exactPosition /*= false*/)
 {
 	if (ActiveItemCount >= MAXITEMS)

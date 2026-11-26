@@ -20,6 +20,7 @@
 #include <fmt/core.h>
 #include <fmt/format.h>
 
+#include "bot/state.h"
 #include "control.h"
 #include "crawl.hpp"
 #include "cursor.h"
@@ -3867,6 +3868,7 @@ void KillMyGolem()
 
 void M_StartKill(Monster &monster, const Player &player)
 {
+	bot::kills++; // the floor hud counts the run's kills; nothing else in the engine needs it
 	StartMonsterDeath(monster, player, true);
 }
 

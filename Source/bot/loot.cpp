@@ -380,6 +380,10 @@ bool IsMiscJunk(const Player &player, const Item &item)
 			return CountIdentifyScrolls(player) > 1 || (FindUnidentifiedToIdentify(player) < 0 && !HasUnidentifiedWorn(player));
 		return true;
 	}
+	// A stat elixir is one point of attribute; past the engine's cap the bottle is nothing but
+	// its price, and Adria pays it. Below the cap DrinkStatElixir() opens it instead.
+	if (IsStatElixir(item))
+		return !StatElixirHelps(player, item);
 	return false;
 }
 
@@ -562,6 +566,14 @@ bool BetterThanWorn(const Player &player, const Item &candidate)
 	// The Rogue only ever upgrades her weapon to another bow: a stronger sword is not an upgrade
 	// for a class that fights at range (and the shop used to buy exactly that).
 	const inv_body_loc loc = TargetSlotFor(player, candidate);
+	// A slot a unique fills is not a shop-upgrade slot either: the gear pass refuses to take a
+	// unique off the hero, so gold spent on "better than the unique" would only buy luggage.
+	if (loc != NUM_INVLOC && player.InvBody[loc]._iMagical == ITEM_QUALITY_UNIQUE)
+		return false;
+	if (candidate._iClass == ICLASS_WEAPON
+	    && (player.InvBody[INVLOC_HAND_LEFT]._iMagical == ITEM_QUALITY_UNIQUE
+	        || player.InvBody[INVLOC_HAND_RIGHT]._iMagical == ITEM_QUALITY_UNIQUE))
+		return false;
 	if (player._pClass == HeroClass::Rogue && (loc == INVLOC_HAND_LEFT || loc == INVLOC_HAND_RIGHT)) {
 		const bool candidateBow = candidate._itype == ItemType::Bow;
 		const bool wornBow = !player.InvBody[loc].isEmpty() && player.InvBody[loc]._itype == ItemType::Bow;

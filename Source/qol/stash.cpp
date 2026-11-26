@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <utility>
 
 #include <fmt/format.h>
@@ -20,10 +22,14 @@
 #include "headless_mode.hpp"
 #include "hwcursor.hpp"
 #include "inv.h"
+#include "itemdat.h"
 #include "minitext.h"
+#include "pfile.h"
+#include "player.h"
 #include "stores.h"
 #include "utils/format_int.hpp"
 #include "utils/language.h"
+#include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
 
@@ -680,6 +686,18 @@ bool HandleGoldWithdrawTextInputEvent(const SDL_Event &event)
 	return HandleNumberInputEvent(event, *GoldWithdrawInputState);
 }
 
+/** @brief Dev-only trace line, appended to DEVX_FILL_TRACE when the variable is set. */
+void DevxFillTrace(const char *message)
+{
+	const char *path = std::getenv("DEVX_FILL_TRACE");
+	if (path == nullptr)
+		return;
+	if (FILE *traceFile = std::fopen(path, "a")) {
+		std::fprintf(traceFile, "fill: %s\n", message);
+		std::fclose(traceFile);
+	}
+}
+
 bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem)
 {
 	if (!IsItemAllowedInStash(item))
@@ -696,6 +714,7 @@ bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem)
 	}
 
 	Size itemSize = GetInventorySize(item);
+	DevxFillTrace(StrCat("apl: size ", itemSize.width, "x", itemSize.height).c_str());
 
 	// Try to add the item to the current active page and if it's not possible move forward
 	for (unsigned pageCounter = 0; pageCounter < CountStashPages; pageCounter++) {
@@ -703,6 +722,8 @@ bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem)
 		// Wrap around if needed
 		if (pageIndex >= CountStashPages)
 			pageIndex -= CountStashPages;
+		if (pageCounter == 0)
+			DevxFillTrace(StrCat("apl: page ", pageIndex, " of ", CountStashPages).c_str());
 		// Search all possible position in stash grid
 		for (auto stashPosition : PointsInRectangle(Rectangle { { 0, 0 }, Size { 10 - (itemSize.width - 1), 10 - (itemSize.height - 1) } })) {
 			// Check that all needed slots are free
@@ -728,6 +749,93 @@ bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem)
 	}
 
 	return false;
+}
+
+namespace {
+
+/** @brief Whether the stash already holds the given unique item. */
+bool StashHoldsUnique(_unique_items uid)
+{
+	for (const Item &item : Stash.stashList) {
+		if (item._iMagical == ITEM_QUALITY_UNIQUE && item._iUid == uid)
+			return true;
+	}
+	return false;
+}
+
+/** @brief Base item type of a unique item, picked the same way SpawnUnique() does. */
+std::optional<_item_indexes> BaseItemForUnique(_unique_items uid)
+{
+	for (size_t index = 0; index < AllItemsList.size(); ++index) {
+		if (AllItemsList[index].iItemId == UniqueItems[uid].UIItemId)
+			return static_cast<_item_indexes>(index);
+	}
+	return std::nullopt;
+}
+
+} // namespace
+
+int FillStashWithUniques(Player &player, unsigned firstPage)
+{
+	DevxFillTrace("entered");
+	// Placement walks forward from the active page, wrapping at the end of the stash.
+	Stash.SetPage(std::min(firstPage, LastStashPage));
+	DevxFillTrace("page set");
+
+	int placed = 0;
+	const int iconCount = GetItemIconCount();
+	DevxFillTrace(StrCat("icons ", iconCount).c_str());
+	for (size_t uid = 0; uid < UniqueItems.size(); ++uid) {
+		const auto uniqueId = static_cast<_unique_items>(uid);
+		if (StashHoldsUnique(uniqueId))
+			continue;
+		const std::optional<_item_indexes> baseIndex = BaseItemForUnique(uniqueId);
+		if (!baseIndex.has_value())
+			continue;
+		DevxFillTrace(StrCat("item ", uid, " base ", static_cast<int>(*baseIndex)).c_str());
+
+		Item item {};
+		GetItemAttrs(item, *baseIndex, 16);
+		SetupUniqueItem(player, item, uniqueId);
+		SetupItem(item);
+		DevxFillTrace(StrCat("item set up curs ", static_cast<int>(item._iCurs), " itype ", static_cast<int>(item._itype), " misc ", static_cast<int>(item._iMiscId)).c_str());
+
+		if (static_cast<int>(item._iCurs) < 0 || static_cast<int>(item._iCurs) >= iconCount) {
+			// No sprite for this icon in the loaded data files, sizing it would read past the sprite list.
+			DevxFillTrace(StrCat("skip uid ", uid, " icon ", static_cast<int>(item._iCurs), " of ", iconCount).c_str());
+			continue;
+		}
+
+		if (!AutoPlaceItemInStash(player, item, true))
+			break; // the stash has no room left
+		DevxFillTrace("item placed");
+
+		++placed;
+	}
+	DevxFillTrace(StrCat("loop done, placed ", placed).c_str());
+
+	if (placed > 0) {
+		sfile_write_stash();
+		Log(StrCat("stash: placed ", placed, " unique items from page ", Stash.GetPage() + 1));
+	}
+
+	return placed;
+}
+
+int DevxFillStashFromEnv()
+{
+	const char *firstPageFromEnv = std::getenv("DEVX_STASH_UNIQUES");
+	if (firstPageFromEnv == nullptr || MyPlayer == nullptr)
+		return 0;
+
+	static bool alreadyFilled = false;
+	if (alreadyFilled)
+		return 0;
+	alreadyFilled = true;
+
+	// Pages are counted from one in the UI and from zero in the stash.
+	const unsigned firstPageNumber = static_cast<unsigned>(std::strtoul(firstPageFromEnv, nullptr, 10));
+	return FillStashWithUniques(*MyPlayer, firstPageNumber > 0 ? firstPageNumber - 1 : 0);
 }
 
 } // namespace devilution

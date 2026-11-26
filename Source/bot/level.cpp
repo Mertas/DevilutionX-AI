@@ -49,6 +49,7 @@
 #include "diablo.h"
 #include "loadsave.h"
 #include "menu.h"
+#include "options.h"
 
 namespace devilution::bot {
 
@@ -170,6 +171,9 @@ void GoTown(Player &player, const char *why)
 	}
 }
 
+/** @brief Rescues already spent on a hero who is off the active level (see CheckPendingLevelChange). */
+static int stuckLevelRescues = 0;
+
 /** @brief Watchdog a level change the engine never serviced: the hero would stay off the active level forever. */
 bool CheckPendingLevelChange(Player *player)
 {
@@ -181,27 +185,42 @@ bool CheckPendingLevelChange(Player *player)
 		TraceFmt("bot: hero level %d does not match the world (%d), correcting it", player->plrlevel, currlevel);
 		player->setLevel(currlevel);
 		stallNewLvlHeartbeat = 0;
+		stuckLevelRescues = 0;
 		return false;
 	}
 	if (player->_pmode == PM_NEWLVL || !player->isOnActiveLevel()) {
 		if (stallNewLvlHeartbeat == 0) {
 			stallNewLvlHeartbeat = heartbeat;
 		} else if (heartbeat - stallNewLvlHeartbeat > NewLvlGrace) {
-			stallNewLvlHeartbeat = 0;
-			Trace("bot: level change never landed, reloading the last save");
+			// The engine serviced the request long ago - the world ticks on, only the hero's own
+			// fields were left behind (StartNewLvl parks her in PM_NEWLVL and paints plrlevel with
+			// the argument the caller passed). Put her back on the floor that is actually loaded
+			// before anything drastic: a hero who is merely out of sync needs no restart.
+			stallNewLvlHeartbeat = heartbeat;   // every stage gets its own window
 			player->_pmode = PM_STAND;
 			player->Stop();
 			player->destAction = ACTION_NONE;
 			player->setLevel(currlevel);
-			// Never reload the game from here: gamemenu_load_game() replaces the live hero with
-			// whatever the save slot holds, and one bad slot turned a level-18 character into a
-			// level-1 stranger mid-game. Recover in place instead (heal, clear the death state).
-			Trace("bot: recovering in place instead of reloading the game");
-			StartFreshGame(*player);
+			player->_pInvincible = *GetOptions().Gameplay.invinciblePlayer;
+			MyPlayerIsDead = false;
+			if (stuckLevelRescues == 0) {
+				++stuckLevelRescues;
+				TraceFmt("bot: the level change left the hero behind (plrlevel %d, world %d), syncing her back", player->plrlevel, currlevel);
+				return true;
+			}
+			// Still off the world after a full grace: the only way out is the one the game uses
+			// itself. StartPlayerKill() is the single place the engine runs on a death, and with
+			// the bot playing it asks for a new game with the saved hero - StartGame() rebuilds the
+			// world in town and the hero dialog answers itself. Never reload a save from here: one
+			// bad slot turned a level-18 character into a level-1 stranger mid-game.
+			++stuckLevelRescues;
+			Trace("bot: the hero is still off the world, handing her to the engine death path (new game)");
+			StartPlayerKill(*player, DeathReason::MonsterOrTrap);
 		}
 		return true;
 	}
 
+	stuckLevelRescues = 0;
 	return false;
 }
 
@@ -227,7 +246,7 @@ void StartFreshGame(Player &player)
 	deathLevel = -1;
 	if (currlevel != 0) {
 		Trace("bot: back to town for a restock after the death streak");
-		StartNewLvl(player, WM_DIABRTNLVL, 0);
+		RequestTown(player);
 	}
 	townStartTick = ticks;
 	levelStartTick = ticks;
@@ -255,6 +274,22 @@ void SettleForLevelChange(Player &player)
 		player._pmode = PM_STAND;
 		NewPlrAnim(player, player_graphic::Stand, player._pdir);
 	}
+}
+
+/** @brief Order town in one step, the way the town-portal trigger does it. */
+void RequestTown(Player &player)
+{
+	// A side area (Chamber of Bone, the Poisoned Water Supply, the Skeleton King's lair) is left
+	// with the engine's "return" message and the level it was entered from; "previous floor" would
+	// decrement the set level number and load a dungeon floor that has nothing to do with it.
+	if (setlevel) {
+		StartNewLvl(player, WM_DIABRTNLVL, GetMapReturnLevel());
+		return;
+	}
+	// "Previous floor" only steps one floor up: with the hero at 11% health and no potions that is
+	// how she walked 9 -> 8 -> 7 -> 6 while trying to get home. The portal trigger passes 0 with
+	// WM_DIABTOWNWARP (trigs.cpp: _tlvl = 0), the handler loads plrlevel, and 0 is town.
+	StartNewLvl(player, WM_DIABTOWNWARP, 0);
 }
 
 /** @brief The floor is finished: pick up what lies underfoot, then walk to the stairs. */
@@ -458,12 +493,213 @@ void HandleLevelChange(Player *player, Point self)
  * once: CheckNewPath() turns an ACTION_ATTACKMON on a monster with a talk message into
  * TalktoMonster() instead of a blow.
  */
-bool QuestFloorErrand(Player &player, Point self)
+namespace {
+
+/** @brief Quest books that stand on a pedestal and start their quest when read. */
+struct PedestalBook {
+	_object_id type;
+	quest_id quest;
+	int unread;                   ///< the book counts as unread while the quest variable holds this
+};
+
+constexpr PedestalBook PedestalBooks[] = {
+	{ OBJ_BLINDBOOK, Q_BLIND, 0 },
+	{ OBJ_BLOODBOOK, Q_BLOOD, 0 },
+	{ OBJ_STEELTOME, Q_WARLORD, QS_WARLORD_INIT },
+};
+
+} // namespace
+
+/**
+ * @brief Read a quest book on a pedestal, walking to it when asked to.
+ *
+ * The books of the Halls of the Blind, the Blood Stone's set piece and the warlord's tomb all work
+ * the same way: OperateBookLever() starts the quest on the first read and leaves the reward beside
+ * the book. Two things made the hero walk up to a book and then leave it alone - the errand was
+ * gated behind the quests pass, which a floor with loot left never reached, and the book's own tile
+ * is a pedestal, so the route has to end on a free neighbour. It is used from that neighbour.
+ *
+ * @param player The hero.
+ * @param allowWalk When false, the errand only acts while the hero already stands beside the book.
+ * @return True when the errand acted or is waiting for the order to play out.
+ */
+bool QuestBookErrand(Player &player, bool allowWalk)
+{
+	for (const PedestalBook &book : PedestalBooks) {
+		if (!Quests[book.quest].IsAvailable() || Quests[book.quest]._qvar1 != book.unread)
+			continue;
+		for (int i = 0; i < MAXOBJECTS; i++) {
+			const Object &object = Objects[i];
+			if (object._oDelFlag || object._otype != book.type || !object.canInteractWith())
+				continue;
+			if (player.position.tile.WalkingDistance(object.position) <= 1) {
+				if (!IsBusy(player)) {
+					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+					player.destAction = ACTION_OPERATE;
+					player.destParam1 = i;
+					player.destParam2 = 0;
+					NoteOrder("quest", object.position);
+					TraceFmt("bot: reading the book at (%d,%d) (type %d)", object.position.x, object.position.y, static_cast<int>(object._otype));
+				}
+				return true;
+			}
+			if (!allowWalk)
+				continue;
+			// The book stands on a pedestal, so its own tile is not walkable and PathTo() on it
+			// failed with "goal walkable 0". The route ends on the cheapest free neighbour.
+			Point stand {};
+			int standDistance = 1 << 20;
+			for (const Direction dir : AllDirections) {
+				const Point next = object.position + dir;
+				if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+					continue;
+				const int candidate = ReachDistance(next);
+				if (candidate >= 0 && candidate < standDistance) {
+					standDistance = candidate;
+					stand = next;
+				}
+			}
+			if (standDistance == (1 << 20))
+				continue;
+			// A route that fails must not be re-planned every tick: the errand would starve the
+			// loot pass it is supposed to lead.
+			static Point noRouteAt { -1, -1 };
+			static int noRouteUntil = 0;
+			if (object.position == noRouteAt && ticks < noRouteUntil)
+				continue;
+			if (PathTo(player, stand, false)) {
+				NoteOrder("quest", stand);
+				return true;
+			}
+			noRouteAt = object.position;
+			noRouteUntil = ticks + 300;
+			break;
+		}
+	}
+	return false;
+}
+
+/**
+ * @brief Takes the tavern sign itself once Snotspill's wall is down: the chest in the chamber,
+ *        then the banner it drops.
+ *
+ * The descend order runs no loot pass and the stairs down stand inside that same chamber, so a
+ * hero who only opens the wall walks out of it and straight downstairs with the sign still lying
+ * on the floor: the trip to Ogden never has anything to carry and the quest is left unfinished.
+ */
+static bool SignPieceErrand(Player &player, Point self)
+{
+	if (!Quests[Q_LTBANNER].IsAvailable() || Quests[Q_LTBANNER]._qactive == QUEST_DONE)
+		return false;
+	if (Quests[Q_LTBANNER]._qvar1 < 2) // Snotspill has not opened the way in yet
+		return false;
+	if (FindQuestItem(player, IDI_BANNER) >= 0)
+		return false;
+
+	int banner = -1;
+	int bannerDistance = 1 << 20;
+	for (int i = 0; i < ActiveItemCount; i++) {
+		const int index = ActiveItems[i];
+		const Item &item = Items[index];
+		if (item.isEmpty() || item.IDidx != IDI_BANNER)
+			continue;
+		if (dItem[item.position.x][item.position.y] == 0)
+			continue;
+		const int candidate = self.WalkingDistance(item.position);
+		if (candidate < bannerDistance) {
+			bannerDistance = candidate;
+			banner = index;
+		}
+	}
+	if (banner >= 0) {
+		const Point at = Items[banner].position;
+		if (self.WalkingDistance(at) <= 1) {
+			// Take the sign through the ordinary pickup path, never through AutoGetItem() alone:
+			// the sign is a multi-cell piece, a floor of looting leaves the pack fragmented with no
+			// hole for it, and the raw call then put the piece back on the floor without a word -
+			// the errand kept answering "in progress" while the hero stood on it. That is the
+			// reported "the bot has no room in the inventory to lift the sign": cells=5, pack=19,
+			// the hero rooted on (57,80) for four hundred ticks with nothing logged.
+			// PickUpItemIndex() already knows what to do with a quest piece that does not fit: drop
+			// the cheapest thing carried, and raise the pack-full trip home when nothing can go.
+			static uint32_t signHoldSince = 0;
+			if (PickUpItemIndex(player, banner)) {
+				signHoldSince = 0;
+				return true;
+			}
+			if (signHoldSince == 0) {
+				signHoldSince = ticks;
+				TraceFmt("bot: the sign at (%d, %d) does not fit, making room in the pack", at.x, at.y);
+			} else if (ticks - signHoldSince > 900) {
+				// Half a minute of trying with a pack that accepts nothing is a reason to leave the
+				// piece for the next visit, not to stand on it for the rest of the run.
+				signHoldSince = 0;
+				Trace("bot: the sign never fitted the pack, leaving it for the next visit");
+				return false;
+			}
+			return true;
+		}
+		if (PathTo(player, at, false)) {
+			NoteOrder("quest", at);
+			return true;
+		}
+	}
+
+	int chest = -1;
+	int chestDistance = 1 << 20;
+	for (int i = 0; i < MAXOBJECTS; i++) {
+		const Object &object = Objects[i];
+		if (object._oDelFlag || object._otype != OBJ_SIGNCHEST || !object.canInteractWith())
+			continue;
+		const int candidate = self.WalkingDistance(object.position);
+		if (candidate < chestDistance) {
+			chestDistance = candidate;
+			chest = i;
+		}
+	}
+	if (chest < 0)
+		return false;
+	const Point chestAt = Objects[chest].position;
+	if (self.WalkingDistance(chestAt) <= 1) {
+		if (player.destAction == ACTION_OPERATE && player.destParam1 == chest)
+			return true;
+		if (!IsBusy(player)) {
+			std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+			player.destAction = ACTION_OPERATE;
+			player.destParam1 = chest;
+			player.destParam2 = 0;
+			NoteOrder("quest", chestAt);
+			Trace("bot: opening the sign chest in Snotspill's chamber");
+		}
+		return true;
+	}
+	Point stand {};
+	int standDistance = 1 << 20;
+	for (const Direction dir : AllDirections) {
+		const Point next = chestAt + dir;
+		if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+			continue;
+		const int candidate = self.WalkingDistance(next);
+		if (candidate < standDistance) {
+			standDistance = candidate;
+			stand = next;
+		}
+	}
+	if (standDistance == (1 << 20))
+		return false;
+	if (PathTo(player, stand, false)) {
+		NoteOrder("quest", stand);
+		return true;
+	}
+	return false;
+}
+
+bool QuestFloorErrand(Player &player, Point self, bool force, bool signOnly)
 {
 	// A monster within reach outranks every quest errand. The Gharbad walk (level 4) took the tick
 	// from the fight on alternate ticks and the hero walked past the pack to him without killing
 	// anything - "goes to the exit bumping into monsters and not fighting them".
-	if (ApproachableMonster(player, 6) >= 0 || chaseTarget >= 0)
+	if (!force && (ApproachableMonster(player, 6) >= 0 || chaseTarget >= 0))
 		return false;
 	// The sign in the pack is Ogden's business, not Snotspill's. The engine turns a blow at
 	// Snotspill into TalktoMonster(), and his TEXT_BANNER11 branch takes the sign out of the
@@ -482,71 +718,79 @@ bool QuestFloorErrand(Player &player, Point self)
 		static const int downMessages[] = { WM_DIABNEXTLVL };
 		Point stairsDown {};
 		const bool stairsBlocked = !FindStair(player, downMessages, 1, stairsDown) || !WalkReachable(player, stairsDown);
-		// Give up after a handful of talks on one floor: the trace was a wall of "asking Snotspill"
-		// with the hero standing next to him, and neither the quest nor the way down moved. Six
-		// attempts is far more than the engine needs for the first talk.
+		// The engine's own picture of "the wall into the sign chamber is open" is ResyncQuests()
+		// for _qvar1 == 2, and it opens TWO rectangles: the entrance on the outer corner of the
+		// set piece, and the near half of the chamber. Opening only the half - which is what a
+		// single first talk does - leaves the way in sealed whenever the level was rebuilt, and
+		// a hero already standing inside stays caged. That is exactly what level 4 showed: the
+		// staircase six tiles away with reach=0 and sixty lines of "asking Snotspill".
+		static int openedWallLevel = -1;
+		if (stairsBlocked && Quests[Q_LTBANNER]._qvar1 >= 2 && openedWallLevel != currlevel) {
+			openedWallLevel = currlevel;
+			ObjChangeMap(SetPiece.position.x + SetPiece.size.width - 2,
+			    SetPiece.position.y + SetPiece.size.height - 2,
+			    SetPiece.position.x + SetPiece.size.width + 1,
+			    SetPiece.position.y + SetPiece.size.height + 1);
+			ObjChangeMap(SetPiece.position.x, SetPiece.position.y,
+			    SetPiece.position.x + (SetPiece.size.width / 2) + 2,
+			    SetPiece.position.y + (SetPiece.size.height / 2) - 2);
+			Trace("bot: the sign chamber was still sealed, opened both halves of the wall");
+			return true;
+		}
+		// Only Snotspill's FIRST line of this world is worth asking for: MonsterTalk opens the
+		// chamber for TEXT_BANNER10 and never again, while his TEXT_BANNER11 line takes the sign
+		// out of the pack and closes the quest without Ogden ever seeing it. So the saved quest
+		// variable decides - not the monster's state. Hard cap of six attempts per floor; after
+		// that the errand is over and the floor machine moves on (the trace was 64 identical
+		// "asking Snotspill" lines in a row, which is the hang).
 		static int talkLevel = -1;
 		static int talkAttempts = 0;
 		if (talkLevel != currlevel) {
 			talkLevel = currlevel;
 			talkAttempts = 0;
 		}
-		if (ticks % 300 == 0 && (Quests[Q_LTBANNER]._qvar1 < 2 || stairsBlocked))
+		if (ticks % 300 == 0 && Quests[Q_LTBANNER]._qvar1 < 2)
 			TraceFmt("bot: sign quest qvar1=%d stairsBlocked=%d attempts=%d", static_cast<int>(Quests[Q_LTBANNER]._qvar1), stairsBlocked ? 1 : 0, talkAttempts);
-		if (talkAttempts >= 6) {
-			return false;             // said his piece six times: let the floor play on
-		}
-		if (Quests[Q_LTBANNER]._qvar1 < 2 || stairsBlocked) {
-		const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
-		if (snotspill != nullptr && (snotspill->hitPoints >> 6) > 0) {
-			const int index = static_cast<int>(snotspill - Monsters);
-			if (activeMonsterFlag[index]) {
-				// The save's quest state can be ahead of this world: _qvar1 = 2 says the wall was
-				// opened in an older game, and the engine then gives Snotspill the "give me the
-				// sign" line - the wall-opening code only runs for his FIRST line, so the fresh
-				// level's set piece stayed sealed for ever. Put him back on that first line.
-				static int repairedLevel = -1;
-				if (Quests[Q_LTBANNER]._qvar1 >= 2 && snotspill->talkMsg != TEXT_BANNER10 && repairedLevel != currlevel) {
-					repairedLevel = currlevel;
-					// Do exactly what the engine's first talk does (MonsterTalk for TEXT_BANNER10) and
-					// nothing else: rewriting the monster's message left the quest variables and the
-					// dialogue out of step and the engine's own consistency check fired
-					// ("SS Talk = 21, Flags = 0"). The map change is the part that matters.
-					ObjChangeMap(SetPiece.position.x, SetPiece.position.y,
-					    SetPiece.position.x + (SetPiece.size.width / 2) + 2,
-					    SetPiece.position.y + (SetPiece.size.height / 2) - 2);
-					Trace("bot: the sign chamber was still sealed, opened the wall directly");
-					return true;
-				}
-				const Point tile = snotspill->position.tile;
-				if (self.WalkingDistance(tile) <= 1) {
-					// One pending order at a time: re-issuing ACTION_ATTACKMON on every tick cleared
-					// the walkpath under the engine's feet and the talk never ran (the trace was
-					// nothing but "asking Snotspill" lines). Let the ordered action play out.
-					if (player.destAction == ACTION_ATTACKMON && player.destParam1 == index)
-						return true;
-					if (IsBusy(player))
-						return true;
-					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
-					player.destAction = ACTION_ATTACKMON;
-					player.destParam1 = index;
-					player.destParam2 = 0;
-					NoteOrder("talk", tile);
-					++talkAttempts;
-					if (talkAttempts == 6)
-						Trace("bot: Snotspill will not open the way down, giving up on him for this floor");
-					else
+		if (Quests[Q_LTBANNER]._qvar1 < 2 && talkAttempts < 6) {
+			const Monster *snotspill = FindUniqueMonster(UniqueMonsterType::SnotSpill);
+			if (snotspill != nullptr && (snotspill->hitPoints >> 6) > 0) {
+				const int index = static_cast<int>(snotspill - Monsters);
+				if (activeMonsterFlag[index]) {
+					const Point tile = snotspill->position.tile;
+					if (self.WalkingDistance(tile) <= 1) {
+						// One pending order at a time: re-issuing ACTION_ATTACKMON on every tick cleared
+						// the walkpath under the engine's feet and the talk never ran. Let it play out.
+						if (player.destAction == ACTION_ATTACKMON && player.destParam1 == index)
+							return true;
+						if (IsBusy(player))
+							return true;
+						std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+						player.destAction = ACTION_ATTACKMON;
+						player.destParam1 = index;
+						player.destParam2 = 0;
+						NoteOrder("talk", tile);
+						++talkAttempts;
 						TraceFmt("bot: asking Snotspill about the tavern sign (attempt %d)", talkAttempts);
-					return true;
-				}
-				if (PathTo(player, tile, true)) {
-					NoteOrder("quest", tile);
-					return true;
+						return true;
+					}
+					if (PathTo(player, tile, true)) {
+						NoteOrder("quest", tile);
+						return true;
+					}
 				}
 			}
-		}
+		} else if (Quests[Q_LTBANNER]._qvar1 < 2 && talkAttempts == 6) {
+			talkAttempts = 7;
+			Trace("bot: Snotspill will not open the way down, giving up on him for this floor");
 		}
 	}
+
+	// The order to go down asks only for the sign errand: the rest of the floor's quests stay
+	// for the quest phase. Without this the descend branch fell through to Gharbad the Weak and
+	// the hero walked away from the sealed staircase into a conversation that was already done.
+	// The sign itself is part of that errand - the chest in the chamber and the banner it drops.
+	if (signOnly)
+		return SignPieceErrand(player, self);
 
 	// Zhar the Mad (Q_ZHAR, the library on floor 8): the first talk makes him hand over a spell
 	// book (TalktoMonster calls CreateTypeItem next to him and sets _qvar1 = ITEM_SPAWNED); the
@@ -595,13 +839,73 @@ bool QuestFloorErrand(Player &player, Point self)
 	// room and spawns the next one). The third stone drops the Armor of Valor and ends the quest.
 	// The stones themselves are quest items, so the ordinary loot logic picks them up; this errand
 	// only carries one to the pedestal.
-	if (Quests[Q_BLOOD].IsAvailable() && Quests[Q_BLOOD]._qvar1 >= 1) {
+	const auto stoneInHandOrUnderfoot = [&player]() {
+		for (int i = 0; i < player._pNumInv; i++) {
+			if (!player.InvList[i].isEmpty() && player.InvList[i].IDidx == IDI_BLDSTONE)
+				return true;
+		}
+		for (int i = 0; i < ActiveItemCount; i++) {
+			const Item &item = Items[ActiveItems[i]];
+			if (!item.isEmpty() && item.IDidx == IDI_BLDSTONE
+			    && dItem[item.position.x][item.position.y] != 0)
+				return true;
+		}
+		return false;
+	};
+	if (Quests[Q_BLOOD].IsAvailable() && (Quests[Q_BLOOD]._qvar1 >= 1 || stoneInHandOrUnderfoot())) {
 		bool carriesStone = false;
 		for (int i = 0; i < player._pNumInv; i++) {
 			const Item &item = player.InvList[i];
 			if (!item.isEmpty() && item.IDidx == IDI_BLDSTONE) {
 				carriesStone = true;
 				break;
+			}
+		}
+		if (!carriesStone) {
+			// A stone that just fell out of the wall is a quest item on the floor, and this errand
+			// owns the walk to it: the pedestal only takes one out of the pack, so a hero who stands
+			// by the pedestal empty-handed stalls the room for ever while the loot pass walks past
+			// the stone ("no route onto the loot").
+			int stone = -1;
+			int stoneDistance = 1 << 20;
+			for (int i = 0; i < ActiveItemCount; i++) {
+				const int index = ActiveItems[i];
+				const Item &item = Items[index];
+				if (item.isEmpty() || item.IDidx != IDI_BLDSTONE)
+					continue;
+				if (dItem[item.position.x][item.position.y] == 0)
+					continue;
+				const int candidate = self.WalkingDistance(item.position);
+				if (candidate < stoneDistance) {
+					stoneDistance = candidate;
+					stone = index;
+				}
+			}
+			if (stone >= 0 && !IsBusy(player)) {
+				const Point at = Items[stone].position;
+				if (self.WalkingDistance(at) <= 1) {
+					AutoGetItem(player, &Items[stone], stone);
+					TraceFmt("bot: took the blood stone at (%d,%d)", at.x, at.y);
+					return true;
+				}
+				// The stone may lie on a tile no path leads onto (the rim of the set piece), so the
+				// stand tile next to it is the target; the pickup itself happens above, once there.
+				Point stand {};
+				int standDistance = 1 << 20;
+				for (const Direction dir : AllDirections) {
+					const Point next = at + dir;
+					if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+						continue;
+					const int candidate = self.WalkingDistance(next);
+					if (candidate < standDistance) {
+						standDistance = candidate;
+						stand = next;
+					}
+				}
+				if (standDistance != (1 << 20) && PathTo(player, stand, false)) {
+					NoteOrder("quest", stand);
+					return true;
+				}
 			}
 		}
 		if (carriesStone) {
@@ -643,57 +947,21 @@ bool QuestFloorErrand(Player &player, Point self)
 		}
 	}
 
-	// Halls of the Blind (Q_BLIND): the book on the pedestal starts the quest (OperateBookLever
-	// sets _qvar1 = 1) and the Optic Amulet in the same set piece ends it on pickup. The sweep
-	// would find the book eventually; walking to it first means the quest is started before the
-	// nearest-first sweep has any reason to wander off in the dark hall.
-	if (Quests[Q_BLIND].IsAvailable() && Quests[Q_BLIND]._qvar1 == 0) {
-		for (int i = 0; i < MAXOBJECTS; i++) {
-			const Object &object = Objects[i];
-			if (object._oDelFlag || object._otype != OBJ_BLINDBOOK || !object.canInteractWith())
-				continue;
-			if (self.WalkingDistance(object.position) <= 1) {
-				if (!IsBusy(player)) {
-					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
-					player.destAction = ACTION_OPERATE;
-					player.destParam1 = i;
-					player.destParam2 = 0;
-					NoteOrder("quest", object.position);
-					Trace("bot: reading the book of the blind");
-				}
-				return true;
-			}
-			// The book stands on a pedestal, so its own tile is not walkable: the route has to end on
-			// a free neighbour (the old code asked PathTo for the book's tile, the search failed with
-			// "goal walkable 0" and the errand hammered it every other tick).
-			Point stand {};
-			int standDistance = 1 << 20;
-			for (const Direction dir : AllDirections) {
-				const Point next = object.position + dir;
-				if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
-					continue;
-				const int candidate = self.WalkingDistance(next);
-				if (candidate < standDistance) {
-					standDistance = candidate;
-					stand = next;
-				}
-			}
-			if (standDistance == (1 << 20))
-				continue;
-			if (PathTo(player, stand, false)) {
-				NoteOrder("quest", stand);
-				return true;
-			}
-			break;
-		}
-	}
+	// Pedestal quest books (the Halls of the Blind, the Blood Stone, the Steel Tome): reading one
+	// starts the floor's quest, and the nearest-first sweep would only find it after everything
+	// else on the floor. The book is taken by QuestBookErrand(), which runs in the loot pass too:
+	// the phase gate below kept it shut while chests and piles were left, so the hero walked up
+	// to an unread book and the quest never started.
+	if (QuestBookErrand(player, true))
+		return true;
 
 	// Gharbad the Weak: he hands over one item per conversation and only advances his script
 	// while the hero is out of his sight (ProcessUniqueMonster checks IsTileVisible), so the
 	// errand talks, walks out of his light and comes back. "Out of sight" is a light radius, not a
 	// tick count: stepping for 240 ticks kept the hero two or three tiles away and the script
 	// never moved on, so the walk now runs until he really cannot see the hero.
-	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING) {
+	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qactive == QUEST_ACTIVE
+	    && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING) {
 		const Monster *garbad = FindUniqueMonster(UniqueMonsterType::Garbud);
 		if (garbad != nullptr && (garbad->hitPoints >> 6) > 0) {
 			const int index = static_cast<int>(garbad - Monsters);
@@ -755,12 +1023,34 @@ bool QuestWorkLeft()
 	// chest still shut, the wall still up and the stairs down unreachable behind it.
 	if (Quests[Q_LTBANNER].IsAvailable() && Quests[Q_LTBANNER]._qvar1 < 2)
 		return true;
-	if (Quests[Q_LTBANNER]._qlevel == currlevel && Quests[Q_LTBANNER]._qactive == QUEST_ACTIVE)
-		return true;
+	// An active sign quest is not floor work by itself: once the wall is open (_qvar1 >= 2) the
+	// sign is ordinary loot and the delivery happens in town. Keeping the line here held floor 4
+	// in the quest phase for thousands of ticks with the stairs eight tiles away.
 	if (Quests[Q_GARBUD]._qlevel == currlevel && Quests[Q_GARBUD]._qactive == QUEST_ACTIVE)
 		return true;
 	if (Quests[Q_SCHAMB]._qlevel == currlevel && Quests[Q_SCHAMB]._qactive == QUEST_ACTIVE
 	    && Quests[Q_SCHAMB]._qslvl != 0 && !chamberVisited)
+		return true;
+	// The blood room (Q_BLOOD) is a set piece of one floor: reading the book spawns the first stone,
+	// the pedestal takes three, and only the Armor of Valor ends the quest. Without this the phase
+	// machine closed the floor as "quests done" with the room still sealed and BLOOD at a=1.
+	if (Quests[Q_BLOOD].IsAvailable() && Quests[Q_BLOOD]._qlevel == currlevel
+	    && Quests[Q_BLOOD]._qactive != QUEST_DONE)
+		return true;
+	// The magic rock (Q_ROCK) lies on a stand in the catacombs, and not necessarily on the floor the
+	// quest counter names, so the floor has work left while the stone itself is still lying here.
+	if (Quests[Q_ROCK].IsAvailable() && Quests[Q_ROCK]._qactive != QUEST_DONE) {
+		for (int i = 0; i < ActiveItemCount; i++) {
+			const Item &rock = Items[ActiveItems[i]];
+			if (!rock.isEmpty() && rock.IDidx == IDI_ROCK
+			    && dItem[rock.position.x][rock.position.y] != 0)
+				return true;
+		}
+	}
+	// Zhar the Mad ends his own quest when his library is opened and he falls, so the floor has
+	// work left while he still stands. Without this the phase machine called the quests of floor
+	// 8 done with his library unopened and nine monsters alive.
+	if (Quests[Q_ZHAR].IsAvailable() && FindUniqueMonster(UniqueMonsterType::Zhar) != nullptr)
 		return true;
 	return false;
 }

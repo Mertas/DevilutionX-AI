@@ -10,6 +10,7 @@
 
 #include <fmt/core.h>
 
+#include "bot/level.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "control.h"
@@ -3410,10 +3411,19 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 	if (&player == MyPlayer && bot::IsEnabled()) {
 		// This is the only place that runs on a death: the engine opens its death menu right after,
 		// the game is paused from then on and bot::Tick() is not called at all, so every restart
-		// attempt from the tick was a no-op ("died, menu open, nothing happened"). Ask for the new
-		// game here instead: the loop in StartGame rebuilds the world and the hero dialog answers
-		// itself with the saved character (Normal, in town).
-		bot::Trace("bot: engine death frame - asking for a new game with the saved hero");
+		// attempt from the tick was a no-op ("died, menu open, nothing happened").
+		// A new game now starts from the run as it was at the moment of death: the hero is put on
+		// her feet (full health, mana, standing, no pending walk) and the state is saved first.
+		// Reloading the last checkpoint used to throw away everything earned since it - levels,
+		// coins, the loot in the pack - and the new game inherited that older, poorer character.
+		player.Stop();
+		std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+		player.destAction = ACTION_NONE;
+		player._pmode = PM_STAND;
+		SetPlayerHitPoints(player, player._pMaxHP);
+		player._pMana = player._pMaxMana;
+		bot::Trace("bot: engine death frame - saving the run, then a new game with the saved hero");
+		bot::Autosave(true);
 		bot::RequestAutoNewGame();
 		gbRunGameResult = true;
 		gamemenu_new_game();

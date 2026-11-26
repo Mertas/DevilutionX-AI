@@ -1,13 +1,14 @@
 /**
  * @file bot/hud.cpp
  *
- * The floor at a glance, drawn over the game in the top-right corner: three counters and the
- * quest list of the current level.
+ * The floor at a glance, drawn over the game in the top-right corner: three counters, the phase the
+ * level is at, the run's own statistics and the quest list of the current level.
  *
  * The counters answer "is there anything left here?" without opening the trace: monsters still
  * breathing, piles the loot queue wants to pick up, and every container, sarcophagus, bookcase
- * and standing barrel that is still untouched. The quest block names what this level is about
- * and how far it has got.
+ * and standing barrel that is still untouched. The phase block says which of the three passes the
+ * level is at and how long it has been on it; the run block totals what the hero has earned and
+ * survived since the bot started, in town as well as below.
  */
 #include "bot/hud.h"
 
@@ -19,15 +20,21 @@
 
 #include "bot.h"
 #include "bot/combat.h"
+#include "bot/items.h"
 #include "bot/loot.h"
 #include "bot/move.h"
 #include "bot/objects.h"
+#include "bot/state.h"
+#include "bot/trace.h"
 #include "diablo.h"
 #include "engine/render/text_render.hpp"
 #include "items.h"
 #include "objects.h"
+#include "panels/mainpanel.hpp"
 #include "player.h"
+#include "qol/stash.h"
 #include "quests.h"
+#include "utils/display.h"
 #include "utils/language.h"
 
 namespace devilution::bot {
@@ -39,6 +46,26 @@ constexpr int HudLineHeight = 15;
 constexpr int HudWidth = 190;
 constexpr int HudRightMargin = 12;
 constexpr int HudQuestLines = 4;
+
+/** @brief Where the two order buttons sit: bottom right corner, in the main panel's own button art. */
+constexpr int HudButtonGap = 6;
+constexpr int HudButtonMargin = 8;
+
+Rectangle HudButtonRect(int screenWidth, int screenHeight, bool right)
+{
+	const Size size = MainPanelButtonSize();
+	// Anchored on the right edge of the surface: the right button's own width has to come off the
+	// margin as well, or the pair hangs half off the screen (out=1820 put "to town" at 1808..1871).
+	const int left = screenWidth - HudButtonMargin - size.width - (right ? 0 : size.width + HudButtonGap);
+	return Rectangle { { left, screenHeight - HudButtonMargin - size.height }, size };
+}
+
+/** @brief A button; the standing order is drawn pressed so it reads as the one that is on. */
+void DrawOrderButton(const Surface &out, bool right, std::string_view text, bool active)
+{
+	const Rectangle rect = HudButtonRect(out.w(), out.h(), right);
+	DrawPanelButton(out, rect.position, text, active);
+}
 
 /** @brief One line of the block: labels hug the left edge, numbers the right one. */
 void DrawHudText(const Surface &out, int line, std::string_view text, UiFlags color, bool rightAlign)
@@ -106,6 +133,59 @@ std::vector<std::string> QuestLines()
 	return lines;
 }
 
+/** @brief Clock for a tick count: the engine runs its logic at twenty ticks a second. */
+std::string TickClock(int value)
+{
+	const int seconds = value / 20;
+	return fmt::format("{}:{:02d}", seconds / 60, seconds % 60);
+}
+
+/**
+ * @brief What the run has done so far, kept across town trips and floors.
+ *
+ * The tick counter starts over on a new game, and that is how this tally notices the previous
+ * hero is gone: everything below then starts from zero for the new one.
+ */
+struct RunTally {
+	int lastTick = -1;
+	int xpBase = -1;
+	int deepest = 0;
+	int townTrips = 0;
+	int previousLevel = -1;
+};
+
+RunTally &RunTallyFor(const Player &player)
+{
+	static RunTally tally;
+	if (tally.lastTick >= 0 && ticks < tally.lastTick)
+		tally = RunTally {}; // the tick counter started over: a new hero
+	if (tally.xpBase < 0 || static_cast<int>(player._pExperience) < tally.xpBase)
+		tally.xpBase = static_cast<int>(player._pExperience);
+	tally.lastTick = ticks;
+	if (currlevel > tally.deepest)
+		tally.deepest = currlevel;
+	if (currlevel == 0 && tally.previousLevel > 0)
+		tally.townTrips++;
+	tally.previousLevel = currlevel;
+	return tally;
+}
+
+/** @brief The counters of the run: what it has earned, killed and survived so far. */
+void DrawRunBlock(const Surface &out, int &line, const Player &player, const RunTally &tally)
+{
+	DrawHudText(out, line++, fmt::format("run  {}", TickClock(ticks)), UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line, "xp gained", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("+{}", static_cast<int>(player._pExperience) - tally.xpBase), UiFlags::ColorWhite, true);
+	DrawHudText(out, line, "kills", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{}", kills), UiFlags::ColorRed, true);
+	DrawHudText(out, line, "deaths", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{}", deaths), UiFlags::ColorWhite, true);
+	DrawHudText(out, line, "floors down", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{} (L{})", descents, tally.deepest), UiFlags::ColorWhite, true);
+	DrawHudText(out, line, "stuck", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{}", noRoutes), UiFlags::ColorWhite, true);
+}
+
 } // namespace
 
 void DrawFloorHud(const Surface &out)
@@ -114,10 +194,40 @@ void DrawFloorHud(const Surface &out)
 		return;
 	const Player &player = *MyPlayer;
 
+	// The order buttons live in the bottom right corner, clear of the block: always drawn, even with no quests.
+	DrawOrderButton(out, false, "next level", manualOrder == ManualOrder::NextLevel);
+	DrawOrderButton(out, true, "to town", manualOrder == ManualOrder::Town);
+
 	int line = 0;
 	DrawCounter(out, line++, "monsters", LiveLevelMonsterCount(), UiFlags::ColorRed);
 	DrawCounter(out, line++, "loot", LootOnFloorCount(player), UiFlags::ColorWhite);
 	DrawCounter(out, line++, "misc", RemainingObjectWork(), UiFlags::ColorYellow);
+	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
+
+	const RunTally &tally = RunTallyFor(player);
+
+	// Where the level is at: the three passes over the floor, and how long this one has taken.
+	DrawHudText(out, line, "phase", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line, currlevel == 0 ? "town" : FloorPhaseName(floorPhase), UiFlags::ColorGold, true);
+	line++;
+	if (currlevel != 0) {
+		DrawHudText(out, line, "floor time", UiFlags::ColorWhitegold, false);
+		DrawHudText(out, line++, TickClock(levelTicks), UiFlags::ColorWhite, true);
+		DrawHudText(out, line, "explored", UiFlags::ColorWhitegold, false);
+		DrawHudText(out, line++, fmt::format("{} tiles", lastCoveredTiles), UiFlags::ColorWhite, true);
+	} else {
+		// In town the floor counters mean nothing, so the block says what the run is doing here.
+		DrawHudText(out, line, "town trips", UiFlags::ColorWhitegold, false);
+		DrawHudText(out, line++, fmt::format("{}", tally.townTrips), UiFlags::ColorWhite, true);
+		DrawHudText(out, line, "gold / stash", UiFlags::ColorWhitegold, false);
+		DrawHudText(out, line++, fmt::format("{} / {}", static_cast<int>(player._pGold), static_cast<int>(Stash.gold)), UiFlags::ColorWhite, true);
+		DrawHudText(out, line, "pack free", UiFlags::ColorWhitegold, false);
+		DrawHudText(out, line++, fmt::format("{} cells", FreeInventoryCells(player)), UiFlags::ColorWhite, true);
+	}
+	DrawHudText(out, line, "potions / tps", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{} / {}", CountBeltPotions(player), CountPortalScrolls(player)), UiFlags::ColorWhite, true);
+	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
+	DrawRunBlock(out, line, player, tally);
 	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
 
 	const std::vector<std::string> quests = QuestLines();
@@ -135,6 +245,35 @@ void DrawFloorHud(const Surface &out)
 		DrawHudText(out, line++, quest, UiFlags::ColorWhite, true);
 		shown++;
 	}
+}
+
+bool HandleFloorHudClick(Point mouse)
+{
+	if (!IsNormalMode() || MyPlayer == nullptr || !IsEnabled())
+		return false;
+
+	for (int i = 0; i < 2; i++) {
+		const bool right = i != 0;
+		const Rectangle rect = HudButtonRect(gnScreenWidth, gnScreenHeight, right);
+		if (mouse.x < rect.position.x || mouse.x >= rect.position.x + rect.size.width)
+			continue;
+		if (mouse.y < rect.position.y || mouse.y >= rect.position.y + rect.size.height)
+			continue;
+
+		const ManualOrder wanted = right ? ManualOrder::Town : ManualOrder::NextLevel;
+		if (manualOrder == wanted) {
+			manualOrder = ManualOrder::None;
+			manualOrderLevel = -1;
+			Trace("bot: order cleared from the floor hud");
+		} else {
+			manualOrder = wanted;
+			manualOrderLevel = currlevel;
+			Trace(wanted == ManualOrder::Town ? "bot: order from the floor hud: to town" : "bot: order from the floor hud: next level");
+		}
+		return true;
+	}
+
+	return false;
 }
 
 } // namespace devilution::bot

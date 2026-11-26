@@ -36,6 +36,9 @@ int LiveMonsterCount();
 /** @brief Living monsters on the loaded map only (another level's monsters and the hero's golem excluded). */
 int LiveLevelMonsterCount();
 
+/** @brief A live unique or boss on the loaded map: a straggler the clear pass must not skip. */
+bool LiveLevelUniqueMonsterAlive();
+
 /** @brief Monsters near the hero that count as a chase. */
 int NearbyMonsters(const Player &player, int radius);
 

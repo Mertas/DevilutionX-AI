@@ -7,10 +7,18 @@
 #pragma once
 
 #include "engine/surface.hpp"
+#include "engine/point.hpp"
 
 namespace devilution::bot {
 
 /** @brief Three counters (monsters, loot, misc) and the quest list for the current level. */
 void DrawFloorHud(const Surface &out);
+
+/**
+ * @brief The two order buttons under the counters: "next level" and "to town".
+ *
+ * Returns true when the click was on one of them (the order was given or cancelled).
+ */
+bool HandleFloorHudClick(Point mouse);
 
 } // namespace devilution::bot

@@ -474,6 +474,15 @@ Size GetInvItemSize(int cursId)
 	return { sprite.width(), sprite.height() };
 }
 
+int GetItemIconCount()
+{
+	if (!pCursCels)
+		return 0;
+	const int vanilla = static_cast<int>(pCursCels->numSprites()) - (static_cast<int>(CURSOR_FIRSTITEM) - 1);
+	const int extra = pCursCels2 ? static_cast<int>(pCursCels2->numSprites()) : 0;
+	return vanilla + extra;
+}
+
 ClxSprite GetHalfSizeItemSprite(int cursId)
 {
 	return (*HalfSizeItemSprites[cursId])[0];

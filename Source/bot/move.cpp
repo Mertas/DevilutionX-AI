@@ -390,6 +390,44 @@ bool StepTowards(Player &player, Point target)
 	BeginStep(player, best, target);
 	return true;}
 
+/**
+ * @brief Trace a picture of the tiles around the stairs, marking what refuses the router.
+ *
+ * A line saying "no route to the stairs: exhausted after 3285 tiles" cannot tell a wall from a
+ * crowd, and the two need opposite answers: a wall wants the quest gate opened or a door broken,
+ * a crowd wants a fight. The picture settles it in one run.
+ */
+void TraceStairsProbe(Point stairs)
+{
+	const Player *player = MyPlayer;
+	if (player == nullptr)
+		return;
+	const Point self = player->position.tile;
+	TraceFmt("bot: stairs probe around (%d,%d) with the hero at (%d,%d)", stairs.x, stairs.y, self.x, self.y);
+	constexpr int Radius = 9;
+	for (int y = stairs.y - Radius; y <= stairs.y + Radius; y++) {
+		char row[2 * Radius + 2] = {};
+		for (int x = stairs.x - Radius; x <= stairs.x + Radius; x++) {
+			char mark = ' ';
+			if (InDungeonBounds(Point { x, y })) {
+				const Point tile { x, y };
+				if (tile == stairs)
+					mark = 'S';
+				else if (tile == self)
+					mark = '@';
+				else if (!IsTileWalkable(tile))
+					mark = '#';
+				else if (FindMonsterAtPosition(tile) != nullptr)
+					mark = 'M';
+				else
+					mark = ReachDistance(tile) >= 0 ? 'o' : '.';
+			}
+			row[x - (stairs.x - Radius)] = mark;
+		}
+		TraceFmt("bot: probe [%s]", row);
+	}
+}
+
 bool StairErrand(Player &player)
 {
 	static const int downMessages[] = { WM_DIABNEXTLVL };
@@ -431,7 +469,7 @@ bool StairErrand(Player &player)
 			if (toTown) {
 				Trace("bot: this level has no way up, climbing out by the engine call");
 				SettleForLevelChange(player);
-				StartNewLvl(player, WM_DIABPREVLVL, 0);
+				RequestTown(player);
 				levelStartTick = ticks;
 				quietTicks = 0;
 				levelTicks = 0;
@@ -461,7 +499,7 @@ bool StairErrand(Player &player)
 		TraceFmt("bot: stood on the %s tile for %d ticks without a level change, forcing it", toTown ? "way up" : "way down", ticks - stairIssuedTick);
 		if (toTown) {
 			SettleForLevelChange(player);
-			StartNewLvl(player, WM_DIABPREVLVL, 0);
+			RequestTown(player);
 			levelStartTick = ticks;
 			quietTicks = 0;
 			levelTicks = 0;
@@ -482,37 +520,14 @@ bool StairErrand(Player &player)
 	// errand and hands the tick back to the combat code; the stairs are resumed when the
 	// fight is over. The last step onto the staircase above is deliberately checked first
 	// so a hero standing next to the stairs with a monster on her heels still escapes.
-	// A hurt hero running home does not stop for a monster in melee: standing in the pack is
-	// what killed her. She takes the hits on the way to the stairs instead. The same goes for
-	// a floor that is already over the hard cap: better to push through the crowd to the stairs
-	// than to stand in it and trade blows with monsters whose blows never land.
-	const bool escapeRun = toTown && player._pHitPoints * 2 < player._pMaxHP && CountBeltPotions(player) == 0;
-	const bool pushThrough = escapeRun || (!toTown && (skipSweepAfterTown || levelTicks > LevelLimit));
+	// A floor that is already over the hard cap is pushed through: better to walk through the
+	// crowd to the stairs than to stand in it and trade blows with monsters whose blows never land.
+	const bool pushThrough = !toTown && (skipSweepAfterTown || levelTicks > LevelLimit);
 	// A monster in melee outranks the walk whatever its ignore flag says: the combat code
 	// attacks anything within two tiles, so standing still instead of fighting froze the hero.
 	const int meleeThreat = ThreatWithin(player, 1);
 	if (!pushThrough && meleeThreat >= 0 && !IsMonsterUnhittable(meleeThreat))
 		return false;
-	// A hero who is being hit is not walking anywhere: the engine keeps her in hit stun, the
-	// order dies on the next frame and the boss finishes her on the spot - that is how a hero
-	// with ten points left stood ten tiles from her own portal until the Butcher swung again.
-	// Below a sixth of her health with nothing in the belt the climb out is taken at once; a
-	// level change is the only move the engine cannot interrupt.
-	if (toTown && player._pHitPoints * 6 < player._pMaxHP && CountBeltPotions(player) == 0) {
-		TraceFmt("bot: emergency climb out at hp=%d/%d (no potions)", player._pHitPoints, player._pMaxHP);
-		SettleForLevelChange(player);
-		StartNewLvl(player, WM_DIABPREVLVL, 0);
-		levelStartTick = ticks;
-		quietTicks = 0;
-		levelTicks = 0;
-		stairsGuard = 90;
-		wantTown = false;
-		stairIssuedTick = ticks;
-		stairOrderTick = ticks;
-		stairBestDist = 1 << 20;
-		stairGoal = Point { -1, -1 };
-		return false;
-	}
 	if (IsBusy(player))
 		return true;
 	// The give-up clock measures a floor walked without getting any closer, not the length
@@ -565,7 +580,7 @@ bool StairErrand(Player &player)
 		Trace(toTown ? "bot: the walk home makes no progress, forcing the climb out" : "bot: the walk to the stairs makes no progress, forcing the level change");
 		if (toTown) {
 			SettleForLevelChange(player);
-			StartNewLvl(player, WM_DIABPREVLVL, 0);
+			RequestTown(player);
 			levelStartTick = ticks;
 			quietTicks = 0;
 			levelTicks = 0;
@@ -632,7 +647,7 @@ bool StairErrand(Player &player)
 	if (toTown) {
 		// Never walk deeper when the hero is on her way home.
 		SettleForLevelChange(player);
-		StartNewLvl(player, WM_DIABPREVLVL, 0);
+		RequestTown(player);
 		levelStartTick = ticks;
 		quietTicks = 0;
 		levelTicks = 0;
@@ -843,7 +858,7 @@ bool WalkStepAllowed(Point from, Point to)
 }
 
 /** @brief Cost of one step, or -1 when the step cannot be walked at all. */
-int RouteStepCost(const Player &player, Point from, Point to, Point goal, bool ignoreBlocked)
+int RouteStepCost(const Player &player, Point from, Point to, Point goal, bool ignoreBlocked, bool fightThrough)
 {
 	const int dx = std::abs(to.x - from.x);
 	const int dy = std::abs(to.y - from.y);
@@ -864,8 +879,14 @@ int RouteStepCost(const Player &player, Point from, Point to, Point goal, bool i
 		return baseCost + 8;        // a barrel is smashed on the way
 	if (!ignoreBlocked && IsBlocked(to))
 		return -1;                  // the bot wrote this tile off (a step the engine never started)
-	if (!PosOkPlayer(player, to))
-		return -1;                  // a wall, a live monster or another player
+	if (!PosOkPlayer(player, to)) {
+		// A live monster is not a wall: the hero walks up and swings at it. Left as a wall it
+		// cuts the floor in two - one blocker in a one-tile corridor made every southern room
+		// unreachable ("no route ... exhausted after 547 tiles") while the stairs sat there.
+		if (fightThrough && IsTileWalkable(to) && FindMonsterAtPosition(to) != nullptr)
+			return baseCost + 40;   // the toll keeps a crowd's tile a last resort
+		return -1;                  // a wall or another player
+	}
 	return baseCost;
 }
 
@@ -950,7 +971,7 @@ const char *routeFail = "?";
  * route stops at: the goal, or the first door/barrel on the way (the caller issues the action).
  * @return false when there is no route at all.
  */
-bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt, bool ignoreBlocked = false)
+bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt, bool ignoreBlocked = false, bool fightThrough = false)
 {
 	const Point start = player.position.tile;
 	stopAt = Point { -1, -1 };
@@ -984,7 +1005,7 @@ bool FindRoute(Player &player, Point goal, bool endspace, Point &stopAt, bool ig
 			const Point next = tile + dir;
 			if (!InDungeonBounds(next))
 				continue;
-			const int cost = RouteStepCost(player, tile, next, goal, ignoreBlocked);
+			const int cost = RouteStepCost(player, tile, next, goal, ignoreBlocked, fightThrough);
 			if (cost < 0)
 				continue;
 			const auto nextIndex = static_cast<size_t>(index(next));
@@ -1082,6 +1103,15 @@ bool PathTo(Player &player, Point target, bool endspace)
 			    target.x, target.y, player.position.tile.x, player.position.tile.y);
 	}
 	if (!routed) {
+		// A monster standing in the only passage used to read as a wall and cut the floor in two.
+		// The hero may walk into it and swing: the route leads to the blocker, the fight clears
+		// it, and the same route runs on behind it.
+		routed = FindRoute(player, target, endspace, stopAt, true, true);
+		if (routed && ticks % 60 == 0)
+			TraceFmt("bot: route to (%d,%d) is held by a monster; fighting through to (%d,%d)",
+			    target.x, target.y, stopAt.x, stopAt.y);
+	}
+	if (!routed) {
 		// No way to the destination: the usual reason is a shut door into the room it sits in.
 		// Whatever the destination is - a monster, a pile, a chest, the stairs - the door that
 		// stands between the hero and it is opened first, and the caller simply walks there.
@@ -1099,10 +1129,30 @@ bool PathTo(Player &player, Point target, bool endspace)
 				return true;
 			}
 		}
-		if (ticks % 60 == 0)
+		noRoutes++;
+		if (ticks % 60 == 0) {
 			TraceFmt("bot: no route to (%d,%d) from (%d,%d): %s after %d tiles (goal walkable %d, start walkable %d)",
 			    target.x, target.y, player.position.tile.x, player.position.tile.y, routeFail, routeExpanded,
 			    IsTileWalkable(target) ? 1 : 0, IsTileWalkable(player.position.tile) ? 1 : 0);
+			// What holds the cut: monsters standing on walkable tiles. A single one in a
+			// one-tile passage is enough to make half the floor read as unreachable.
+			int held = 0;
+			Point worst { -1, -1 };
+			int worstDist = 1 << 20;
+			for (size_t k = 0; k < ActiveMonsterCount; k++) {
+				const Monster &monster = Monsters[ActiveMonsters[k]];
+				if (IsMonsterDead(monster) || !IsTileWalkable(monster.position.tile))
+					continue;
+				++held;
+				const int dist = static_cast<int>(monster.position.tile.WalkingDistance(target));
+				if (dist < worstDist) {
+					worstDist = dist;
+					worst = monster.position.tile;
+				}
+			}
+			TraceFmt("bot: %d live monsters stand on walkable tiles, the nearest to the goal at (%d,%d) d=%d",
+			    held, worst.x, worst.y, worstDist);
+		}
 		return false;
 	}
 	if (player.walkpath[0] == WALK_NONE) {

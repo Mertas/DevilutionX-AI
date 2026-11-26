@@ -64,15 +64,16 @@ static int restartRequestedTick = -1;
 /** @brief A death has loaded the checkpoint and the new game is still to be asked for. */
 static bool newGameAfterLoad = false;
 
-/** @brief Decide whether the pack, the wounds or the sweep earn a walk to town, and start it. */
-bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
+/** @brief Decide whether the pack or the sweep earns a walk to town, and start it. */
+bool MaybeGoTown(Player *player, bool swept, bool floorDone)
 {
-	// A trip home does not need a finished floor: a hurt hero or a full pack is worth the walk
-	// up even mid-floor, and the visit ends by walking back down to this same floor.
-	// A mend that just failed to reach Pepin must not repeat instantly, or the hero bounces
-	// between the stairs and the counter for ever instead of fighting.
-	const bool healTrip = lowHealth && CountBeltPotions(*player) == 0
-	    && (healFailedTick < 0 || ticks - healFailedTick > HealRetryTicks);
+	// A trip home does not need a finished floor: a full pack is worth the walk up even
+	// mid-floor, and the visit ends by walking back down to this same floor.
+	// There is no "run home because the hero is hurt" trip: a hero below half health with an
+	// empty belt used to walk for town, the escape turned into a forced level change at the
+	// first big hit, and one such escape walked her 9 -> 8 -> 7 -> 6. She fights with what
+	// she has now; if that is not enough she dies and the death path starts a new game with
+	// the same character.
 	// A trip home has to earn itself: an empty belt, a pack too full to pick anything up, or
 	// loot worth selling from a floor that is already swept.
 	// An empty belt alone is not worth a walk home: without gold no counter can fill it, and
@@ -135,11 +136,11 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 	// floorDone is true before a single tile is seen. Selling its loot now sends the hero home
 	// again, and the trip back reloads the floor again: a town <-> dungeon loop that never
 	// descends. Only survival reasons may interrupt the walk to the stairs.
-	if (skipSweepAfterTown && !healTrip && !crowdedTrip)
+	if (skipSweepAfterTown && !crowdedTrip)
 		return false;
 	// The floor budget keeps the hero from leaving for trivial reasons in its second half, but
 	// a full pack always earns the walk home: with no room he can neither loot nor fight on.
-	if (levelTicks > LevelLimit / 2 && !healTrip && !packNeedsTrip && !crowdedTrip)
+	if (levelTicks > LevelLimit / 2 && !packNeedsTrip && !crowdedTrip)
 		return false;
 	// A pack that refused a pickup goes home even mid-floor: the errand is not about the
 	// loot already sold, it is about the pack being unable to take anything else.
@@ -148,7 +149,7 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 	// reason to go (identify and the stash free cells too); townSoldOut stops the bounce when
 	// a visit really had nothing to do.
 	const bool packTrip = packFull && restockCooldown && !townSoldOut;
-	if (NormalMode() && !wantTown && !wantDescend && (clearedTrip || sellTrip || healTrip || restock || crowdedTrip || gearTrip || packTrip)) {
+	if (NormalMode() && !wantTown && !wantDescend && (clearedTrip || sellTrip || restock || crowdedTrip || gearTrip || packTrip)) {
 		if (IsBusy(*player))
 			player->Stop();
 		Autosave();
@@ -157,7 +158,7 @@ bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone)
 		// Remember whether this trip leaves a finished floor behind: only then is skipping the
 		// sweep on the way back right. A mid-floor trip (pack, hurt) must resume the sweep.
 		townLeaveSwept = swept || floorDone;
-		GoTown(*player, gearTrip ? "old gear to sell" : (sellTrip ? "loot to sell" : (clearedTrip ? "floor cleared" : (healTrip ? "hurt" : (restock ? "needs restocking" : (packTrip ? "pack refused a pickup" : "pack nearly full"))))));
+		GoTown(*player, gearTrip ? "old gear to sell" : (sellTrip ? "loot to sell" : (clearedTrip ? "floor cleared" : (restock ? "needs restocking" : (packTrip ? "pack refused a pickup" : "pack nearly full")))));
 		return true;
 	}
 	return false;
@@ -283,7 +284,7 @@ static void UpdateFloorPhase()
 		// empty level until the clear limit ran out. Ten monsters or fewer is a floor to loot,
 		// not one to search: they are still fought inside the defence radius on the way, the
 		// rest waits for the next visit.
-		if (currlevel > 0 && LiveLevelMonsterCount() < FewMonstersLeft) {
+		if (currlevel > 0 && LiveLevelMonsterCount() < FewMonstersLeft && !LiveLevelUniqueMonsterAlive()) {
 			SetFloorPhase(FloorPhase::Loot, "few left");
 			break;
 		}
@@ -294,7 +295,7 @@ static void UpdateFloorPhase()
 			// rest of the clear limit: take the loot pass. They stay on the map and are dealt
 			// with on the next visit - pacing an empty room for a monster nobody can find is
 			// how a floor ends up half-looted.
-			if (ticks - lastCoverTick > FewHuntStallTicks && StragglersOutOfSight()) {
+			if (ticks - lastCoverTick > FewHuntStallTicks && StragglersOutOfSight() && !LiveLevelUniqueMonsterAlive()) {
 				SetFloorPhase(FloorPhase::Loot, "few left");
 				break;
 			}
@@ -681,7 +682,6 @@ void Tick()
 			return;
 		}
 	}
-	const bool lowHealth = player->_pHitPoints * 2 < player->_pMaxHP;
 	// A quiet floor is not a finished floor: as long as a frontier or a shut door is
 	// left, the bot keeps walking instead of running to town and straight back down.
 	// Full-floor scans are expensive: HasWorkLeft() walks every door, container and barrel,
@@ -786,7 +786,17 @@ void Tick()
 	// took the stairs with gold and gear lying in plain sight. The pack is asked directly.
 	// The one exception is a floor that has long outlived its budget: whatever the pack keeps
 	// answering, a hero who cannot finish a floor must still be able to leave it.
+	const bool questPending = QuestWorkLeft();
 	const bool lootPending = LootWorkLeft(*player) && levelTicks < LootHoldLimit;
+	// An order to go down (the panel's button, a stall valve, the end of a quest errand) ends the
+	// floor's schedule: the player asked for "the quest, then below", not for the loot timers and
+	// the hunters to keep the hero upstairs. The floor's own quests still go first - only the
+	// packaging around them (loot piles, a distant hunter, the pass caps) is dropped.
+	const bool orderedDown = wantDescend && !questPending;
+	// Loose piles hold the floor only inside the loot pass, which has its own cap. After the
+	// passes the quest pass owns the schedule, and a pack that still answers "loot" for the rest
+	// of the run held floor 4 on the stairs for three thousand ticks.
+	const bool lootHolds = lootPending && floorPhase == FloorPhase::Loot && !orderedDown;
 	// A hard cap per floor. The sweep can legitimately take a while, but one floor spent
 	// 1.5 million ticks (eight hours) on a pack it could not finish - the floor timer only
 	// looked at "coverage stopped growing", and a few far barrels kept the fallback off.
@@ -798,7 +808,7 @@ void Tick()
 	// floor is finished and nothing is hunting nearby - only distant monsters and a few
 	// unreachable loose items remain. Searching the last dark corner for them is the
 	// end-of-floor circling the player sees; after a short grace the way down matters more.
-	const bool almostDone = !usefulObjectsLeft && !lootPending && chasers == 0 && levelTicks > 8000;
+	const bool almostDone = !usefulObjectsLeft && !lootHolds && chasers == 0 && levelTicks > 8000;
 	if (almostDone && floorOverdue == false && ticks % 600 == 0)
 		TraceFmt("bot: floor practically done (no containers/barrels left, no hunters), taking the stairs after %d ticks", levelTicks);
 	// Every monster is worth killing: they drop gold and gear even when the kill gives no
@@ -809,7 +819,6 @@ void Tick()
 	// The passes own the schedule now. almostDone and swept are still the valves they always were,
 	// but a floor with quest work left does not end on them: that is the whole point of the third
 	// pass (before it, a chest twenty tiles away could postpone the sign quest for a whole run).
-	const bool questPending = QuestWorkLeft();
 	// The passes own the floor. The legacy valves (swept sweep, no chasers, almost done) end
 	// a floor only after the schedule has run: with them active during Clear/Loot the bot went
 	// straight from "clear -> loot (cleared)" to the stairs and never picked anything up, and
@@ -818,10 +827,15 @@ void Tick()
 	const bool passPending = floorPhase == FloorPhase::Clear || floorPhase == FloorPhase::Loot;
 	const bool legacyDone = (skipSweepAfterTown || chasers == 0 || holdExpired)
 	    && (skipSweepAfterTown || swept || (exploreStalled && levelTicks > 12000));
+	// An order under the hero's belt outranks the schedule: the floor ends as soon as its quests
+	// are done, whatever the passes and the loot piles still want.
 	const bool floorDone = floorPhase == FloorPhase::Done
-	    || (!passPending && !questPending && !lootPending && (floorOverdue || almostDone || legacyDone));
-	if (lootPending && ticks % 600 == 0)
+	    || orderedDown
+	    || (!passPending && !questPending && !lootHolds && (floorOverdue || almostDone || legacyDone));
+	if (lootHolds && ticks % 600 == 0)
 		TraceFmt("bot: descent held, loot still on the floor (%s)", floorPhase == FloorPhase::Loot ? "loot pass" : "after the passes");
+	if (orderedDown && !floorDone && ticks % 300 == 0)
+		Trace("bot: the order to go down outranks the floor schedule");
 	if (skipSweepAfterTown && !floorDone && ticks % 600 == 0)
 		Trace("bot: back from town, skipping the sweep and heading for the stairs");
 	if (swept && !floorDone && ticks % 1800 == 0)
@@ -831,7 +845,7 @@ void Tick()
 	if (ServeTown(player))
 		return;
 
-	if (MaybeGoTown(player, lowHealth, swept, floorDone))
+	if (MaybeGoTown(player, swept, floorDone))
 		return;
 	if (floorDone) {
 		// A finished floor is still a dungeon. On the L4 stairs the phase said "done" with
@@ -840,7 +854,12 @@ void Tick()
 		// pack, took the hits and never swung once. A monster the hero can reach and fight
 		// holds the floor open, and the ordinary combat path below takes it.
 		const bool runningHome = wantTown && player->_pHitPoints * 2 < player->_pMaxHP && CountBeltPotions(*player) == 0;
-		if (runningHome || ApproachableMonster(*player, DefenseRadius) < 0) {
+		// With the descent already ordered only a monster in reach keeps the hero on the floor:
+		// the old DefenseRadius test sent her back across the level after a pack while the
+		// order was to go down ("бот не должен гоняться за мобами"). The combat path below
+		// still kills whatever stands in the way, and StairErrand holds the stairs guard.
+		const int guardRadius = wantDescend ? 1 : DefenseRadius;
+		if (runningHome || ApproachableMonster(*player, guardRadius) < 0) {
 			FinishFloor(player, almostDone);
 			return;
 		}
@@ -894,6 +913,12 @@ void Tick()
 		NoteOrder("read");
 		return;
 	}
+	// A stat elixir is one point of attribute in a bottle; the door is open while nothing is
+	// swinging. Books teach spell levels, elixirs raise the attributes themselves.
+	if (!IsBusy(*player) && ThreatWithin(*player, 6) < 0 && DrinkStatElixir(*player)) {
+		NoteOrder("elixir");
+		return;
+	}
 	// A healing scroll is a potion in paper form: use one when the belt has run out.
 	if (player->_pHitPoints * 3 < player->_pMaxHP && CountBeltPotions(*player) == 0
 	    && ticks - lastPotionTick > 120 && CastScrollAt(*player, SpellID::Healing, player->position.tile)) {
@@ -909,13 +934,43 @@ void Tick()
 		if (DrinkHealPotion(*player))
 			return;
 	}
-	// Nothing left in the belt and the hero is nearly dead: put distance between himself and
-	// the nearest monster instead of trading blows he cannot survive.
-	if (NormalMode() && player->_pHitPoints * 4 < player->_pMaxHP && ThreatWithin(*player, 20) >= 0) {
-		if (FleeStep(*player)) {
+	// Nothing left in the belt and the hero is nearly dead: there is one real way out and it
+	// costs a scroll of town portal. A cast begun in melee is cancelled by the next blow, so she
+	// steps out of reach first, then reads the scroll and walks into her own portal (the stair
+	// errand treats that portal as the way home). Without a scroll there is no escape left and
+	// the hero fights to the end: running in circles bought nothing and only delayed the death.
+	static int panicSince = -1;
+	static int lastPanicCast = -100000;
+	if (NormalMode() && currlevel > 0 && player->_pHitPoints * 4 < player->_pMaxHP
+	    && CountBeltPotions(*player) == 0 && CountPortalScrolls(*player) > 0) {
+		if (panicSince < 0)
+			panicSince = ticks;
+		// Forty ticks is the whole grace the retreat gets: a scroll in the pack is worth nothing
+		// once the hero is dead, so the cast goes off even if the pack is still at her back.
+		if (panicSince >= 0 && ApproachableMonster(*player, 3) >= 0 && ticks - panicSince < 40 && FleeStep(*player)) {
 			NoteOrder("flee");
 			return;
 		}
+		if (!wantTown) {
+			TraceFmt("bot: hp %d/%d with no potions left - reading the scroll of town portal", player->_pHitPoints, player->_pMaxHP);
+			GoTown(*player, "no potions left");
+			lastPanicCast = ticks;
+			NoteOrder("portal");
+			return;
+		}
+		// The cast was interrupted before the portal appeared: read another scroll, but only once
+		// the animation window is over - and only while the pack has nothing to hit her over.
+		if (currlevel >= 2 && ticks - lastPanicCast > 120 && TownPortalOnThisFloor().x < 0
+		    && player->destAction != ACTION_SPELL && player->_pmode != PM_SPELL) {
+			if (OpenTownPortal(*player)) {
+				lastPanicCast = ticks;
+				Trace("bot: opening a panic town portal");
+				NoteOrder("portal");
+				return;
+			}
+		}
+	} else if (!wantTown) {
+		panicSince = -1;
 	}
 
 	// A door the bot already ordered open is left to the engine. CheckNewPath() runs the
@@ -999,8 +1054,30 @@ void Tick()
 	// pile twenty tiles away used to look like company and the errand fired anyway, which is how
 	// the quests kept interrupting the clear. The pass itself says whether the floor is done with
 	// its own work, and the Chamber of Bone gate below reads the same flag.
+	// A pedestal quest book is one step away once the hero stands beside it, and reading it is what
+	// starts the floor's quest: the errands below are the third pass and stayed shut while loot was
+	// left on the floor, so the hero walked up to an unread book and left it alone. Beside the book
+	// the order goes out in any pass; the walk to it waits for the clear pass to end.
+	if ((target < 0 || targetDistance > 1) && QuestBookErrand(*player, floorPhase != FloorPhase::Clear))
+		return;
+
 	const bool floorBusy = floorPhase != FloorPhase::Quests;
-	if (!floorBusy && QuestFloorErrand(*player, self))
+	// The way down can be shut by a quest instead of by monsters: the tavern sign sits inside the
+	// set piece that only opens when its errand is done, so the clear pass could never finish that
+	// floor by descending. While the stairs are sealed the errand runs early. Two graph walks on
+	// every tick is not affordable, so the answer is cached for a second.
+	static auto wayDownSealed = [](const Player &player) {
+		static int checkedTick = -1000;
+		static bool sealed = false;
+		if (ticks - checkedTick < 60)
+			return sealed;
+		checkedTick = ticks;
+		static const int downMessages[] = { WM_DIABNEXTLVL };
+		Point down {};
+		sealed = !FindStair(player, downMessages, 1, down) || !WalkReachable(player, down);
+		return sealed;
+	};
+	if ((!floorBusy || wayDownSealed(*player)) && QuestFloorErrand(*player, self))
 		return;
 
 	// One mission at a time. The fight and the pickup branches used to take turns every single
@@ -1026,6 +1103,103 @@ void Tick()
 		// The fight could not act this tick (the target died, moved out of reach, or the errand
 		// asked for something else): drop the lock instead of holding the tick with nothing to do.
 		mission = 0;
+	}
+
+	// A one-shot order from the floor HUD outranks the floor plan for one floor: go straight down
+	// (or home), fight only what stands in the way, and hand the hero back to the plan on arrival.
+	if (manualOrder != ManualOrder::None) {
+		// A trip home for Ogden's sign is part of a descend order, not a break from it: the
+		// level change would otherwise cancel the order on entering town and the hero would go
+		// back to sweeping the floor instead of descending once the sign is delivered.
+		const bool signTripInTown = currlevel == 0 && manualOrder == ManualOrder::NextLevel
+		    && Quests[Q_LTBANNER].IsAvailable() && Quests[Q_LTBANNER]._qactive != QUEST_DONE;
+		if (manualOrderLevel >= 0 && currlevel != manualOrderLevel && !signTripInTown) {
+			manualOrder = ManualOrder::None;
+			manualOrderLevel = -1;
+			TraceFmt("bot: order carried out, back to the floor plan");
+		} else if (manualOrder == ManualOrder::NextLevel) {
+			if (setlevel != 0) {
+				// A side area has no down stairs: the way to the next floor runs back out to the
+				// floor it was entered from. The order stays on until that floor changes.
+				wantDescend = false;
+				static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
+				Point back {};
+				if (FindStair(*player, returnMessages, 2, back)) {
+					if (self.WalkingDistance(back) <= 1) {
+						const Direction dir = GetDirection(self, back);
+						if (dir != Direction::NoDirection) {
+							BeginStep(*player, dir);
+							NoteOrder("order", back);
+							return;
+						}
+					}
+					if (PathTo(*player, back, false)) {
+						NoteOrder("order", back);
+						return;
+					}
+				}
+			} else if (currlevel == 0) {
+				// In town for the sign: only the town plan can deliver it. The order keeps
+				// waiting and resumes once the hero is back on the floor it was given on.
+			} else {
+				// The way down can be sealed behind the sign quest: on level 4 the stairs sit in
+				// a chamber whose wall opens only after Snotspill is spoken to, and the sign has
+				// to reach Ogden before the floor can be left behind. While the stairs cannot be
+				// walked to, that errand goes first; the order stays and the descent resumes.
+				static const int downMessages[] = { WM_DIABNEXTLVL };
+				Point stairsDown {};
+				const bool stairsFound = FindStair(*player, downMessages, 1, stairsDown);
+				const bool stairsBlocked = !stairsFound || !WalkReachable(*player, stairsDown);
+				if (stairsBlocked && stairsFound) {
+					// A refused route says nothing about the reason, and the reason decides the
+					// answer: a wall has to be opened, a crowd has to be fought. The picture of
+					// the tiles around the stairs is traced every five seconds of the stall.
+					static uint32_t lastProbe = 0;
+					static bool probed = false;
+					if (!probed || ticks < lastProbe || ticks - lastProbe >= 300) {
+						probed = true;
+						lastProbe = ticks;
+						TraceStairsProbe(stairsDown);
+					}
+				}
+				// The sign has to be in the pack before the order counts as done, and the chest
+				// holding it stands in that same chamber: the errand runs while the stairs are
+				// sealed, and also once they are open but the banner has not been picked up.
+				// Without the second half the hero walks out of the opened wall and straight
+				// downstairs, and the trip to Ogden - the whole point of the order - never happens.
+				const bool signPending = FindQuestItem(*player, IDI_BANNER) < 0;
+				if ((stairsBlocked || signPending) && Quests[Q_LTBANNER].IsAvailable()
+				    && Quests[Q_LTBANNER]._qactive != QUEST_DONE) {
+					// The order says to hit only what hits first or blocks the way: something at
+					// arm's length goes down before the walk to Snotspill, or the talk never runs.
+					const int inTheWay = ThreatWithin(*player, 1);
+					if (inTheWay >= 0 && AttackOrApproach(player, self, inTheWay, 1)) {
+						if (ticks % 120 == 0)
+							TraceFmt("bot: monster %d is in the way of the sign errand, clearing it", inTheWay);
+						return;
+					}
+					if (QuestFloorErrand(*player, self, true, true)) {
+						if (ticks % 120 == 0)
+							TraceFmt("bot: the sign errand comes before the stairs");
+						return;
+					}
+				}
+				if (wantTown) {
+					wantTown = false;
+					TraceFmt("bot: the order down cancels the walk home");
+				}
+				if (!wantDescend) {
+					TraceFmt("bot: order from the hud: down to the next floor");
+					Descend(*player);
+				}
+				if (StairErrand(*player))
+					return;
+			}
+		} else if (!wantTown) {
+			TraceFmt("bot: order from the hud: back to town");
+			GoTown(*player, "order from the hud");
+			return;
+		}
 	}
 
 	// A set level (Chamber of Bone and the other side areas) is left by its own way back: the
@@ -1063,6 +1237,24 @@ void Tick()
 		const bool lootOnFloor = FindBestLoot(*player, lootLeft, LootReachAll);
 		const bool objectsOnFloor = FindLootableObject(*player, LootReachAll, objectLeft, objectStand);
 		const bool cleaned = cleared && !lootOnFloor && !objectsOnFloor;
+		// A chamber the hero is pacing is a chamber whose books and levers fell out of the queue.
+		// Say what is on the floor every ten seconds while the visit lasts, not only when it is
+		// declared clean: the empty-handed walk along the wall used to leave no trace at all.
+		if (!cleaned && ticks % 600 == 0)
+			TraceLootAudit(*player);
+		// The passes do not run inside a side area (UpdateFloorPhase leaves set levels alone), and
+		// nothing else in the tick takes the loot queue here: the chamber's tome and its two skull
+		// levers are ordinary wall objects, the audit listed them every ten seconds, and the hero
+		// still paced the room until the stuck timer walked her out with the levers untouched.
+		// The set level takes the queue itself. A lever that was really pulled clears its own
+		// selection region, so this cannot pull the same one twice and undo the wall.
+		if (!cleaned) {
+			const int work = LootStep(*player);
+			if (work != 0) {
+				NoteOrder(work == 1 ? "pickup" : (work == 2 ? "object" : "barrel"));
+				return;
+			}
+		}
 		// Loot that is carried but not sold keeps the visit open: a full pack goes home first (GoTown
 		// clears chamberVisited, so the chamber is entered again afterwards to finish the job).
 		const bool junkCarried = FindJunk(*player) >= 0;
@@ -1272,6 +1464,12 @@ void ResetRunState()
 	// A new game is a fresh start for the death counter as well: without this the fourth death of a
 	// session silently fell back to "get up in place" and no new game was ever built again.
 	deathsThisRun = 0;
+	// The new world exists now, so any "build a new game" request is fulfilled. Without this the
+	// guard at the top of Tick() kept returning every single tick of the new game (it repeats the
+	// request every 90 ticks when the world has not changed yet, and the world has changed already):
+	// the hero stood in town and never got an order, which looked like the bot simply freezing.
+	restartRequestedTick = -1;
+	newGameAfterLoad = false;
 	Trace("bot: new game, bot state cleared");
 }
 

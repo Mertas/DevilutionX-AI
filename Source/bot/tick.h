@@ -10,7 +10,7 @@
 
 namespace devilution::bot {
 
-bool MaybeGoTown(Player *player, bool lowHealth, bool swept, bool floorDone);
+bool MaybeGoTown(Player *player, bool swept, bool floorDone);
 void Tick();
 void OnFirstTick(Player *player);
 bool HandleDeath(Player *player);

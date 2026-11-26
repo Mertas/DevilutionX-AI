@@ -81,6 +81,37 @@ int LiveLevelMonsterCount()
 	return count;
 }
 
+/**
+ * @brief A live unique or boss on the loaded map, ready to be fought.
+ *
+ * The clear pass is allowed to hand the floor to the loot pass while a few stragglers are left.
+ * That shortcut is right for the tenth Fallen behind a wall, and wrong for Zhar the Mad: the
+ * hero walked out of floor 8 with nine monsters alive - his library among the rooms nobody had
+ * opened - and the quest he ends was never finished. A unique is never a straggler.
+ */
+bool LiveLevelUniqueMonsterAlive()
+{
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		if ((monster.flags & MFLAG_GOLEM) != 0)
+			continue;
+		if (monster.uniqueType == UniqueMonsterType::None)
+			continue;
+		const auto occupied = [i](Point at) {
+			if (at.x < 0 || at.x >= MAXDUNX || at.y < 0 || at.y >= MAXDUNY)
+				return false;
+			const int value = dMonster[at.x][at.y];
+			return value == i + 1 || value == -(i + 1);
+		};
+		if (!occupied(monster.position.tile) && !occupied(monster.position.future))
+			continue;
+		return true;
+	}
+	return false;
+}
+
 int NearbyMonsters(const Player &player, int radius)
 {
 	int count = 0;
@@ -299,12 +330,15 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// Closest living monster within walking reach.
 	// Stay on the monster that was hit last: one blow each into a pack kills nobody, which is
 	// exactly what the trace showed (a new target every swing, no experience for hours).
+	// With the descent already ordered the sticky target must be adjacent too - held at two
+	// tiles it kept the hero stepping back and forth behind the pack instead of leaving.
+	const bool errandPending = wantTown || wantDescend;
 	if (attackedMonster >= 0 && attackedMonster < static_cast<int>(MaxMonsters)) {
 		const Monster &sticky = Monsters[attackedMonster];
 		if (activeMonsterFlag[attackedMonster] && !IsMonsterDead(sticky) && !CanTalkToMonst(sticky)
 		    && !IsMonsterUnhittable(attackedMonster) && !IsMonsterIgnored(attackedMonster)
 		    && !(IsForbiddenUnique(sticky) && !MayFightForbiddenUnique(*player))
-		    && self.WalkingDistance(sticky.position.tile) <= 2) {
+		    && self.WalkingDistance(sticky.position.tile) <= (errandPending ? 1 : 2)) {
 			targetDistance = 1;
 			return attackedMonster;
 		}
@@ -324,7 +358,6 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// On the way to the stairs only what stands in the way is worth a fight. Hunting the
 	// whole floor with the descent already decided is how the hero ran from one side of a
 	// pocket to the other instead of walking around the wall to the steps.
-	const bool errandPending = wantTown || wantDescend;
 	// The Clear pass walks on the floor map, not on what happens to be visible: every monster the
 	// engine keeps on the level has a tile in Monsters[], so there is no reason to sweep blind.
 	// The small radius is what the player sees as "circling with nothing to do" - the diagnostics
@@ -349,8 +382,13 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		huntAnchor = -1;
 	}
 	int reach = (swept || huntFloor) ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
+	// With the descent already ordered the hero fights only what it cannot walk past: a monster
+	// in the next tile, or the one that just hit it (that branch above keeps its own reach).
+	// Anything further is the "гоняется за мобами" the player called out - the level-4 trace
+	// showed the hero crossing half the floor after a Gloom thirty tiles away while an order to
+	// go down was pending. Reach 1 leaves only adjacent, attackable monsters in the scan.
 	if (errandPending)
-		reach = std::min(reach, 6);
+		reach = 1;
 	targetDistance = (target >= 0) ? 1 : reach + 1;
 	const int selfRoom = RoomAt(self);
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
@@ -651,20 +689,14 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			lastCombatTick = ticks;
 			return true;
 		}
-		// Keep the side of the wall the hero already picked. The two ways round are the
-		// same length, so a fresh plan from the next tile breaks the tie the other way and
-		// the hero paces in front of the door for thousands of ticks.
-		if (liveDistance > 3 && chaseTarget == target && lastMovedDir != Direction::NoDirection) {
-			const Point step = self + lastMovedDir;
-			if (PosOkPlayer(*player, step) && step.WalkingDistance(monsterTile) <= self.WalkingDistance(monsterTile)
-			    && StepTowards(*player, step)) {
-				SetOrderDetail(Monsters[target].name());
-				NoteOrder("chase-same", step);
-				lastCombatTick = ticks;
-				return true;
-			}
-		}
-		// Far away: route the whole way to the tile the monster is heading for.
+		// Route first. PathTo keeps the plan it already laid (same goal, 120 ticks) and
+		// returns at once while its first step is legal, so the hero follows one route
+		// instead of re-deciding the way round a wall on every tick.
+		// This used to come after the direction shortcut, and the shortcut hijacked the
+		// plan: WalkingDistance() is Chebyshev, so a step straight *away* from the monster
+		// along the dominant axis reads as "not further" (max(9, 5) == max(9, 6)) and the
+		// guard let it through. The level-2 trace paced (61,62) -> (61,73) -> (61,62) with
+		// a monster sitting nine tiles east, never once running the route the router had.
 		if (PathTo(*player, monsterTile, false)) {
 			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase", monsterTile);
@@ -672,6 +704,21 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			chaseTarget = target;
 			lastCombatTick = ticks;
 			return true;
+		}
+		// No route at all: keep the side of the wall the hero already picked. The two ways
+		// round are the same length, so a fresh plan from the next tile breaks the tie the
+		// other way and the hero paces in front of the door for thousands of ticks.
+		// The step also has to shorten the straight-line walk: with no route to plan
+		// against, a step that actually adds distance is a step in the wrong direction.
+		if (liveDistance > 3 && chaseTarget == target && lastMovedDir != Direction::NoDirection) {
+			const Point step = self + lastMovedDir;
+			if (PosOkPlayer(*player, step) && step.ManhattanDistance(monsterTile) < self.ManhattanDistance(monsterTile)
+			    && StepTowards(*player, step)) {
+				SetOrderDetail(Monsters[target].name());
+				NoteOrder("chase-same", step);
+				lastCombatTick = ticks;
+				return true;
+			}
 		}
 		if (StepTowards(*player, monsterTile)) {
 			SetOrderDetail(Monsters[target].name());

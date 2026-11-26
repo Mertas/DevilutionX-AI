@@ -86,4 +86,7 @@ void FreeHalfSizeItemSprites();
 /** Returns the width and height for an inventory index. */
 Size GetInvItemSize(int cursId);
 
+/** @brief How many item icons are loaded, the valid range for Item::_iCurs is [0, count). */
+int GetItemIconCount();
+
 } // namespace devilution

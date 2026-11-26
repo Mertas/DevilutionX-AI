@@ -103,4 +103,19 @@ bool HandleGoldWithdrawTextInputEvent(const SDL_Event &event);
  */
 bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem);
 
+/**
+ * @brief Development helper: puts one of every unique item into the stash, starting at the given page.
+ * @param player The player used to roll the item powers.
+ * @param firstPage Zero based stash page to start from.
+ * @return The number of items that were placed.
+ */
+int FillStashWithUniques(Player &player, unsigned firstPage);
+
+/**
+ * @brief Development helper: calls FillStashWithUniques() once when DEVX_STASH_UNIQUES is set.
+ * The variable holds the (one based) page to start from.
+ * @return The number of items that were placed.
+ */
+int DevxFillStashFromEnv();
+
 } // namespace devilution

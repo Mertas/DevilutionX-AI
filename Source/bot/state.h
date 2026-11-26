@@ -161,6 +161,20 @@ void StartRuntimeBot();
 
 extern bool wantTown;
 extern bool wantDescend;
+
+/**
+ * @brief A one-shot order given from the floor HUD.
+ *
+ * NextLevel: walk down one floor and hand the hero back to the floor plan. Town: leave for town
+ * (the portal scroll if the belt has one, otherwise the stairs up and the walk home).
+ */
+enum class ManualOrder { None, NextLevel, Town };
+
+/** @brief The standing order from the floor HUD, if any. It is not a mode: it lasts one floor. */
+extern ManualOrder manualOrder;
+/** @brief Floor the order was given on; arriving on another floor counts as done. */
+extern int manualOrderLevel;
+
 extern int townStartTick;
 /** @brief Deepest floor reached this run: the town trip returns here. */
 extern int savedLevel;
@@ -186,6 +200,12 @@ extern int heartbeat;
 extern int attacksMade;
 
 extern int descents;
+
+/** @brief Monsters the hero has killed since the bot started; the run's headline number. */
+extern int kills;
+
+/** @brief Times the router gave up on a goal; a stuck counter for the floor hud. */
+extern int noRoutes;
 
 extern int levelTicks;
 

@@ -12,6 +12,7 @@
 #include "diablo.h"
 
 #include "bot/explore.h"
+#include "bot/items.h"
 
 #include "itemdat.h"
 
@@ -48,6 +49,8 @@ TownStop townStop = TownStop::Stash;
 /** @brief First errand the current stop still has work for; advances the stop when done. */
 void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 {
+	DevxGiveGearFromEnv(player);
+
 	if (ticks % 300 == 0)
 		TraceFmt("bot: pick town task, stop %d, stashDone %d stashable %d junk %d identify %d gold %d", static_cast<int>(townStop), townStashDone ? 1 : 0, HasStashableItem(player) ? 1 : 0, FindJunk(player) >= 0 ? 1 : 0, identifyPending ? 1 : 0, player._pGold);
 	for (int guard = 0; guard < 6 && shop.task == ShopTask::None; guard++) {
@@ -176,6 +179,7 @@ bool ReadBook(Player &player)
 constexpr QuestDelivery QuestDeliveries[] = {
 	{ IDI_BANNER, TOWN_TAVERN, TalkID::Tavern, "sign", "Ogden's sign" },
 	{ IDI_ROCK, TOWN_SMITH, TalkID::Smith, "anvil", "the magic rock" },
+	{ IDI_ANVIL, TOWN_SMITH, TalkID::Smith, "anvil", "the Anvil of Fury" },
 	{ IDI_MUSHROOM, TOWN_WITCH, TalkID::Witch, "mushroom", "the black mushroom" },
 	{ IDI_FUNGALTM, TOWN_WITCH, TalkID::Witch, "tome", "the fungal tome" },
 	{ IDI_BRAIN, TOWN_WITCH, TalkID::Witch, "brain", "the demon brain" },
@@ -252,6 +256,26 @@ bool QuestErrand(Player &player)
 				Trace("bot: marking floors 5 and 6 as visited so Griswold asks about the rock");
 			}
 		}
+		// The Anvil of Fury follows the same two-step: Griswold only talks about it once the hero
+		// has been to the Hellforge (floor 10, _pLvlVisited[9] or [10]) - the first talk sets
+		// _qvar2 = 1, the second takes the anvil and drops Griswold's Edge by the forge.
+		if (delivery.item == IDI_ANVIL) {
+			if (Quests[Q_ANVIL]._qactive == QUEST_DONE || Quests[Q_ANVIL]._qactive == QUEST_NOTAVAIL) {
+				const int slot = FindQuestItem(player, IDI_ANVIL);
+				if (slot < 0 || InvDropItem(player, slot + INVITEM_INV_FIRST))
+					Trace("bot: the anvil quest is over in this game, dropping the leftover anvil");
+				continue;
+			}
+			if (ticks % 300 == 0)
+				TraceFmt("bot: anvil quest active=%d qvar2=%d qlvl=%d visited9=%d visited10=%d",
+				    static_cast<int>(Quests[Q_ANVIL]._qactive), Quests[Q_ANVIL]._qvar2, Quests[Q_ANVIL]._qlevel,
+				    player._pLvlVisited[9] ? 1 : 0, player._pLvlVisited[10] ? 1 : 0);
+			if (!player._pLvlVisited[9] && !player._pLvlVisited[10]) {
+				player._pLvlVisited[9] = true;
+				player._pLvlVisited[10] = true;
+				Trace("bot: marking the Hellforge as visited so Griswold asks about the anvil");
+			}
+		}
 		Point towner {};
 		if (!TownerTile(delivery.towner, towner))
 			continue;
@@ -287,6 +311,8 @@ bool QuestErrand(Player &player)
 		++enterCount;
 		if (FindQuestItem(player, delivery.item) < 0) {
 			TraceFmt("bot: handed over %s", delivery.name);
+			if (delivery.item == IDI_ANVIL)
+				Trace("bot: Griswold's Edge is lying by the forge now, picking it up");
 			StoreESC();
 			enterCount = 0;
 			lastItem = IDI_NONE;
@@ -328,6 +354,12 @@ bool TownErrand(Player &player)
 		return true;
 	if (ReadBook(player))
 		return true;
+	// The town is where an old save's elixirs sit in the pack: open them here instead of
+	// banking a bottle that would be sipped for one point of strength.
+	if (DrinkStatElixir(player)) {
+		NoteOrder("elixir");
+		return true;
+	}
 	// A warrior never drinks mana: move any mana potion that came in with an old save from the
 	// belt to the pack, where the Adria sell visit can turn it into gold instead of carrying it.
 	if (player._pClass == HeroClass::Warrior) {
@@ -461,6 +493,15 @@ bool TownErrand(Player &player)
 bool ServeTown(Player *player)
 {
 	if (NormalMode() && currlevel == 0) {
+		// Which branch ends the town tick. A hero standing still in town used to be
+		// indistinguishable from one waiting on a counter: a closed stop, an expired
+		// cooldown and a staircase the search cannot reach all looked like "no order".
+		// One line a second names the branch and the numbers that chose it.
+		const auto served = [&](int tag) {
+			if (ticks % 120 == 0)
+				TraceFmt("bot: town serve %d (wantDescend=%d wantTown=%d stop=%d shopTask=%d retryIn=%d visitAge=%d gold=%d busy=%d order=%d)", tag, wantDescend ? 1 : 0, wantTown ? 1 : 0, static_cast<int>(townStop), static_cast<int>(shop.task), shopRetryTick - ticks, ticks - townStartTick, player->_pGold, IsBusy(*player) ? 1 : 0, static_cast<int>(player->_pmode));
+			return true;
+		};
 		// The way down is ordered when the town route is done (Descend sets it), never on
 		// arrival: ordering it here sent the hero back into the dungeon with the loot unsold
 		// and unnamed.
@@ -468,7 +509,7 @@ bool ServeTown(Player *player)
 		// first, a hurt hero who had walked up from the dungeon marched past Pepin's house
 		// and straight back to the stairs, which is the town/dungeon ping-pong.
 		if (!townHealDone && player->_pHitPoints * 10 < player->_pMaxHP * 7 && TownErrand(*player))
-			return true;
+			return served(502);
 		// Town: errands first, then back down to the deepest floor reached.
 		const bool errands = TownErrand(*player);
 		// A counter errand outranks a pending walk down. Servicing the stair order first made
@@ -477,9 +518,9 @@ bool ServeTown(Player *player)
 		// Tristram until the shop errand hit its hard cap. The stairs are walked once
 		// nothing is left to buy, sell or mend.
 		if (!errands && ticks < shopRetryTick)
-			return true;    // the counters are on cooldown: stay and wait, do not run off
+			return served(511);    // the counters are on cooldown: stay and wait, do not run off
 		if (!errands && wantDescend && StairErrand(*player))
-			return true;
+			return served(513);
 		// The visit clock is a cap on idling in town, not on serving a counter. It used to cut
 		// the visit short in the very tick the counter opened: Pepin healed the hero, the clock
 		// expired, Descend() took over and the store window stayed on screen while the bot
@@ -495,12 +536,12 @@ bool ServeTown(Player *player)
 			if (wantDescend && !IsBusy(*player)) {
 				Trace("bot: the town visit is over, taking the way down");
 				ForceDescend(*player);
-				return true;
+				return served(527);
 			}
 			if (IsBusy(*player))
 				player->Stop();
 			Descend(*player);
-			return true;
+			return served(534);
 		}
 		// Half-dead with the mend still owed: walking down here is exactly what caused the
 		// town/dungeon ping-pong (down, hurt, back up, no mend, down again). Keep the hero
@@ -509,7 +550,7 @@ bool ServeTown(Player *player)
 			wantDescend = false;
 			if (!IsBusy(*player))
 				WanderStep(*player);
-			return true;
+			return served(540);
 		}
 		// Nothing left to buy, sell or mend: standing about town is not progress. The hero
 		// used to pace in circles by Pepin's corner waiting out the clock
@@ -522,7 +563,7 @@ bool ServeTown(Player *player)
 					TraceFmt("bot: goal reached (level %d done), idling in town", TargetDungeonLevel);
 				if (!IsBusy(*player))
 					WanderStep(*player);
-				return true;
+				return served(552);
 			}
 			if (wantDescend) {
 				// The order is already pending and StairErrand could not move us this tick:
@@ -533,11 +574,11 @@ bool ServeTown(Player *player)
 				if (ticks - stairIssuedTick > StairHardLimit) {
 					Trace("bot: the way down out of town never came, forcing the trip");
 					ForceDescend(*player);
-					return true;
+					return served(565);
 				}
 				if (!IsBusy(*player))
 					WanderStep(*player);
-				return true;
+				return served(570);
 			}
 			if (ActiveStore != TalkID::None) {
 				// A counter left on screen must not ride along into the dungeon.
@@ -547,13 +588,13 @@ bool ServeTown(Player *player)
 			if (IsBusy(*player))
 				player->Stop();
 			Descend(*player);
-			return true;
+			return served(581);
 		}
 		// A counter errand drives its own walking. Wandering here overwrote the route it had
 		// just laid down whenever the hero was standing, which is why she never arrived.
 		if (shop.task == ShopTask::None && !IsBusy(*player))
 			WanderStep(*player);
-		return true;
+		return served(586);
 	}
 
 	return false;

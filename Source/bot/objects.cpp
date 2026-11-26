@@ -133,6 +133,14 @@ int DeadObjectCount()
 	return static_cast<int>(DeadObjects().size());
 }
 
+// A book or a lever whose operation was ordered but not yet confirmed by the engine. The engine
+// clears the object's selection region when the operation really runs, so "still interactable"
+// means the order was lost (a fight, an open text or a push took the tick). Declared before the
+// audit below, which reports it, and defined with the rest of the operate state further down.
+extern Point verifyObjectAt;
+extern int verifyObjectAfter;
+extern int verifyObjectTries;
+
 /** @brief Objects that are worth reading once and never again. */
 bool IsBookObject(const Object &object)
 {
@@ -149,10 +157,42 @@ bool IsBookObject(const Object &object)
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
 	// Quest books on a pedestal (Halls of the Blind, the Blood Stone, the Steel Tome) behave the
-	// same way: OperateBookLever starts the quest and keeps the book interactable afterwards.
+	// same way: OperateBookLever starts the quest and keeps the book interactable afterwards, so
+	// the flag says nothing. InitializeBook() saves the open frame in _oVar6 and the first read
+	// copies it into _oAnimFrame - the engine's own "already read" test, and the only one that
+	// holds when the quest itself is not in this game.
 	case OBJ_BLINDBOOK:
 	case OBJ_BLOODBOOK:
 	case OBJ_STEELTOME:
+		return object._oAnimFrame != object._oVar6;
+	default:
+		return false;
+	}
+}
+
+/**
+ * @brief Objects mounted in a wall instead of standing on the floor.
+ *
+ * The Chamber of Bone hangs both books and its skull levers in the wall, and the lever of a
+ * secret room does the same. blockedMap() is the list of tiles the hero gave up walking on, so
+ * a wall-mounted object is "unreachable" there by definition and IsBlocked() hid every lever and
+ * book of a room the hero had already crossed - which is how the chamber was declared empty with
+ * an untouched switch and an unread tome still in it. The stand-on test below is the real filter:
+ * these objects are used from a neighbour tile, never from their own.
+ */
+bool IsWallObject(const Object &object)
+{
+	switch (object._otype) {
+	case OBJ_LEVER:
+	case OBJ_L5LEVER:
+	case OBJ_SWITCHSKL:
+	case OBJ_BOOK2L:
+	case OBJ_BOOK2R:
+	case OBJ_BLINDBOOK:
+	case OBJ_BLOODBOOK:
+	case OBJ_STEELTOME:
+	case OBJ_BOOKCASEL:
+	case OBJ_BOOKCASER:
 		return true;
 	default:
 		return false;
@@ -168,7 +208,7 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 		const Object &object = Objects[i];
 		if (!IsLootableObject(object))
 			continue;
-		if (IsBlocked(object.position))
+		if (IsBlocked(object.position) && !IsWallObject(object))
 			continue;                   // already written off: no route to it
 		if (object.position == containerIgnored && ticks < containerIgnoreUntil)
 			continue;
@@ -296,7 +336,7 @@ void TraceLootAudit(const Player &player)
 			continue;
 		lootable++;
 		sample = object.position;
-		if (IsBlocked(object.position)) {
+		if (IsBlocked(object.position) && !IsWallObject(object)) {
 			blocked++;
 			continue;
 		}
@@ -341,11 +381,14 @@ void TraceLootAudit(const Player &player)
 		named++;
 		const bool deadOne = std::find(DeadObjects().begin(), DeadObjects().end(), object.position) != DeadObjects().end();
 		const bool ignoredNow = object.position == containerIgnored && ticks < containerIgnoreUntil;
-		TraceFmt("bot: loot audit object type=%d at (%d,%d) blocked=%d dead=%d ignored=%d reach=%d",
+		TraceFmt("bot: loot audit object type=%d at (%d,%d) wall=%d interact=%d blocked=%d dead=%d ignored=%d reach=%d",
 		    static_cast<int>(object._otype), object.position.x, object.position.y,
-		    IsBlocked(object.position) ? 1 : 0, deadOne ? 1 : 0, ignoredNow ? 1 : 0,
+		    IsWallObject(object) ? 1 : 0, object.canInteractWith() ? 1 : 0,
+		    (IsBlocked(object.position) && !IsWallObject(object)) ? 1 : 0, deadOne ? 1 : 0, ignoredNow ? 1 : 0,
 		    ReachDistanceNear(object.position));
 	}
+	if (verifyObjectAt.x >= 0)
+		TraceFmt("bot: loot audit waiting for (%d,%d) to react, attempt %d", verifyObjectAt.x, verifyObjectAt.y, verifyObjectTries + 1);
 	// The piles: it is not enough that "loose" is non-zero - most of them may be pieces the
 	// pack policy refuses. Say how many the collection order wants and where the first ones lie.
 	int floorItems = 0;
@@ -409,7 +452,7 @@ int RemainingObjectWork()
 			continue;
 		if (std::find(dead.begin(), dead.end(), object.position) != dead.end())
 			continue;
-		const bool container = IsLootableObject(object) && !IsBlocked(object.position);
+		const bool container = IsLootableObject(object) && (!IsBlocked(object.position) || IsWallObject(object));
 		const bool barrel = object.IsBreakable() && object._oSolidFlag;
 		if (container || barrel)
 			count++;
@@ -421,6 +464,12 @@ Point containerIgnored {};
 int containerIgnoreUntil = 0;
 Point operateAttempted {};
 int operateAttempts = 0;
+// A book or a lever whose operation was ordered but not yet confirmed by the engine. The engine
+// clears the object's selection region when the operation really runs, so "still interactable"
+// means the order was lost (a fight, an open text or a push took the tick).
+Point verifyObjectAt { -1, -1 };
+int verifyObjectAfter = 0;
+int verifyObjectTries = 0;
 // The object the loot queue chose. It outranks "nearest" for the next few ticks, so
 // the search below cannot pull the hero to a chest the queue had already beaten.
 Point objectForced {};
@@ -443,6 +492,31 @@ bool OperateNearbyObject(Player &player)
 {
 	Point objectPos {};
 	Point standOn {};
+	// Did the last book/lever order land? The engine clears the object's selection region only
+	// when the operation really ran, so an object that is still interactable this long after the
+	// order was issued never got it. Retry it, and give up on it for good after a few of those -
+	// with a line in the trace, so a room that ends up "clean" says why.
+	if (verifyObjectAt.x >= 0 && ticks >= verifyObjectAfter) {
+		const Point waiting = verifyObjectAt;
+		const Object *checked = FindObjectAtPosition(waiting);
+		if (checked == nullptr || checked->_oDelFlag || !checked->canInteractWith()) {
+			verifyObjectAt = { -1, -1 };
+			verifyObjectTries = 0;
+		} else if (++verifyObjectTries > OperateAttemptLimit) {
+			TraceFmt("bot: object at (%d,%d) (type %d) never reacted to %d orders, leaving it", waiting.x, waiting.y, static_cast<int>(checked->_otype), verifyObjectTries);
+			if (std::find(DeadObjects().begin(), DeadObjects().end(), waiting) == DeadObjects().end())
+				DeadObjects().push_back(waiting);
+			verifyObjectAt = { -1, -1 };
+			verifyObjectTries = 0;
+		} else {
+			TraceFmt("bot: object at (%d,%d) (type %d) did not react yet (attempt %d of %d), ordering again", waiting.x, waiting.y, static_cast<int>(checked->_otype), verifyObjectTries + 1, OperateAttemptLimit + 1);
+			if (containerIgnored == waiting) {
+				containerIgnored = { -1, -1 };
+				containerIgnoreUntil = 0;
+			}
+			verifyObjectAfter = ticks + 60;
+		}
+	}
 	// Stick to the container already being walked to. Two containers a few tiles apart made the
 	// "nearest" flip on every step, and the hero paced between them for minutes - the sarcophagus
 	// report. The target is kept while it still exists and has a free tile to stand on.
@@ -464,7 +538,8 @@ bool OperateNearbyObject(Player &player)
 		// the sticky target never consulted DeadObjects() or the ignore window.
 		const bool writtenOff = std::find(DeadObjects().begin(), DeadObjects().end(), objectTarget) != DeadObjects().end();
 		const bool ignoredNow = objectTarget == containerIgnored && ticks < containerIgnoreUntil;
-		if (kept != nullptr && !kept->_oDelFlag && !IsBlocked(objectTarget) && !writtenOff && !ignoredNow) {
+		const bool blockedNow = IsBlocked(objectTarget) && (kept == nullptr || !IsWallObject(*kept));
+		if (kept != nullptr && !kept->_oDelFlag && !blockedNow && !writtenOff && !ignoredNow) {
 			Point stand {};
 			int standDistance = std::numeric_limits<int>::max();
 			for (const Direction dir : AllDirections) {
@@ -526,24 +601,25 @@ bool OperateNearbyObject(Player &player)
 			player.destParam1 = static_cast<int>(object - Objects);
 			player.destParam2 = 0;
 			TraceFmt("bot: searching object at (%d,%d) (type %d)", objectPos.x, objectPos.y, static_cast<int>(object->_otype));
-			// Books and levers keep their "interactable" flag in the engine, so they need a pause
-			// after each operation - but NOT a permanent write-off: a permanent one hid a book that
-			// was never actually read (the order was swallowed while a text was open, or the hero
-			// was pushed away) from both the sweep and the "chamber is empty" test, which is how the
-			// chamber ended up left with an unread spell book and an untouched switch. Three attempts
-			// (the limit above) still write it off for good if it really cannot be used.
-			// Every container, not only books: the engine keeps an opened chest in the lootable list, so
-			// the sweep went back to the same chest and "searched" it again and again. Write the tile off
-			// for a while as soon as the order is given - one visit per container is enough.
+			// Books and levers: the engine clears the object's selection region at the moment the
+			// operation really runs, so the object itself can be asked whether the order landed.
+			// The order used to be written off the instant it was issued, which is how the chamber
+			// lost its skull lever and its tome: one order swallowed by a fight or an open text and
+			// the object was invisible for the rest of the run, the loot pass found nothing left to
+			// do and the floor was "clean". Ask again a moment later instead.
+			// Every container, not only books: the engine keeps an opened chest in the lootable list,
+			// so the sweep went back to the same chest again and again. Write the tile off for a
+			// while as soon as the order is given - one visit per container is enough.
 			containerIgnored = objectPos;
-			containerIgnoreUntil = ticks + (IsBookObject(*object) ? 900 : 300);
 			if (IsBookObject(*object)) {
-				// Read once, never again: a book or a lever has nothing more to give, and the attempted
-				// counter is reset by every object handled in between, so the "three tries" write-off never
-				// fired and the hero walked back to the same book every few minutes ("read the mythical
-				// book again" for the third time).
-				if (std::find(DeadObjects().begin(), DeadObjects().end(), objectPos) == DeadObjects().end())
-					DeadObjects().push_back(objectPos);
+				if (verifyObjectAt != objectPos) {
+					verifyObjectAt = objectPos;
+					verifyObjectTries = 0;
+				}
+				verifyObjectAfter = ticks + 100;
+				containerIgnoreUntil = ticks + 120;
+			} else {
+				containerIgnoreUntil = ticks + 300;
 			}
 			usefulActions++;
 			return true;

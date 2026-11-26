@@ -19,6 +19,7 @@
 #include "diablo.h"
 #include "engine/render/text_render.hpp"
 #include "engine/trn.hpp"
+#include "panels/mainpanel.hpp"
 #include "player.h"
 
 namespace devilution::bot {
@@ -101,32 +102,47 @@ bool IsInfoFieldClick(Point mouse)
 	return mouse.x >= left && mouse.x < left + box.size.width && mouse.y >= top && mouse.y < top + box.size.height;
 }
 
+/**
+ * @brief One button of the log panel's bottom row, in screen coordinates.
+ *
+ * The art has a fixed size, so each button is centred inside its half of the row instead of
+ * being stretched: stretching would smear the bevel.
+ */
+Rectangle LogButtonRect(int width, int height, bool right)
+{
+	const Size size = MainPanelButtonSize();
+	const int slot = (width - 24) / 2;
+	const int from = 8 + (right ? slot + 8 : 0);
+	const int x = from + std::max(0, (slot - size.width) / 2);
+	return Rectangle { { x, height - 8 - size.height }, size };
+}
+
 bool HandleLogPanelClick(Point mouse)
 {
 	if (!panelOpen)
 		return false;
 	const int width = PanelWidth();
 	const int height = gnScreenHeight;
-	const int leftWidth = (width - 24) / 2;
-	const int leftFrom = 8;
-	const int leftTo = leftFrom + leftWidth;
-	const int rightFrom = leftTo + 8;
-	const int rightTo = rightFrom + leftWidth;
-	const bool onRow = mouse.y >= height - 26 && mouse.y <= height - 6;
-	const bool onLeft = onRow && mouse.x >= leftFrom && mouse.x <= leftTo;
-	const bool onRight = onRow && mouse.x >= rightFrom && mouse.x <= rightTo;
+	// Both ends of the bottom row are real buttons in the main panel's own art, like the ones
+	// under the belt: a fixed block with the label inside, not a line of text that happens to click.
+	const Rectangle startRect = LogButtonRect(width, height, false);
+	const Rectangle stopRect = LogButtonRect(width, height, true);
+	const auto hits = [](Point mouse, const Rectangle &rect) {
+		return mouse.x >= rect.position.x && mouse.x < rect.position.x + rect.size.width
+		    && mouse.y >= rect.position.y && mouse.y < rect.position.y + rect.size.height;
+	};
 	// Without a running bot the left button starts one on this game; with a bot it copies the log
 	// and the right button stands the bot down.
-	if (onLeft && !IsEnabled()) {
+	if (hits(mouse, startRect) && !IsEnabled()) {
 		StartRuntimeBot();
 		panelOpen = false;
 		return true;
 	}
-	if (onRight && IsEnabled()) {
+	if (hits(mouse, stopRect) && IsEnabled()) {
 		StopRuntimeBot();
 		return true;
 	}
-	if (onLeft) {
+	if (hits(mouse, startRect)) {
 		// The log alone often cannot explain a behaviour (a quest that stalls, a mouse that stops
 		// highlighting), so the copy carries a full state snapshot after it: level identity, quest
 		// variables, flags, stairs, object counts, the bot's own state and the cursor.
@@ -172,15 +188,14 @@ void DrawLogPanel(const Surface &out)
 		y += lineHeight;
 	}
 	const bool copied = ticks < copyFlashTick;
-	const int leftWidth = (width - 24) / 2;
-	const int leftFrom = 8;
-	const int rightFrom = leftFrom + leftWidth + 8;
-	const char *left = !IsEnabled() ? "Start bot" : (copied ? "copied 300 lines" : "Copy last 300");
-	DrawString(out, left, { { leftFrom, height - 24 }, { leftWidth, 14 } },
-	    { .flags = (copied ? UiFlags::ColorWhite : UiFlags::ColorWhitegold) | UiFlags::FontSize12, .lineHeight = lineHeight });
-	if (IsEnabled()) {
-		DrawString(out, "Stop bot", { { rightFrom, height - 24 }, { leftWidth, 14 } },
-		    { .flags = UiFlags::ColorWhitegold | UiFlags::FontSize12, .lineHeight = lineHeight });
+	const bool running = IsEnabled();
+	// Same fixed-size game buttons as the click targets above: the left one starts or copies,
+	// the right one stands the bot down, and it is only there while there is a bot to stop.
+	const Rectangle startRect = LogButtonRect(width, height, false);
+	DrawPanelButton(out, startRect.position, !running ? "start bot" : (copied ? "copied" : "copy 300"), copied);
+	if (running) {
+		const Rectangle stopRect = LogButtonRect(width, height, true);
+		DrawPanelButton(out, stopRect.position, "stop bot", false);
 	}
 }
 

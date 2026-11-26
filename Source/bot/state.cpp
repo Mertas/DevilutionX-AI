@@ -35,6 +35,8 @@ bool runtimeNormalMode = false;
 
 bool wantTown = false;
 bool wantDescend = false;
+ManualOrder manualOrder = ManualOrder::None;
+int manualOrderLevel = -1;
 int townStartTick = 0;
 int savedLevel = 1;
 
@@ -53,6 +55,8 @@ int heartbeat = 0;
 int attacksMade = 0;
 
 int descents = 0;
+int kills = 0;
+int noRoutes = 0;
 
 int levelTicks = 0;
 

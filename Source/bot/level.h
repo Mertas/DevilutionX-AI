@@ -21,6 +21,16 @@ void GoTown(Player &player, const char *why);
 bool CheckPendingLevelChange(Player *player);
 void StartFreshGame(Player &player);
 void SettleForLevelChange(Player &player);
+
+/**
+ * @brief Order town in one step, the way the town-portal trigger does it.
+ *
+ * StartNewLvl() stores the level argument into the hero (plrlevel) and the handler loads
+ * plrlevel. "Previous level" only steps one floor up (currlevel--), which is how a hero at
+ * 11% health walked 9 -> 8 -> 7 -> 6 while trying to get home. WM_DIABTOWNWARP with 0 is
+ * the message the portal trigger itself sends (trigs.cpp: _tlvl = 0), and it lands in town.
+ */
+void RequestTown(Player &player);
 void FinishFloor(Player *player, bool almostDone);
 void HandleLevelChange(Player *player, Point self);
 
@@ -30,7 +40,14 @@ bool OpenTownPortal(Player &player);
 extern int portalCastUntil;
 
 /** @brief Walk to Snotspill and talk to him (Ogden's sign quest gate), true when it acted. */
-bool QuestFloorErrand(Player &player, Point self);
+bool QuestFloorErrand(Player &player, Point self, bool force = false, bool signOnly = false);
+
+/**
+ * @brief Read a quest book on a pedestal (Halls of the Blind, Blood Stone, Steel Tome).
+ *
+ * @param allowWalk When false it only acts while the hero already stands beside the book.
+ */
+bool QuestBookErrand(Player &player, bool allowWalk);
 
 /** @brief True when the Chamber of Bone has already been entered in this run. */
 /**

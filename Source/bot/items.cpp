@@ -6,6 +6,7 @@
 #include "bot/items.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "bot/loot.h"
 #include "bot/state.h"
@@ -81,6 +82,91 @@ bool DrinkHealPotion(Player &player)
 	return false;
 }
 
+/** @brief True when @p item is one of the four bottles that raise an attribute. */
+bool IsStatElixir(const Item &item)
+{
+	switch (item._iMiscId) {
+	case IMISC_ELIXSTR:
+	case IMISC_ELIXMAG:
+	case IMISC_ELIXDEX:
+	case IMISC_ELIXVIT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * @brief True when drinking @p item would still raise an attribute the hero has room for.
+ *
+ * An elixir adds one point and vanishes; drunk at the cap it is five thousand gold of
+ * nothing. ModifyPlrStr() and its brothers clamp to the engine's own cap, so the same cap
+ * decides whether the bottle is worth opening.
+ */
+bool StatElixirHelps(const Player &player, const Item &item)
+{
+	switch (item._iMiscId) {
+	case IMISC_ELIXSTR:
+		return player._pBaseStr < player.GetMaximumAttributeValue(CharacterAttribute::Strength);
+	case IMISC_ELIXMAG:
+		return player._pBaseMag < player.GetMaximumAttributeValue(CharacterAttribute::Magic);
+	case IMISC_ELIXDEX:
+		return player._pBaseDex < player.GetMaximumAttributeValue(CharacterAttribute::Dexterity);
+	case IMISC_ELIXVIT:
+		return player._pBaseVit < player.GetMaximumAttributeValue(CharacterAttribute::Vitality);
+	default:
+		return false;
+	}
+}
+
+/** @brief Drink the first stat elixir in the pack that is not yet wasted. */
+bool DrinkStatElixir(Player &player)
+{
+	// Verification hook: DEVX_GIVE_ELIXIR=1 drops a bottle of every attribute the hero still
+	// has room for into the pack, so the whole chain — pack, drink, attribute, trace — can be
+	// watched without waiting for a random drop off a champion.
+	static bool devGiven = false;
+	if (!devGiven) {
+		devGiven = true;
+		const char *const flag = std::getenv("DEVX_GIVE_ELIXIR");
+		if (flag != nullptr && flag[0] != '\0' && flag[0] != '0') {
+			int given = 0;
+			for (int idx = 0; idx <= static_cast<int>(IDI_LAST) && given < 4; idx++) {
+				Item bottle {};
+				GetItemAttrs(bottle, static_cast<_item_indexes>(idx), 1);
+				if (!StatElixirHelps(player, bottle))
+					continue;
+				bottle._iIdentified = true;
+				if (!AutoPlaceItemInInventory(player, bottle))
+					continue;
+				TraceFmt("bot: dev elixir %s (misc %d) is in the pack", bottle._iIName, static_cast<int>(bottle._iMiscId));
+				given++;
+			}
+			TraceFmt("bot: dev gave %d elixirs, cells %d", given, FreeInventoryCells(player));
+		}
+	}
+	for (int slot = 0; slot < player._pNumInv; slot++) {
+		const Item &item = player.InvList[slot];
+		if (item.isEmpty() || !StatElixirHelps(player, item))
+			continue;
+		const item_misc_id mid = item._iMiscId;
+		// The name has to be copied out: RemoveInvItem() shifts the pack up and the array the
+		// reference points into is overwritten before the trace is written.
+		char name[64];
+		snprintf(name, sizeof(name), "%s", item._iIName);
+		const int str = player._pBaseStr;
+		const int mag = player._pBaseMag;
+		const int dex = player._pBaseDex;
+		const int vit = player._pBaseVit;
+		UseItem(player, mid, item._iSpell, slot + INVITEM_INV_FIRST);
+		player.RemoveInvItem(slot);
+		TraceFmt("bot: drank the %s (misc %d), str/mag/dex/vit %d/%d/%d/%d was %d/%d/%d/%d", name, static_cast<int>(mid),
+		    player._pBaseStr, player._pBaseMag, player._pBaseDex, player._pBaseVit, str, mag, dex, vit);
+		return true;
+	}
+	return false;
+}
+
 /**
  * @brief Cast the scroll of @p spell from the pack at @p target.
  *
@@ -152,6 +238,10 @@ bool WearIfBetter(Player &player, int slot)
 	Item &candidate = player.InvList[slot];
 	if (!candidate.isEquipment() || !candidate._iStatFlag)
 		return false;
+	// A unique is a collection piece: it keeps its pack slot until the stash errand takes it,
+	// so the gear pass neither wears it nor empties the slot it lies in.
+	if (candidate._iMagical == ITEM_QUALITY_UNIQUE)
+		return false;
 	if (candidate._itype == ItemType::Staff && player._pClass == HeroClass::Warrior)
 		return false;               // a warrior sells staves, he does not fight with them
 	if (candidate._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
@@ -160,6 +250,24 @@ bool WearIfBetter(Player &player, int slot)
 	if (loc == NUM_INVLOC)
 		return false;
 	const Item &worn = player.InvBody[loc];
+	// The doll slot a unique fills is closed for upgrades: the bot never takes a unique off the
+	// hero, so nothing in the pack may claim that slot or count its score as improvable.
+	if (!worn.isEmpty() && worn._iMagical == ITEM_QUALITY_UNIQUE) {
+		// One line every ten seconds per slot: the gear pass runs on every tick, and this
+		// unthrottled line alone filled a 180 MB trace with the same sentence.
+		static int closedReported[static_cast<int>(NUM_INVLOC)] = {};
+		if (ticks - closedReported[static_cast<int>(loc)] > 600) {
+			closedReported[static_cast<int>(loc)] = ticks;
+			TraceFmt("bot: the %s on the hero is unique, slot %d stays closed for upgrades", std::string(worn.getName()).c_str(), static_cast<int>(loc));
+		}
+		return false;
+	}
+	// A weapon can also move the other hand's piece (two-handers free the off-hand), so the
+	// hand a unique fills stays closed even when the candidate would land in the other slot.
+	if (candidate._iClass == ICLASS_WEAPON
+	    && (player.InvBody[INVLOC_HAND_LEFT]._iMagical == ITEM_QUALITY_UNIQUE
+	        || player.InvBody[INVLOC_HAND_RIGHT]._iMagical == ITEM_QUALITY_UNIQUE))
+		return false;
 	const int candidateScore = GearScore(player, candidate);
 	const int wornScore = WornScoreFor(player, candidate);
 	if (!worn.isEmpty() && wornScore >= candidateScore)
@@ -242,6 +350,8 @@ void SpendStatPoints(Player &player)
 		const Item &item = player.InvList[i];
 		if (item.isEmpty() || !item.isEquipment() || player.CanUseItem(item))
 			continue;
+		if (item._iMagical == ITEM_QUALITY_UNIQUE)
+			continue;               // a unique is not the pack upgrade these points are for
 		const int worn = WornValueFor(player, item);
 		if (worn < 0)
 			continue;
@@ -334,6 +444,14 @@ void WearBestGear(Player &player)
 			const Item &item = player.InvList[i];
 			if (!item.isEquipment() || !item._iStatFlag)
 				continue;
+			if (item._iMagical == ITEM_QUALITY_UNIQUE) {
+				static int uniqueReportedTick = -1000;
+				if (ticks - uniqueReportedTick > 600) {
+					uniqueReportedTick = ticks;
+					TraceFmt("bot: unique %s keeps pack slot %d, not worn", std::string(item.getName()).c_str(), i);
+				}
+				continue;       // a unique is stashed, not worn: its slot is not an upgrade slot
+			}
 			// Price is not quality. The old test kept whatever cost more on the hero, so a
 			// plain sword with more damage than an expensive magic one stayed in the pack for
 			// ever and the hero fought with the weaker piece. Compare the gear score instead:

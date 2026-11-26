@@ -23,6 +23,7 @@
 #include "appfat.h"
 #include "automap.h"
 #include "bot.h"
+#include "bot/hud.h"
 #include "bot/logpanel.h"
 #include "bot/state.h"
 #include "bot/trace.h"
@@ -371,6 +372,8 @@ void LeftMouseDown(uint16_t modState)
 	// The bot status field is clickable: it opens the event log panel, and while that panel is
 	// open it takes the clicks (the Copy button, or a click outside to close it).
 	if (bot::HandleLogPanelClick(MousePosition))
+		return;
+	if (bot::HandleFloorHudClick(MousePosition))
 		return;
 	if (bot::IsInfoFieldClick(MousePosition)) {
 		bot::ToggleLogPanel();
@@ -3712,6 +3715,8 @@ void LoadGameLevelStash()
 	gbIsHellfireSaveGame = gbIsHellfire;
 	LoadStash();
 	gbIsHellfireSaveGame = isHellfireSaveGame;
+
+	DevxFillStashFromEnv();
 }
 
 tl::expected<void, std::string> LoadGameLevelDungeon(bool firstflag, lvl_entry lvldir, const Player &myPlayer)
