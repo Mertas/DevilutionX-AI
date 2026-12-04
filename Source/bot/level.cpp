@@ -245,8 +245,7 @@ void StartFreshGame(Player &player)
 	// gdb: crash inside the frame, not in the bot). A full heal plus a walk to town is what
 	// the player actually needs after a death streak, so do only that here.
 	SetPlayerHitPoints(player, player._pMaxHP);
-	player._pMana = player._pMaxMana;
-	player._pManaBase = player._pMaxManaBase;
+	// No mana refill on the reset: the hero's pool only comes back from potions.
 	player._pInvincible = false;
 	CalcPlrInv(player, false);   // the block flag is the engine's (shield or not), never forced
 	player._pmode = PM_STAND;

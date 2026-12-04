@@ -952,6 +952,9 @@ void NextPlrLevel(Player &player);
 void AddPlrMonstExper(int lvl, unsigned int exp, char pmask);
 void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP = 0, int frac = 0, DeathReason deathReason = DeathReason::MonsterOrTrap);
 void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed);
+
+/** @brief Re-arm the once-per-run starting HP/mana handout (see ApplyHeroConfig). */
+void ResetHeroConfigPools();
 void ApplyHeroConfigCombatStats(Player &player);
 extern bool gApplyHeroConfig;
 extern uint8_t gEpisodeDungeonLevel;

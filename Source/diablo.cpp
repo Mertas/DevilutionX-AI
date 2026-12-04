@@ -3446,6 +3446,9 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 			gApplyHeroConfig = true;
 		if (gApplyHeroConfig)
 			GenerateEpisodeHeroConfig(gEpisodeDungeonLevel, gbSeed);
+		// A fresh run gets the configured starting pools once; the InitPlayer() calls on
+		// every later level entry must not hand them out again (free mana on each descent).
+		ResetHeroConfigPools();
 
 		gbLoadGame = false;
 

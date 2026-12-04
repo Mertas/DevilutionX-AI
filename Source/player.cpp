@@ -3172,6 +3172,14 @@ void ApplyHeroConfigCombatStats(Player &player)
 	player._pIFlags |= kRecoveryTier[(cfg.speed_flags >> 2) & 0x3];
 }
 
+/** @brief Whether this run has already been handed its starting HP/mana pools. */
+static bool sHeroConfigPoolsGranted = false;
+
+void ResetHeroConfigPools()
+{
+	sHeroConfigPoolsGranted = false;
+}
+
 static void ApplyHeroConfig(Player &player)
 {
 	const EpisodeHeroConfig &cfg = gEpisodeHeroConfig;
@@ -3196,9 +3204,21 @@ static void ApplyHeroConfig(Player &player)
 	const int32_t cur_hp  = cfg.start_hp   << 6;
 	const int32_t cur_mana = cfg.start_mana << 6;
 	player._pMaxHPBase   = hp;      player._pMaxHP   = hp;
-	player._pHPBase      = cur_hp;  player._pHitPoints = cur_hp;
 	player._pMaxManaBase = mana;    player._pMaxMana = mana;
-	player._pManaBase    = cur_mana; player._pMana    = cur_mana;
+	// InitPlayer() runs on every level entry; handing out start_hp/start_mana again there
+	// healed and refilled the hero on each descent - a mana bar climbing back to full
+	// without a single potion. Only the first entry of a run gets the configured pools;
+	// later ones keep what the hero has, clamped to the configured maximum.
+	if (!sHeroConfigPoolsGranted) {
+		player._pHPBase    = cur_hp;   player._pHitPoints = cur_hp;
+		player._pManaBase  = cur_mana; player._pMana      = cur_mana;
+		sHeroConfigPoolsGranted = true;
+	} else {
+		player._pHPBase    = std::min(player._pHPBase, hp);
+		player._pHitPoints = std::min(player._pHitPoints, hp);
+		player._pManaBase  = std::min(player._pManaBase, mana);
+		player._pMana      = std::min(player._pMana, mana);
+	}
 
 	ApplyHeroConfigCombatStats(player);
 

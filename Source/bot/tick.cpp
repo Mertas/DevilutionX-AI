@@ -1712,7 +1712,8 @@ bool HandleDeath(Player *player)
 		// feet. Reacting on the first death frame keeps DoDeath from ever reaching
 		// MyPlayerIsDead/gamemenu_on(), which would pause the whole game.
 		SetPlayerHitPoints(*player, player->_pMaxHP);
-		player->_pMana = player->_pMaxMana;
+		// Mana stays where it was: refilling it on resurrection was a free mana bar, and the
+		// mage is meant to live off potions (or fall back to the staff) like everyone else.
 		player->_pInvincible = false;
 		// The block flag is the engine's: CalcPlrInv() sets it from the shield actually worn.
 		// Forcing it on made the renderer load the block animation of a hero who has no shield
