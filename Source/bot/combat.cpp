@@ -45,6 +45,12 @@
 
 namespace devilution::bot {
 
+// Defined further down with the spell planning. ChooseTarget() asks the same two questions
+// while it picks: a caster has to hold its target from casting distance exactly like the
+// archer holds hers from arrow distance.
+static bool MageReady(const Player &player);
+static bool MageReaches(const Player &player, const Monster &monster, Point self);
+
 /** @brief Monsters still alive and hittable on this floor (the farm test). */
 int LiveMonsterCount()
 {
@@ -356,14 +362,18 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// pick restarted the draw - the hero took one step, loosed nothing, turned to the next one and
 	// stepped back. Hold the monster she is already shooting at for as long as the line to it is
 	// clean; the adjacent scan above still puts a monster in her face first.
-	const int stickyReach = errandPending ? 1 : (HasBow(*player) ? RangedMaxRange : 2);
+	// A spell reaches as far as an arrow for target keeping: a caster that re-picks every tick
+	// takes one step, loses the lock and restarts the cast - the archer's old disease.
+	const bool shootsFromRange = HasBow(*player) || MageReady(*player);
+	const int stickyReach = errandPending ? 1 : (shootsFromRange ? RangedMaxRange : 2);
 	if (attackedMonster >= 0 && attackedMonster < static_cast<int>(MaxMonsters)) {
 		const Monster &sticky = Monsters[attackedMonster];
 		if (activeMonsterFlag[attackedMonster] && !IsMonsterDead(sticky) && !CanTalkToMonst(sticky)
 		    && !IsMonsterUnhittable(attackedMonster) && !IsMonsterIgnored(attackedMonster)
 		    && !(IsForbiddenUnique(sticky) && !MayFightForbiddenUnique(*player))
 		    && self.WalkingDistance(sticky.position.tile) <= stickyReach
-		    && (!HasBow(*player) || errandPending || ArrowPathClear(self, sticky.position.future))) {
+		    && (!shootsFromRange || errandPending || ArrowPathClear(self, sticky.position.future)
+	        || MageReaches(*player, sticky, self))) {
 			targetDistance = 1;
 			return attackedMonster;
 		}
@@ -1539,7 +1549,16 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				    stopper == nullptr ? -1 : (stopper->_oMissFlag ? 1 : 0), aimTile.WalkingDistance(self));
 			}
 		}
-		if (!HasBow(*player) && liveDistance <= 3 && OpenLineOfWalk(*player, self, monsterTile) && StepTowards(*player, monsterTile)) {
+		// The caster's side of the same report: reach, line and mana are the three ways a
+		// shot goes missing, and a run without this line cannot say which one it was.
+		if (!HasBow(*player) && MageReady(*player) && liveDistance <= RangedAttackRange) {
+			static int lastMageWhy = -1000;
+			if (ticks - lastMageWhy >= 30) {
+				lastMageWhy = ticks;
+				TraceFmt("bot: mage holds at %d, no cast (mana %d, reach %d, shield %d)", liveDistance, player->_pMana, MageReaches(*player, Monsters[target], self) ? 1 : 0, player->pManaShield);
+			}
+		}
+		if (!HasBow(*player) && !MageReady(*player) && liveDistance <= 3 && OpenLineOfWalk(*player, self, monsterTile) && StepTowards(*player, monsterTile)) {
 			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase-raw", monsterTile);
 			attackedMonster = target;
@@ -1571,7 +1590,20 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// charged the body, then shot it point-blank. Full band, no distance guard, and a
 		// monster with no stand at all is left alone rather than walked into.
 		Point walkGoal = monsterTile;
-		if (HasBow(*player)) {
+		// The spell book is a bow that shoots fire: a caster keeps the same band the archer
+		// keeps, and the stand search below asks the spellbook where the arrow code asks the bow.
+		const bool bowInHand = HasBow(*player);
+		// Dry and potionless, the spellbook is dead weight: then the hero closes with the
+		// staff instead of holding a range it cannot shoot from. The 25% line is the same
+		// one MageAttack drinks at, so the belt and the stand agree on what "charged" is.
+		const bool charged = player->_pMaxMana > 0 && player->_pMana * 4 >= player->_pMaxMana;
+		const bool caster = !bowInHand && MageReady(*player) && (charged || CountManaPotions(*player) > 0);
+		auto canFireFrom = [&](Point spot) {
+			if (bowInHand)
+				return PlanArrowShot(*player, Monsters[target], spot).canShoot;
+			return MageReaches(*player, Monsters[target], spot);
+		};
+		if (bowInHand || caster) {
 			static int standTarget = -1;
 			static int standLogged = -1;
 			static Point standSpot {};
@@ -1589,7 +1621,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 							continue;
 						if (!PosOkPlayer(*player, spot))
 							continue;
-						if (!PlanArrowShot(*player, Monsters[target], spot).canShoot)
+						if (!canFireFrom(spot))
 							continue;
 						const int cost = self.WalkingDistance(spot);
 						if (cost < bestCost) {
@@ -1609,7 +1641,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 								continue;
 							if (!PosOkPlayer(*player, spot))
 								continue;
-							if (!PlanArrowShot(*player, Monsters[target], spot).canShoot)
+							if (!canFireFrom(spot))
 								continue;
 							const int cost = self.WalkingDistance(spot);
 							if (cost < bestCost) {
@@ -1625,6 +1657,13 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				if (standLogged != standTarget) {
 					standLogged = standTarget;
 					TraceFmt("bot: firing stand (%d,%d) for monster %d, %d tiles off", standSpot.x, standSpot.y, target, standSpot.WalkingDistance(monsterTile));
+				}
+			} else if (caster) {
+				// A nook defeats the band, not the spell: walk to where the line opens and cast
+				// from there (walkGoal keeps the monster's tile).
+				if (standLogged == target) {
+					standLogged = -1;
+					TraceFmt("bot: no firing stand for monster %d, closing to cast", target);
 				}
 			} else {
 				if (standLogged == target) {
