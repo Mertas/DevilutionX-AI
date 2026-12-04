@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 #if defined(__linux__)
 #include <dirent.h>
@@ -25,6 +26,7 @@
 #include "bot.h"
 #include "bot/hud.h"
 #include "bot/logpanel.h"
+#include "bot/move.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 
@@ -90,6 +92,7 @@ static void TraceStage(const char *what)
 #include "minitext.h"
 #include "missiles.h"
 #include "monstdat.h"
+#include "monster.h"
 #include "movie.h"
 #include "multi.h"
 #include "nthread.h"
@@ -101,6 +104,7 @@ static void TraceStage(const char *what)
 #include "panels/spell_list.hpp"
 #include "pfile.h"
 #include "playerdat.hpp"
+#include "portal.h"
 #include "plrmsg.h"
 #include "spells.h"
 #include "qol/chatlog.h"
@@ -143,6 +147,268 @@ static void TraceStage(const char *what)
 #endif
 
 namespace devilution {
+
+namespace {
+
+/** Arena: how many halls one difficulty is made of. */
+constexpr int ArenaFloors = 15; // halls per difficulty before the next one starts from hall 1
+
+bool gbArenaPortalUp = false;
+bool gbArenaStairsUp = false;
+Point gArenaPortalPos {};
+
+/** Arena: hall key (currlevel * 100 + difficulty) whose monsters are dead for good.
+ *  A town trip reloads the hall; without this the 190 monsters came back and the
+ *  trip "sell loot, come back, go down" turned into a fresh fight. -1 = not cleared. */
+int gArenaClearedKey = -1;
+
+/** Arena: hall 1 of a fresh run carries two scrolls of town portal on the floor. */
+bool gArenaScrollsDropped = false;
+
+/** Arena: the hall the run's town portal leads back to, and its level type. The hall is
+ *  rebuilt from these when the town level loads - including the trip that started from a
+ *  hall the hero walked out of unfinished, where no portal missile ever existed. */
+int gArenaReturnLevel = 0;
+dungeon_type gArenaReturnLtype = DTYPE_CATHEDRAL;
+
+bool ArenaPortalMissileAlive()
+{
+	for (const Missile &missile : Missiles) {
+		if (!missile._miDelFlag && missile._mitype == MissileID::TownPortal && missile.position.tile == gArenaPortalPos)
+			return true;
+	}
+	return false;
+}
+
+/** Arena: the free tile next to the hero where the blue portal may open. */
+Point ArenaPortalSpot(Point origin)
+{
+	for (int radius = 1; radius <= 4; radius++) {
+		for (int dy = -radius; dy <= radius; dy++) {
+			for (int dx = -radius; dx <= radius; dx++) {
+				if (dx != -radius && dx != radius && dy != -radius && dy != radius)
+					continue; // ring only
+				const Point pos { origin.x + dx, origin.y + dy };
+				if (pos != origin && PosOkPlayer(*MyPlayer, pos))
+					return pos;
+			}
+		}
+	}
+	return origin + Direction::South;
+}
+
+void ArenaOpenPortal()
+{
+	gArenaPortalPos = ArenaPortalSpot(MyPlayer->position.tile);
+	bot::TraceFmt("arena: hall %d cleared, portal at %d,%d", currlevel, gArenaPortalPos.x, gArenaPortalPos.y);
+	// Portals[] is what lays the pad down in town (SyncPortals); a missile alone registers
+	// nothing, so the way back was gone the moment the hero stepped through it. Same order
+	// as a scroll cast: register the portal first, then place the missile.
+	ActivatePortal(*MyPlayer, gArenaPortalPos, currlevel, leveltype, false);
+	gArenaReturnLevel = currlevel;
+	gArenaReturnLtype = leveltype;
+	AddPortalMissile(*MyPlayer, gArenaPortalPos, true);
+	for (Missile &missile : Missiles) {
+		if (!missile._miDelFlag && missile._mitype == MissileID::TownPortal && missile.position.tile == gArenaPortalPos) {
+			missile.duration = 100000; // stays open until the hero steps in
+			gbArenaPortalUp = true;
+			return;
+		}
+	}
+}
+
+int ArenaLiveMonsters()
+{
+	int alive = 0;
+	// Arena halls have no golem placeholders, so every slot with hit points left is a
+	// real monster. Do not rely on ActiveMonsterCount: monsters that have not woken up
+	// yet are not on that list, and a hall is only cleared when the array says so.
+	for (size_t i = 0; i < MaxMonsters; i++) {
+		const Monster &monster = Monsters[i];
+		if (monster.isInvalid || monster.hitPoints <= 0)
+			continue;
+		// A hall restored from the level file comes back with live-looking slots that no
+		// longer stand on the map: LoadLevel() fills Monsters[] but leaves dMonster empty
+		// there, so 186 "alive" ghosts blocked the stairs on a swept floor 4. A monster
+		// counts only when its own tile marker points at it (dMonster holds i + 1, negated
+		// while it moves).
+		const WorldTilePosition &tile = monster.position.tile;
+		if (tile.x < 0 || tile.y < 0 || tile.x >= MAXDUNX || tile.y >= MAXDUNY)
+			continue;
+		const int marker = dMonster[tile.x][tile.y];
+		const int self = static_cast<int>(i) + 1;
+		if (marker != self && -marker != self)
+			continue;
+		alive++;
+	}
+	return alive;
+}
+} // namespace
+
+/** Arena: the stairs-down landing left by PlaceArenaStairsDown (megatile origin). */
+WorldTilePosition gArenaStairsGrid {};
+
+/** Arena: hall tile the hero has to step on to go down. gArenaStairsGrid is the megatile
+ *  origin of the STAIRSDOWN miniset, and `megaToWorld() + {3,3}` is its landing tile. */
+Point ArenaStairsMouth()
+{
+	// The landing of the STAIRSDOWN miniset sits three tiles in from the megatile origin in
+	// world-tile space: `megaToWorld()` adds the 16-tile view offset the dungeon uses, and
+	// { 3, 3 } is where the cathedral itself spawns a hero arriving by stairs. The old
+	// `grid * 2 + 3` dropped that offset and named a plain floor tile two megatiles away,
+	// so the bot walked to the wrong place and never stood on the staircase.
+	const Point base { static_cast<int>(gArenaStairsGrid.x), static_cast<int>(gArenaStairsGrid.y) };
+	return base.megaToWorld() + Displacement { 3, 3 };
+}
+
+/** Arena: the single landing tile the hero has to stand on to take the stairs. */
+bool ArenaOnStairs(Point tile)
+{
+	return tile == ArenaStairsMouth();
+}
+
+bool ArenaStairsTile(Point tile)
+{
+	return gbArenaStairsUp && ArenaOnStairs(tile);
+}
+
+void ArenaTick()
+{
+	if (!gbArenaMode || MyPlayer == nullptr)
+		return;
+	// Arena: light the whole hall every tick. The engine only draws a monster on a
+	// tile that is marked as lit, so without this the crowd blinks in and out as it
+	// crosses the edge of the hero's light radius.
+	ArenaLightHall();
+	{
+		static bool arenaFirstTick = true;
+		if (arenaFirstTick) {
+			arenaFirstTick = false;
+			int marked = 0;
+			int lit = 0;
+			int farCount = 0;
+			const int heroX = MyPlayer->position.tile.x;
+			const int heroY = MyPlayer->position.tile.y;
+			for (int x = 0; x < MAXDUNX; x++) {
+				for (int y = 0; y < MAXDUNY; y++) {
+					if (HasAnyOf(dFlags[x][y], DungeonFlag::Lit))
+						lit++;
+					if (dMonster[x][y] == 0)
+						continue;
+					marked++;
+					int dx = x - heroX;
+					int dy = y - heroY;
+					if (dx < 0)
+						dx = -dx;
+					if (dy < 0)
+						dy = -dy;
+					if (dx > 15 || dy > 15)
+						farCount++;
+				}
+			}
+			bot::TraceFmt("dbg: arena light lit=%d far=%d active=%d marked=%d", lit, farCount, static_cast<int>(ActiveMonsterCount), marked);
+		}
+		static int arenaBeat = 0;
+		if (++arenaBeat % 200 == 0) {
+			int marked = 0;
+			int live = 0;
+			for (int x = 0; x < MAXDUNX; x++)
+				for (int y = 0; y < MAXDUNY; y++)
+					if (dMonster[x][y] != 0)
+						marked++;
+			for (int i = 0; i < MaxMonsters; i++) {
+				if (Monsters[i].hitPoints > 0)
+					live++;
+			}
+			bot::TraceFmt("arena: beat %d active=%d arena=%d marked=%d livehp=%d hero=(%d,%d) portal=%d", arenaBeat, static_cast<int>(ActiveMonsterCount), ArenaLiveMonsters(), marked, live, MyPlayer->position.tile.x, MyPlayer->position.tile.y, gbArenaPortalUp ? 1 : 0);
+		}
+	}
+	if (leveltype == DTYPE_TOWN)
+		return;
+	// Arena: remember the hall so the way back from town can be rebuilt even when the trip
+	// started before the hall was cleared (ArenaReturnToHall).
+	gArenaReturnLevel = currlevel;
+	gArenaReturnLtype = leveltype;
+	// Arena: the town portal opens together with the staircase (see below); it is the
+	// way back to town for potions and selling loot. If it is gone (used or expired),
+	// forget it - the gate below reopens it once the hall is cleared.
+	if (gbArenaPortalUp && !ArenaPortalMissileAlive())
+		gbArenaPortalUp = false;
+	// Arena: the last handful of monsters in the hall leaves a staircase down to the next
+	// hall. Waiting for the count to reach zero meant chasing one wall-hugging straggler
+	// across the whole hall - a loop, not a fight. Nine or fewer is a swept hall.
+	if (ArenaLiveMonsters() < ArenaLootThreshold && !gbArenaStairsUp) {
+		const WorldTilePosition heroGrid { static_cast<WorldTileCoord>(MyPlayer->position.tile.x / 2), static_cast<WorldTileCoord>(MyPlayer->position.tile.y / 2) };
+		if (PlaceArenaStairsDown(heroGrid, gArenaStairsGrid)) {
+			gbArenaStairsUp = true;
+			gArenaClearedKey = currlevel * 100 + static_cast<int>(sgGameInitInfo.nDifficulty);
+			bot::TraceFmt("arena: hall %d cleared, stairs down at megatile %d,%d", currlevel, gArenaStairsGrid.x, gArenaStairsGrid.y);
+		}
+	}
+	// Arena: once the hall is swept the portal is the only shop in reach - reopen it if it was
+	// used or ran out, so a full pack is never a dead end.
+	if (gbArenaStairsUp && !gbArenaPortalUp) {
+		ArenaOpenPortal();
+		if (gbArenaPortalUp)
+			bot::TraceFmt("arena: hall %d portal back at %d,%d", currlevel, gArenaPortalPos.x, gArenaPortalPos.y);
+	}
+	if (gbArenaStairsUp && MyPlayer->_pmode == PM_STAND && ArenaOnStairs(MyPlayer->position.tile)) {
+		// Arena: walking onto the staircase moves on to the next hall.
+		bot::TraceFmt("arena: stairs entered on hall %d (difficulty %d)", currlevel, static_cast<int>(sgGameInitInfo.nDifficulty));
+		if (currlevel < ArenaFloors) {
+			StartNewLvl(*MyPlayer, interface_mode::WM_DIABNEXTLVL, currlevel + 1);
+			return;
+		}
+		// The last hall of a difficulty leads to the first hall of the next one.
+		if (sgGameInitInfo.nDifficulty < DIFF_HELL) {
+			sgGameInitInfo.nDifficulty = static_cast<_difficulty>(sgGameInitInfo.nDifficulty + 1);
+			StartNewLvl(*MyPlayer, interface_mode::WM_DIABNEXTLVL, 1);
+		}
+		return;
+	}
+}
+
+/** Arena: true while the hero stands in a hall whose monsters are already dead
+ *  (the staircase is placed and only the town trip is left). */
+bool ArenaFloorCleared()
+{
+	return gArenaClearedKey == currlevel * 100 + static_cast<int>(sgGameInitInfo.nDifficulty);
+}
+
+void ArenaOnNewFloor()
+{
+	gbArenaPortalUp = false;
+	gbArenaStairsUp = false;
+}
+
+/** Arena: put the way back into Portals[] before the town level lays its pads down.
+ *  A trip that started from the hall proper already has a live portal entry, and
+ *  rebuilding it would move the pad under the hero's feet; only a missing or stale
+ *  entry is replaced. Without this the town has no pad at all and the run is over. */
+void ArenaReturnToHall()
+{
+	if (gArenaReturnLevel <= 0)
+		return;
+	for (int i = 0; i < MAXPORTAL; i++) {
+		if (!Portals[i].open || Portals[i].level != gArenaReturnLevel)
+			continue;
+		if (Portals[i].ltype == gArenaReturnLtype || Portals[i].setlvl)
+			return;
+	}
+	ActivatePortal(*MyPlayer, gArenaPortalPos, gArenaReturnLevel, gArenaReturnLtype, false);
+	bot::TraceFmt("arena: town portal back to hall %d registered", gArenaReturnLevel);
+}
+
+Point ArenaPortalTarget()
+{
+	// The bot only ever walks to the staircase: the town portal is for the player, and
+	// a bot that steps into it would leave the hall with the fight unfinished.
+	// In town the stairs mouth is meaningless - it is a hall tile - and the way back is the
+	// town portal pad, which the town errand walks into on its own (move.cpp, StairErrand).
+	if (leveltype == DTYPE_TOWN)
+		return { -1, -1 };
+	return gbArenaStairsUp ? ArenaStairsMouth() : Point { -1, -1 };
+}
 
 uint32_t DungeonSeeds[NUMLEVELS];
 std::optional<uint32_t> LevelSeeds[NUMLEVELS];
@@ -2095,6 +2361,7 @@ void GameLogic()
 		gGameLogicStep = GameLogicStep::ProcessMissilesTown;
 		ProcessMissiles();
 	}
+	ArenaTick();
 	gGameLogicStep = GameLogicStep::None;
 
 #ifdef _DEBUG
@@ -3155,17 +3422,40 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 			printf(">> %s: set seed=%d, fixedSeed=%d\n", __func__, gbSeed, fixedSeed);
 		}
 
-		// Resolve dungeon level: KEY_NEW takes priority, else ini option.
-		if (gEpisodeDungeonLevel == 0) {
+		// Arena: the hall always lives on dungeon level 1, whatever the ini option says.
+		if (gbArenaMode) {
+			gEpisodeDungeonLevel = 1;
+			// A fresh run (start or a death restart) begins with hall 1 uncleared and both
+			// portal scrolls back on its floor; a town trip must keep both as they are.
+			if (bNewGame) {
+				gArenaClearedKey = -1;
+				gArenaScrollsDropped = false;
+				gArenaReturnLevel = 0;
+			}
+		} else if (gEpisodeDungeonLevel == 0) {
 			int iniLevel = *GetOptions().Gameplay.gameLevel;
 			if (iniLevel > 0)
 				gEpisodeDungeonLevel = static_cast<uint8_t>(iniLevel);
 		}
 		gApplyHeroConfig = (gEpisodeDungeonLevel >= 2);
+		// The panel's bot starts its runs at depth 1, where the gate above left the hero a
+		// plain Warrior with an empty mana pool: every spell branch in bot/combat.cpp is then
+		// unreachable and the "mage" run cast exactly zero times. Only the unattended bot
+		// forces the config on; a hand-started training run keeps the depth gate.
+		if (std::getenv("DEVX_BOT") != nullptr || std::getenv("DEVX_BOT_TRACE") != nullptr)
+			gApplyHeroConfig = true;
 		if (gApplyHeroConfig)
 			GenerateEpisodeHeroConfig(gEpisodeDungeonLevel, gbSeed);
 
 		gbLoadGame = false;
+
+		// A death ends the run loop and asks for a fresh world (RequestAutoNewGame); this
+		// do/while is the loop that actually repeats, so the request has to be honoured
+		// here. With the stale bNewGame parameter the restart just reloaded the save that
+		// the death frame had written - the same tile, the same crowd, death again, forever.
+		const bool restartRequested = bot::ConsumeGameRestart() || bot::ConsumeAutoNewGame();
+		if (restartRequested)
+			bNewGame = true;
 
 		// DEVX_BOT=normal (the unattended launcher): every (re)start continues the hero's own
 		// save file, so a death only has to bounce this loop. It keys on the environment, not on
@@ -3174,7 +3464,20 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 		// the two modes behaved differently for the same button.
 		if (std::getenv("DEVX_BOT") != nullptr && bot::IsNormalMode()) {
 			gbSkipMenu = true;
-			gbLoadGame = true;
+			// A death restart asks for a *new* game (bNewGame), and that must not be turned
+			// back into a load: forcing the load here put the hero back on the tile she died
+			// on, in the same crowd, and she died there again - the endless loop.
+			gbLoadGame = !bNewGame;
+		}
+		// The in-game panel's Start bot (StartRuntimeBot) flips runtimeNormalMode but never sets
+		// DEVX_BOT, so the env-gated skip above missed it: after a death the loop fell into
+		// mainmenu_select_hero_dialog and stood there forever - the reported "death stops the game
+		// at hero select". A restart the bot asked for itself must skip the menu the same way the
+		// unattended launcher does, however the bot was started.
+		if (!gbSkipMenu && restartRequested && bot::IsNormalMode() && bot::IsEnabled()) {
+			gbSkipMenu = true;
+			gbLoadGame = !bNewGame;
+			bot::Trace("diablo: death restart, hero menu skipped");
 		}
 		// A restart after a death (play.cmd sets this for its second launch): no menu, the hero is
 		// read from the save, and the world is rebuilt - a new game with the same character.
@@ -3201,7 +3504,25 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 
 		gbSelectProvider = false;
 
+		bot::TraceFmt("diablo: start bNewGame=%d load=%d difficulty=%d", bNewGame ? 1 : 0, gbLoadGame ? 1 : 0, static_cast<int>(sgGameInitInfo.nDifficulty));
+
+		if (bNewGame) {
+			// A brand-new world must not inherit bot state from the previous run. The arena's
+			// "back from town" shortcut (skipSweepAfterTown, savedLevel, wentToTown) used to
+			// survive into a normal new game: the hero then skipped level 1 entirely and dived
+			// straight for the stairs - it read as the arena teleport leaking into a normal game.
+			bot::RequestStateReset();
+		} else {
+			// Loading a save is never an arena run, whatever the menu left behind.
+			gbArenaMode = false;
+		}
+
 		if (bNewGame || !gbValidSaveFile) {
+			// The hero comes from the save and still carries the floor she died on; the world
+			// starts in town (InitLevels). If the two disagree the bot ticks "not on the active
+			// level" and stands on the spawn: put the hero on the floor the world is building.
+			if (bNewGame && MyPlayer != nullptr)
+				MyPlayer->setLevel(0);
 			InitLevels();
 			InitQuests();
 			InitPortals();
@@ -3340,7 +3661,16 @@ int DiabloMain(int argc, char **argv)
 	SaveOptions();
 
 	DiabloSplash();
-	if (const char *botMode = std::getenv("DEVX_BOT")) {
+	// Test hook: the in-game panel's Start bot flips the runtime flags but never sets an
+	// environment variable, so the death-restart path could not be exercised without a human
+	// clicking the button. DEVX_BOT_PANEL reproduces exactly that state.
+	const char *botMode = std::getenv("DEVX_BOT");
+	const bool panelSim = botMode == nullptr && std::getenv("DEVX_BOT_PANEL") != nullptr;
+	if (panelSim) {
+		bot::runtimeBotActive = true;
+		bot::runtimeNormalMode = true;
+	}
+	if (botMode != nullptr || panelSim) {
 		// Unattended demo: start a fresh single-player game straight away.
 		// DEVX_BOT=<dungeon level>, falling back to the ini option, then level 1.
 		// DEVX_BOT=normal is the full game: the hero is taken from the menu and the bot
@@ -3370,12 +3700,41 @@ int DiabloMain(int argc, char **argv)
 		// unattended run: a death sets RequestGameRestart(), the game returns here, and the next
 		// StartGame() builds a fresh world with the same hero (gbLoadGame false re-creates levels,
 		// quests and monsters instead of loading them).
+		// The menu path takes the hero slot from the ini (LastSinglePlayerHero); skipping the
+		// menu left gSaveNumber at its default 0, so the engine silently created a level-1
+		// Warrior in slot 0 instead of continuing the character the previous run played.
+		// Take the same slot the menu would have offered, then let DEVX_BOT_HERO override it.
+		gSaveNumber = gbIsHellfire ? *GetOptions().Hellfire.lastSinglePlayerHero : *GetOptions().Diablo.lastSinglePlayerHero;
+		if (const char *heroSlot = std::getenv("DEVX_BOT_HERO")) {
+			const int slot = atoi(heroSlot);
+			if (slot >= 0)
+				gSaveNumber = static_cast<uint32_t>(slot);
+		}
+		bot::TraceFmt("diablo: bot normal, hero slot %u", gSaveNumber);
 		for (;;) {
-			const bool freshWorld = bot::ConsumeGameRestart();
+			// Arena test hook: DEVX_ARENA=1 starts the detached hall without the menu,
+			// exactly as the Arena menu entry would. Set both ways: the loop restarts the
+			// world after a death, and a flag left set from an arena run would turn the
+			// next normal new game into the arena as well.
+			const bool arenaWanted = std::getenv("DEVX_ARENA") != nullptr;
+			gbArenaMode = arenaWanted;
+			if (arenaWanted)
+				gbIsMultiplayer = false;
+			// The arena is always a new game: the hall is generated, not loaded, and the
+			// save-load path explicitly turns gbArenaMode off ("loading a save is never an
+			// arena run"). Without this an unattended DEVX_ARENA=1 launch just continued the
+			// hero's normal save and played a regular dungeon with no arena in sight.
+			bool freshWorld = bot::ConsumeGameRestart() || arenaWanted;
+			// A death asks for a new game with the saved hero (RequestAutoNewGame from the
+			// death frame): the same answers the hero dialog would give. Consuming only the
+			// restart flag left the restart reloading the save written on the death frame -
+			// the same crowd, the same tile, the same death, forever.
+			if (bot::ConsumeAutoNewGame())
+				freshWorld = true;
 			gbSkipMenu = true;
 			gbLoadGame = !freshWorld;
 			StartGame(freshWorld || !(std::getenv("DEVX_BOT") != nullptr && bot::IsNormalMode()), true);
-			if (!bot::ConsumeGameRestart())
+			if (!bot::ConsumeGameRestart() && !bot::AutoNewGamePending())
 				break;
 		}
 	} else if (std::getenv("DEVX_NEWGAME_FLAG") != nullptr) {
@@ -3717,10 +4076,98 @@ void LoadGameLevelStash()
 	gbIsHellfireSaveGame = isHellfireSaveGame;
 
 	DevxFillStashFromEnv();
+	DevxRerollStashFromEnv();
 }
 
 tl::expected<void, std::string> LoadGameLevelDungeon(bool firstflag, lvl_entry lvldir, const Player &myPlayer)
 {
+	if (gbArenaMode) {
+		// The bot's difficulty hook runs from its own tick, after this function has already
+		// spawned the hall: the first hall was built on whatever difficulty the new game
+		// started with, so a forced hell run began on normal. Read the hook here instead,
+		// before InitMonsters(), and every hall of the arena starts on the asked difficulty.
+		if (const char *diffName = std::getenv("DEVX_BOT_TESTDIFF"); diffName != nullptr) {
+			if (std::strcmp(diffName, "hell") == 0)
+				sgGameInitInfo.nDifficulty = DIFF_HELL;
+			else if (std::strcmp(diffName, "nightmare") == 0)
+				sgGameInitInfo.nDifficulty = DIFF_NIGHTMARE;
+			else
+				sgGameInitInfo.nDifficulty = DIFF_NORMAL;
+		}
+		// Arena: an empty hall. No objects, items or monsters; uniform maximum light.
+		// The hall is rebuilt from scratch every time (InitItems is skipped on this path),
+		// so the item slots have to be cleared here or they pile up hall after hall: the
+		// counter only ever goes up and once it reaches MAXITEMS every monster dies empty.
+		ResetItemState();
+		HoldThemeRooms();
+		InitGolems();
+		InitMissiles();
+		RETURN_IF_ERROR(InitMonsters());
+		// InitCorpses reads the death animations that InitMonsters loads, so it must run after it
+		// (the standard path has the same order); otherwise every corpse is stored without sprites.
+		InitCorpses();
+		// Arena: a hall the hero comes back to must look the way it was left - the loot on the
+		// floor, the corpses and the monsters still alive are all in the level file that
+		// pfile_save_level() wrote when the town portal was stepped into. GenerateArena() lays
+		// down the same fixed square every time, so LoadLevel() drops the saved hall back onto
+		// identical tiles. Only a hall entered afresh is built empty.
+		if (!firstflag && lvldir == ENTRY_WARPLVL && !gbIsMultiplayer && TempLevelFileExists()) {
+			RETURN_IF_ERROR(LoadLevel());
+			// The staircase and the portal are map and missile state, not part of the level file:
+			// drop the flags so ArenaTick() puts both back for a hall that is already swept.
+			gbArenaStairsUp = false;
+			gbArenaPortalUp = false;
+			memset(dLight, 0, sizeof(dLight)); // 0 is the brightest value in the light map
+			SavePreLighting();
+			bot::TraceFmt("arena: hall %d restored from the level file: monsters=%d items=%d", currlevel, static_cast<int>(ActiveMonsterCount), static_cast<int>(ActiveItemCount));
+			IncProgress();
+			IncProgress();
+			IncProgress();
+			return {};
+		}
+		ArenaOnNewFloor();
+		// Arena: a fresh run starts with two scrolls of town portal on the floor of hall 1,
+		// so the town trip is reachable before the first hall is cleared.
+		if (currlevel == 1 && !gArenaScrollsDropped) {
+			gArenaScrollsDropped = true;
+			// Item positions and dItem are in world-tile coordinates, the same grid the hero
+			// walks on, so the spots are offsets in whole world tiles around the hero.
+			const int heroX = MyPlayer->position.tile.x;
+			const int heroY = MyPlayer->position.tile.y;
+			static constexpr int ScrollSpots[][2] = { { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 }, { 6, 6 }, { -6, 6 }, { 6, -6 }, { -6, -6 }, { 2, 2 }, { -2, 2 }, { 2, -2 }, { -2, -2 } };
+			int dropped = 0;
+			for (const auto &spot : ScrollSpots) {
+				if (dropped == 2)
+					break;
+				const WorldTilePosition pos { static_cast<WorldTileCoord>(heroX + spot[0]), static_cast<WorldTileCoord>(heroY + spot[1]) };
+				if (!InDungeonBounds(pos) || IsTileSolid(pos) || dItem[pos.x][pos.y] != 0)
+					continue;
+				Item scroll;
+				GetItemAttrs(scroll, IDI_PORTAL, currlevel);
+				SetupItem(scroll);
+				PlaceItemInWorld(std::move(scroll), pos);
+				dropped++;
+			}
+			bot::TraceFmt("arena: %d town portal scrolls on the floor of hall 1", dropped);
+		}
+		{
+			int marked = 0;
+			for (int x = 0; x < MAXDUNX; x++)
+				for (int y = 0; y < MAXDUNY; y++)
+					if (dMonster[x][y] != 0)
+						marked++;
+			bot::TraceFmt("arena: hall %d (difficulty %d) active=%d marked=%d items=%d", currlevel, static_cast<int>(sgGameInitInfo.nDifficulty), static_cast<int>(ActiveMonsterCount), marked, static_cast<int>(ActiveItemCount));
+			for (int i = 0; i < 6; i++)
+				bot::TraceFmt("arena: mob[%d] type=%d pos=(%d,%d) hp=%d flags=0x%x", i, static_cast<int>(Monsters[i].type().type), Monsters[i].position.tile.x, Monsters[i].position.tile.y, static_cast<int>(Monsters[i].hitPoints), static_cast<unsigned>(Monsters[i].flags));
+		}
+		memset(dLight, 0, sizeof(dLight)); // 0 is the brightest value in the light map
+		SavePreLighting();
+		IncProgress();
+		IncProgress();
+		IncProgress();
+		return {};
+	}
+
 	if (firstflag || lvldir == ENTRY_LOAD || !myPlayer._pLvlVisited[currlevel] || gbIsMultiplayer) {
 		HoldThemeRooms();
 		[[maybe_unused]] uint32_t mid1Seed = GetLCGEngineState();
@@ -3963,8 +4410,9 @@ tl::expected<void, std::string> LoadGameLevelStandardLevel(bool firstflag, lvl_e
 		ResyncMPQuests();
 	else
 		ResyncQuests();
-	return {};
-}
+		bot::TraceFmt("dbg: LoadGameLevel end active=%d", static_cast<int>(ActiveMonsterCount));
+		return {};
+		}
 
 void LoadGameLevelCrypt()
 {
@@ -4040,6 +4488,11 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 	} else {
 		RETURN_IF_ERROR(LoadGameLevelStandardLevel(firstflag, lvldir, myPlayer));
 	}
+
+	// Arena: the hall is the only way forward, so its portal entry has to exist before the
+	// town pads are laid from Portals[] - otherwise the town has no pad and no way back.
+	if (gbArenaMode && leveltype == DTYPE_TOWN)
+		ArenaReturnToHall();
 
 	SyncPortals();
 	LoadGameLevelSyncPlayerEntry(lvldir);

@@ -918,7 +918,7 @@ bool DoRangeAttack(Player &player)
 		    0);
 
 		if (arrow == 0 && mistype != MissileID::SpectralArrow) {
-			PlaySfxLoc(arrows != 1 ? SfxID::ShootBow2 : SfxID::ShootBow, player.position.tile);
+			PlaySfxLoc(arrows != 1 && gbIsHellfire ? SfxID::ShootBow2 : SfxID::ShootBow, player.position.tile);
 		}
 
 		if (DamageWeapon(player, 40)) {
@@ -2781,9 +2781,13 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 	const std::string &tbl = *GetOptions().Gameplay.charLevelUpTable;
 	// Table path always uses Warrior: GenerateEpisodeHeroConfig is called before NetInit
 	// so MyPlayer is always null here. charLevelUpAttrs presets are Warrior-tuned anyway.
-	const HeroClass hero_class = tbl.empty()
+	// The unattended mage run must actually be a mage: a charLevelUpTable pins the class
+	// to Warrior, and the random draw above can land on Warrior or Rogue as well.
+	HeroClass hero_class = tbl.empty()
 	    ? static_cast<HeroClass>(ri(0, 2)) // 0=Warrior, 1=Rogue, 2=Sorcerer
 	    : HeroClass::Warrior;
+	if (std::getenv("DEVX_BOT") != nullptr || std::getenv("DEVX_BOT_TRACE") != nullptr)
+		hero_class = HeroClass::Sorcerer;
 
 	const ClassScaling &cs = hero_class == HeroClass::Warrior ? kWarrior
 	                       : hero_class == HeroClass::Rogue   ? kRogue
@@ -2813,7 +2817,9 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 	}
 
 	// Stats: either simulate per-level-up attr assignments or use the linear slope.
-	const bool   no_spells = *GetOptions().Gameplay.noSpells;
+	// A hand-started run may switch spells off, but the unattended bot exists to train
+	// them: with noSpells the whole spell branch of the bot is dead code.
+	const bool   no_spells = *GetOptions().Gameplay.noSpells && std::getenv("DEVX_BOT") == nullptr && std::getenv("DEVX_BOT_TRACE") == nullptr;
 	const double scale     = std::max(0.01, *GetOptions().Gameplay.statsScalePct / 100.0);
 	int strength, magic, dexterity, vitality;
 
@@ -3031,7 +3037,15 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 		SpellID picked;
 		bool dup;
 		do {
-			picked = kSpells[ri(0, kNumSpells - 1)];
+			if (i == 0 && (std::getenv("DEVX_BOT") != nullptr || std::getenv("DEVX_BOT_TRACE") != nullptr)) {
+				// The flat draw above can hand a caster ManaShield or Phasing on his only
+				// slot: a full pool, no weapon and nothing to cast. The bot's first pick is
+				// an attack spell; training keeps the uniform distribution.
+				static constexpr SpellID kAttackSpells[] = { SpellID::Firebolt, SpellID::Fireball };
+				picked = kAttackSpells[ri(0, static_cast<int>(std::size(kAttackSpells)) - 1)];
+			} else {
+				picked = kSpells[ri(0, kNumSpells - 1)];
+			}
 			dup = false;
 			for (int j = 0; j < i; j++)
 				if (picked == spell_ids[j]) { dup = true; break; }
@@ -3117,15 +3131,24 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 void ApplyHeroConfigCombatStats(Player &player)
 {
 	const EpisodeHeroConfig &cfg = gEpisodeHeroConfig;
+	const Item &leftHand = player.InvBody[INVLOC_HAND_LEFT];
+	const Item &rightHand = player.InvBody[INVLOC_HAND_RIGHT];
+	// The table stands in for gear a generated hero does not carry; it must not overwrite
+	// a weapon he really wears. Until it learned this, a 40-80 bow with +200% read 1-2
+	// because the depth row said so, and the hero fought the whole arena with fists.
+	const bool realWeapon = (!leftHand.isEmpty() && leftHand._iStatFlag && leftHand._iMaxDam > 0)
+	    || (!rightHand.isEmpty() && rightHand._iStatFlag && rightHand._iMaxDam > 0);
 
 	player._pIAC      = std::max(0, cfg.armor_class - cfg.dexterity / 5);
 	player._pIBonusAC = 0;
 
-	player._pIMinDam      = cfg.min_damage;
-	player._pIMaxDam      = cfg.max_damage;
-	player._pIBonusDam    = cfg.bonus_damage;
-	player._pIBonusDamMod = 0;
-	player._pDamageMod    = 0;
+	if (!realWeapon) {
+		player._pIMinDam      = cfg.min_damage;
+		player._pIMaxDam      = cfg.max_damage;
+		player._pIBonusDam    = cfg.bonus_damage;
+		player._pIBonusDamMod = 0;
+		player._pDamageMod    = 0;
+	}
 
 	player._pIBonusToHit = cfg.to_hit_bonus;
 
@@ -3406,6 +3429,17 @@ void
 StartPlayerKill(Player &player, DeathReason deathReason)
 {
 	if (player._pHitPoints <= 0 && player._pmode == PM_DEATH) {
+		return;
+	}
+	if (&player == MyPlayer && gbArenaMode) {
+		// Arena: dying ends the run at the first hall of the current difficulty.
+		player.Stop();
+		std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+		player.destAction = ACTION_NONE;
+		player._pmode = PM_STAND;
+		SetPlayerHitPoints(player, player._pMaxHP);
+		player._pMana = player._pMaxMana;
+		StartNewLvl(player, WM_DIABNEXTLVL, 1);
 		return;
 	}
 	if (&player == MyPlayer && bot::IsEnabled()) {

@@ -121,7 +121,9 @@ bool FindBestLoot(const Player &player, Point &at, int reach)
 		// level first. The gold on the way up sent the hero a floor up, then down again, then up again.
 		if (IsLevelTrigger(item.position))
 			continue;
-		if (!WantsLootItem(player, item))
+		// A pile the pack has no hole for is not a target: the walk ended in "no room" and
+		// the same choice was made again on the next tick.
+		if (!CanTakeLootItem(player, item))
 			continue;
 		// Same metric the furniture comparison uses, or the two "closest" answers are not
 		// comparable and the sweep flips between a pile and a chest on every tick. And it must be
@@ -188,6 +190,13 @@ bool PickUpNearby(Player &player, int reach)
 			// wait for it either. It is still picked up if it ever becomes useful, because
 			// this scan does not consult the blocked map.
 			MarkBlocked(item.position);
+			continue;
+		}
+		// Wanted, but the pack has no hole for it: the walk would only end in "no room in the
+		// pack" twenty tiles later. The pack is the blocker, so say so and let the town trip
+		// make room - that is what packFull is read for.
+		if (item._iClass != ICLASS_QUEST && !item.isGold() && !CanFitItemInInventory(player, item)) {
+			packFull = true;
 			continue;
 		}
 		// The hero's own room first, for the same reason as the combat target: a coin in the next
@@ -370,8 +379,21 @@ bool LootLeft(const Player &player)
 
 	while (head < tail) {
 		const Point tile = queue[head++];
-		if (!IsBlocked(tile) && dItem[tile.x][tile.y] != 0)
-			return true;
+		// A pile lying on the town portal pad or on the arena staircase landing can never be
+		// picked up: the first step onto the tile warps the hero off the floor. It still kept
+		// this search true - one portal scroll on the pad at (29,46) held the descent for ever
+		// while the bot paced an empty hall with the way down already open above it.
+		if (IsTownPortalTile(tile) || ArenaStairsTile(tile))
+			continue;
+		if (!IsBlocked(tile) && dItem[tile.x][tile.y] != 0) {
+			const int itemIndex = dItem[tile.x][tile.y] - 1;
+			// Not every pile is loot. Junk the bot refuses, and gear the pack has no hole for,
+			// kept this search true while the hero stood on a cleared hall with the way down
+			// already open: twenty thousand ticks of "descent held, loot still on the floor".
+			// Ask the pickup's own question - wanted, and able to fit - instead of "any item".
+			if (itemIndex >= 0 && itemIndex < MAXITEMS && CanTakeLootItem(player, Items[itemIndex]))
+				return true;
+		}
 		for (const Direction dir : AllDirections) {
 			const Point next = tile + dir;
 			if (!InDungeonBounds(next) || seen[index(next)] == searchId)

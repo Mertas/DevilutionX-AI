@@ -84,7 +84,7 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 		case TownStop::Healer:
 			if (!townHealDone && player._pHitPoints * 10 < player._pMaxHP * 7)
 				BeginShopTask(ShopTask::Heal);
-			else if (!savingForIdentify && !townPotionsDone && CountHealingPotions(player) < PotionStockGoal && FindSupply(player, true, false) >= 0)
+			else if (!savingForIdentify && !townPotionsDone && UsesHealthPotions(player) && CountHealingPotions(player) < PotionStockGoal && FindSupply(player, true, false) >= 0)
 				BeginShopTask(ShopTask::Potions, PotionStockGoal);
 			else
 				townStop = TownStop::Witch;
@@ -92,6 +92,8 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 		case TownStop::Witch:
 			if (!townSellMiscDone && HasMiscJunk(player))
 				BeginShopTask(ShopTask::SellMisc);
+			else if (!savingForIdentify && !townManaDone && UsesManaPotions(player) && CountManaPotions(player) < ManaStockGoal)
+				BeginShopTask(ShopTask::Potions, 0, true);
 			else if (!savingForIdentify && !townPotionsDone && CountPortalScrolls(player) < PortalScrollsWanted && FindSupply(player, false, true) >= 0)
 				BeginShopTask(ShopTask::Potions, 0, true);
 			else
@@ -360,9 +362,10 @@ bool TownErrand(Player &player)
 		NoteOrder("elixir");
 		return true;
 	}
-	// A warrior never drinks mana: move any mana potion that came in with an old save from the
-	// belt to the pack, where the Adria sell visit can turn it into gold instead of carrying it.
-	if (player._pClass == HeroClass::Warrior) {
+	// The warrior and the rogue never drink mana: move any mana potion that came in with an old
+	// save from the belt to the pack, where the Adria sell visit can turn it into gold instead
+	// of carrying it.
+	if (!UsesManaPotions(player)) {
 		for (int beltSlot = 0; beltSlot < MaxBeltItems; beltSlot++) {
 			Item &beltItem = player.SpdList[beltSlot];
 			// Item::clear() resets only _itype/_iSeed, so a slot that held a flask keeps its

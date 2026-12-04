@@ -242,8 +242,10 @@ bool WearIfBetter(Player &player, int slot)
 	// so the gear pass neither wears it nor empties the slot it lies in.
 	if (candidate._iMagical == ITEM_QUALITY_UNIQUE)
 		return false;
-	if (candidate._itype == ItemType::Staff && player._pClass == HeroClass::Warrior)
-		return false;               // a warrior sells staves, he does not fight with them
+	// The warrior fights with steel and the archer with a bow: a staff is gold to both, so it
+	// never takes a hand away from the weapon.
+	if (candidate._itype == ItemType::Staff && SellsManaAndStaves(player))
+		return false;
 	if (candidate._itype == ItemType::Bow && player._pClass != HeroClass::Rogue)
 		return false;               // a bow in a warrior's hands is a wasted slot
 	const inv_body_loc loc = TargetSlotFor(player, candidate);
@@ -420,7 +422,9 @@ void StockBelt(Player &player)
 		const Item &item = player.InvList[i];
 		if (item.isEmpty() || !CanBePlacedOnBelt(player, item))
 			continue;
-		if (item._iMiscId != IMISC_HEAL && item._iMiscId != IMISC_FULLHEAL && item._iMiscId != IMISC_REJUV)
+		const bool manaFlask = UsesManaPotions(player) && (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA);
+		const bool healFlask = UsesHealthPotions(player) && (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL);
+		if (!healFlask && item._iMiscId != IMISC_REJUV && !manaFlask)
 			continue;
 		if (!AutoPlaceItemInBelt(player, item, true))
 			continue;
@@ -428,6 +432,106 @@ void StockBelt(Player &player)
 		usefulActions++;
 		TraceFmt("bot: moved a potion from the pack to the belt (%d on the belt)", CountBeltPotions(player));
 	}
+}
+
+/** @brief True when the hero can cast an attack spell, whatever his class line says. */
+bool KnowsAttackSpell(const Player &player)
+{
+	static constexpr SpellID kAttackSpells[] = {
+		SpellID::Firebolt, SpellID::Fireball, SpellID::ChargedBolt, SpellID::Lightning,
+		SpellID::FireWall, SpellID::Flash,
+	};
+	for (const SpellID spell : kAttackSpells) {
+		const uint64_t bit = GetSpellBitmask(spell);
+		if ((player._pMemSpells & bit) != 0 && player.GetSpellLevel(spell) > 0)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * @brief True when the hero drinks mana flasks: a caster, or a mage whose shield burns mana.
+ *
+ * The archer has no spell worth a flask: a mana potion is dead weight in her pack and on
+ * her belt, so it is neither picked up nor bought. A Sorcerer pays for Mana Shield out of
+ * the same pool, so a shield alone is reason enough to carry them.
+ */
+bool UsesManaPotions(const Player &player)
+{
+	if (KnowsAttackSpell(player))
+		return true;
+	// The shield alone does not make a flask useful: it only earns its mana when the hero
+	// fights with spells, and that case is the first line. A bow never spends mana.
+	return player._pClass == HeroClass::Sorcerer && player.GetSpellLevel(SpellID::ManaShield) > 0;
+}
+
+/**
+ * @brief True when the hero drinks healing flasks.
+ *
+ * A mage behind Mana Shield takes his damage out of mana, not life: healing flasks are dead
+ * weight for him and the cells they hold buy mana instead. Until the shield is learned the
+ * mage still needs them - the ban goes with the shield, not with the class. The shield is
+ * cast unconditionally in the dungeon (tick.cpp), so this promise always holds.
+ */
+bool UsesHealthPotions(const Player &player)
+{
+	if (player._pClass == HeroClass::Sorcerer && player.GetSpellLevel(SpellID::ManaShield) > 0)
+		return false;
+	return true;
+}
+
+/** @brief Mana and full-mana flasks in the pack and on the belt together. */
+int CountManaPotions(const Player &player)
+{
+	int count = 0;
+	for (int slot = 0; slot < player._pNumInv; slot++) {
+		const Item &item = player.InvList[slot];
+		if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
+			count++;
+	}
+	for (int slot = 0; slot < MaxBeltItems; slot++) {
+		const Item &item = player.SpdList[slot];
+		if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
+			count++;
+	}
+	return count;
+}
+
+/** @brief Drink a mana flask: the belt first, the pack as the fallback. */
+bool DrinkManaPotion(Player &player)
+{
+	auto tryDrink = [&player]() {
+		for (int slot = 0; slot < MaxBeltItems; slot++) {
+			Item &item = player.SpdList[slot];
+			if (item._iMiscId != IMISC_MANA && item._iMiscId != IMISC_FULLMANA)
+				continue;
+			if (!player.CanUseItem(item))
+				continue;
+			const int before = player._pMana;
+			UseItem(player, item._iMiscId, item._iSpell, slot + INVITEM_BELT_FIRST);
+			player.RemoveSpdBarItem(slot);
+			TraceFmt("bot: drank a mana flask, mana %d -> %d of %d", before, player._pMana, player._pMaxMana);
+			return true;
+		}
+		for (int slot = 0; slot < player._pNumInv; slot++) {
+			Item &item = player.InvList[slot];
+			if (item._iMiscId != IMISC_MANA && item._iMiscId != IMISC_FULLMANA)
+				continue;
+			if (!player.CanUseItem(item))
+				continue;
+			const int before = player._pMana;
+			UseItem(player, item._iMiscId, item._iSpell, slot + INVITEM_INV_FIRST);
+			player.RemoveInvItem(slot);
+			TraceFmt("bot: drank a mana flask from the pack, mana %d -> %d of %d", before, player._pMana, player._pMaxMana);
+			return true;
+		}
+		return false;
+	};
+	if (tryDrink())
+		return true;
+	// The belt is the quick shelf: a pack flask reaches it the same way a bought one does.
+	StockBelt(player);
+	return tryDrink();
 }
 
 /** @brief Wear every pack item that beats what is on the hero, one swap per pass. */

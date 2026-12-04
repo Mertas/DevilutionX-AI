@@ -215,6 +215,36 @@ bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, 
 bool IsMissileBlockedByTile(Point position);
 
 /**
+ * @brief Where a missile of @p type fired from @p start towards @p dst would go, tick by tick.
+ *
+ * The flight is replayed with the engine's own stepping (MoveMissile()): the same velocity, the
+ * same rounding of the travelled pixels back into a tile, the same in-between tiles when a single
+ * tick skips one, and the same tile test that kills a missile. None of that is visible from the
+ * line between the two tiles: an arrow clips tiles in pixel space, and a pillar that stands a hair
+ * off that line still stops it.
+ *
+ * @see MissileTrace
+ */
+struct MissileTrace {
+	bool blocked = false; ///< @brief The flight died on a tile before it stood on the watched tile.
+	bool reached = false; ///< @brief The flight stood on the watched tile at some point.
+	Point stop {}; ///< @brief The tile it died on, or the last tile it stood on.
+	int ticks = 0; ///< @brief Ticks of flight when that happened.
+};
+
+/**
+ * @brief Traces a missile of @p type on its way from @p start towards @p dst.
+ * @param start Tile the missile is fired from.
+ * @param dst Tile the missile is aimed at.
+ * @param type Missile to trace.
+ * @param velocityInPixels Speed of the missile, as passed to UpdateMissileVelocity().
+ * @param watch Tile the caller cares about, usually the target's.
+ * @return The flight's verdict. `ticks` counts the ticks it spends in the air before it stands on
+ * @p watch or dies on something else.
+ */
+MissileTrace TraceMissileTiles(Point start, Point dst, MissileID type, int velocityInPixels, Point watch);
+
+/**
  * @brief Sets the missile sprite to the given sheet frame
  * @param missile this object
  * @param dir Sprite frame, typically representing a direction but there are some exceptions (arrows being 1 indexed, directionless spells)

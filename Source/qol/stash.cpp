@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -32,6 +33,18 @@
 #include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
+
+/** @brief Dev-only trace line, appended to DEVX_STASH_TRACE when the variable is set. */
+void DevxStashTrace(const char *message)
+{
+	const char *path = std::getenv("DEVX_STASH_TRACE");
+	if (path == nullptr)
+		return;
+	if (FILE *traceFile = std::fopen(path, "a")) {
+		std::fprintf(traceFile, "stashclick: %s\n", message);
+		std::fclose(traceFile);
+	}
+}
 
 namespace devilution {
 
@@ -145,6 +158,8 @@ void CheckStashPaste(Point cursorPosition)
 
 	Point firstSlot = *targetSlot;
 
+	DevxStashTrace(StrCat("paste target ", firstSlot.x, ",", firstSlot.y, " hold uid ", static_cast<int>(player.HoldItem._iUid), " name ", player.HoldItem._iIName, " size ", itemSize.width, "x", itemSize.height, " size ", static_cast<int>(Stash.stashList.size()), " page ", Stash.GetPage()).c_str());
+
 	// Check that no more than 1 item is replaced by the move
 	StashStruct::StashCell stashIndex = StashStruct::EmptyCell;
 	for (Point point : PointsInRectangle(Rectangle { firstSlot, itemSize })) {
@@ -155,6 +170,7 @@ void CheckStashPaste(Point cursorPosition)
 			stashIndex = iv; // Found first item
 			continue;
 		}
+		DevxStashTrace(StrCat("paste blocked second item at ", point.x, ",", point.y, " iv ", static_cast<int>(iv)).c_str());
 		return; // Found a second item
 	}
 
@@ -183,6 +199,8 @@ void CheckStashPaste(Point cursorPosition)
 	AddItemToStashGrid(Stash.GetPage(), firstSlot, stashIndex, itemSize);
 
 	Stash.dirty = true;
+
+	DevxStashTrace(StrCat("paste done index ", static_cast<int>(stashIndex), " size ", static_cast<int>(Stash.stashList.size()), " hold now uid ", static_cast<int>(player.HoldItem._iUid), " name ", player.HoldItem._iIName).c_str());
 
 	NewCursor(player.HoldItem);
 }
@@ -219,8 +237,10 @@ void CheckStashCut(Point cursorPosition, bool automaticMove)
 	bool automaticallyEquipped = false;
 
 	StashStruct::StashCell iv = Stash.GetItemIdAtPosition(slot);
+	DevxStashTrace(StrCat("cut slot ", slot.x, ",", slot.y, " iv ", static_cast<int>(iv), " page ", Stash.GetPage(), " size ", static_cast<int>(Stash.stashList.size())).c_str());
 	if (iv != StashStruct::EmptyCell) {
 		holdItem = Stash.stashList[iv];
+		DevxStashTrace(StrCat("cut took uid ", static_cast<int>(holdItem._iUid), " name ", holdItem._iIName, " curs ", static_cast<int>(holdItem._iCurs), " type ", static_cast<int>(holdItem._itype), " at ", holdItem.position.x, ",", holdItem.position.y).c_str());
 		if (automaticMove) {
 			if (CanBePlacedOnBelt(player, holdItem)) {
 				automaticallyMoved = AutoPlaceItemInBelt(player, holdItem, true, true);
@@ -257,6 +277,8 @@ void CheckStashCut(Point cursorPosition, bool automaticMove)
 			NewCursor(holdItem);
 		}
 	}
+
+	DevxStashTrace(StrCat("cut end hold ", holdItem.isEmpty() ? 0 : 1, " size ", static_cast<int>(Stash.stashList.size()), " pcurs ", static_cast<int>(pcurs), " curs ", static_cast<int>(holdItem._iCurs)).c_str());
 }
 
 void WithdrawGold(Player &player, int amount)
@@ -413,6 +435,8 @@ void DrawStash(const Surface &out)
 
 void CheckStashItem(Point mousePosition, bool isShiftHeld, bool isCtrlHeld)
 {
+	DevxStashTrace(StrCat("item click at ", mousePosition.x, ",", mousePosition.y, " hold ", MyPlayer->HoldItem.isEmpty() ? 0 : 1, " shift ", isShiftHeld ? 1 : 0, " ctrl ", isCtrlHeld ? 1 : 0, " pcursstashitem ", static_cast<int>(pcursstashitem), " size ", static_cast<int>(Stash.stashList.size()), " page ", Stash.GetPage()).c_str());
+
 	if (!MyPlayer->HoldItem.isEmpty()) {
 		CheckStashPaste(mousePosition);
 	} else if (isCtrlHeld) {
@@ -525,10 +549,12 @@ bool UseStashItem(uint16_t c)
 void StashStruct::RemoveStashItem(StashStruct::StashCell iv)
 {
 	// Iterate through stashGrid and remove every reference to item
+	int clearedCells = 0;
 	for (auto &row : Stash.GetCurrentGrid()) {
 		for (StashStruct::StashCell &itemId : row) {
 			if (itemId - 1 == iv) {
 				itemId = 0;
+				++clearedCells;
 			}
 		}
 	}
@@ -554,6 +580,8 @@ void StashStruct::RemoveStashItem(StashStruct::StashCell iv)
 	}
 	stashList.pop_back();
 	Stash.dirty = true;
+
+	DevxStashTrace(StrCat("remove iv ", static_cast<int>(iv), " cleared cells ", clearedCells, " page ", GetPage(), " size now ", static_cast<int>(stashList.size())).c_str());
 }
 
 void StashStruct::SetPage(unsigned newPage)
@@ -753,14 +781,14 @@ bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem)
 
 namespace {
 
-/** @brief Whether the stash already holds the given unique item. */
-bool StashHoldsUnique(_unique_items uid)
+/** @brief Finds the stash entry that claims the given unique item, healthy or not. */
+Item *FindStashedUnique(_unique_items uid)
 {
-	for (const Item &item : Stash.stashList) {
+	for (Item &item : Stash.stashList) {
 		if (item._iMagical == ITEM_QUALITY_UNIQUE && item._iUid == uid)
-			return true;
+			return &item;
 	}
-	return false;
+	return nullptr;
 }
 
 /** @brief Base item type of a unique item, picked the same way SpawnUnique() does. */
@@ -782,27 +810,54 @@ int FillStashWithUniques(Player &player, unsigned firstPage)
 	Stash.SetPage(std::min(firstPage, LastStashPage));
 	DevxFillTrace("page set");
 
+	// Uniques stashed by an earlier run may still be unidentified; the player asked
+	// for identified ones, so give the whole stash its names back.
+	int identified = 0;
+	for (Item &item : Stash.stashList) {
+		if (item._iMagical == ITEM_QUALITY_UNIQUE && !item._iIdentified) {
+			item._iIdentified = true;
+			++identified;
+		}
+	}
+
 	int placed = 0;
+	int repaired = 0;
 	const int iconCount = GetItemIconCount();
-	DevxFillTrace(StrCat("icons ", iconCount).c_str());
+	DevxFillTrace(StrCat("icons ", iconCount, " uniques ", static_cast<int>(UniqueItems.size())).c_str());
 	for (size_t uid = 0; uid < UniqueItems.size(); ++uid) {
 		const auto uniqueId = static_cast<_unique_items>(uid);
-		if (StashHoldsUnique(uniqueId))
+		Item *stashed = FindStashedUnique(uniqueId);
+		if (stashed != nullptr && !stashed->isEmpty())
 			continue;
 		const std::optional<_item_indexes> baseIndex = BaseItemForUnique(uniqueId);
-		if (!baseIndex.has_value())
+		if (!baseIndex.has_value()) {
+			DevxFillTrace(StrCat("no base uid ", uid, " ", UniqueItems[uniqueId].UIName).c_str());
 			continue;
-		DevxFillTrace(StrCat("item ", uid, " base ", static_cast<int>(*baseIndex)).c_str());
+		}
+		DevxFillTrace(StrCat("item ", uid, " base ", static_cast<int>(*baseIndex), " ", UniqueItems[uniqueId].UIName).c_str());
 
 		Item item {};
 		GetItemAttrs(item, *baseIndex, 16);
 		SetupUniqueItem(player, item, uniqueId);
 		SetupItem(item);
+		item._iIdentified = true; // the fill is for the player: every unique must show its name
 		DevxFillTrace(StrCat("item set up curs ", static_cast<int>(item._iCurs), " itype ", static_cast<int>(item._itype), " misc ", static_cast<int>(item._iMiscId)).c_str());
 
 		if (static_cast<int>(item._iCurs) < 0 || static_cast<int>(item._iCurs) >= iconCount) {
 			// No sprite for this icon in the loaded data files, sizing it would read past the sprite list.
-			DevxFillTrace(StrCat("skip uid ", uid, " icon ", static_cast<int>(item._iCurs), " of ", iconCount).c_str());
+			DevxFillTrace(StrCat("skip uid ", uid, " icon ", static_cast<int>(item._iCurs), " of ", iconCount, " ", UniqueItems[uniqueId].UIName).c_str());
+			continue;
+		}
+
+		if (stashed != nullptr) {
+			// A husk left by an older save: rebuild it where it lies so the grid cells that
+			// point at this entry stay valid.
+			const auto anchor = stashed->position;
+			*stashed = item;
+			stashed->position = anchor;
+			Stash.dirty = true;
+			DevxFillTrace(StrCat("repair uid ", uid, " ", UniqueItems[uniqueId].UIName).c_str());
+			++repaired;
 			continue;
 		}
 
@@ -812,14 +867,97 @@ int FillStashWithUniques(Player &player, unsigned firstPage)
 
 		++placed;
 	}
-	DevxFillTrace(StrCat("loop done, placed ", placed).c_str());
+	DevxFillTrace(StrCat("loop done, placed ", placed, " repaired ", repaired).c_str());
 
-	if (placed > 0) {
+	int uniquesInStash = 0;
+	int unmarked = 0;
+	for (const Item &stashed : Stash.stashList) {
+		if (stashed._iMagical != ITEM_QUALITY_UNIQUE)
+			continue;
+		++uniquesInStash;
+		if (!stashed._iIdentified)
+			++unmarked;
+	}
+	DevxFillTrace(StrCat("stash now: ", uniquesInStash, " uniques, ", unmarked, " unidentified").c_str());
+
+	if (placed > 0 || identified > 0 || repaired > 0) {
 		sfile_write_stash();
-		Log(StrCat("stash: placed ", placed, " unique items from page ", Stash.GetPage() + 1));
+		Log(StrCat("stash: placed ", placed, " unique items from page ", Stash.GetPage() + 1, ", identified ", identified, " older ones, repaired ", repaired));
 	}
 
 	return placed;
+}
+
+int RerollStashUniques(Player &player)
+{
+	const char *rerollMode = std::getenv("DEVX_STASH_REROLL");
+	const bool ringsOnly = rerollMode != nullptr && std::strcmp(rerollMode, "ring") == 0;
+	int rerolled = 0;
+	int skipped = 0;
+	for (Item &stashed : Stash.stashList) {
+		if (stashed._iMagical != ITEM_QUALITY_UNIQUE)
+			continue;
+		if (ringsOnly && stashed._itype != ItemType::Ring)
+			continue;
+		if (stashed._iUid < 0 || static_cast<size_t>(stashed._iUid) >= UniqueItems.size()) {
+			DevxFillTrace(StrCat("reroll: skip uid ", stashed._iUid, " ", stashed._iIName).c_str());
+			++skipped;
+			continue;
+		}
+		const auto uid = static_cast<_unique_items>(stashed._iUid);
+		const std::optional<_item_indexes> baseIndex = BaseItemForUnique(uid);
+		if (!baseIndex.has_value()) {
+			DevxFillTrace(StrCat("reroll: no base uid ", stashed._iUid, " ", stashed._iIName).c_str());
+			++skipped;
+			continue;
+		}
+
+		const int oldMinDam = stashed._iMinDam;
+		const int oldMaxDam = stashed._iMaxDam;
+		const int oldAC = stashed._iAC;
+
+		Item item {};
+		GetItemAttrs(item, *baseIndex, UniqueItems[uid].UIMinLvl);
+		SetupUniqueItem(player, item, uid);
+		SetupItem(item);
+		item._iIdentified = stashed._iIdentified;
+
+		const Point anchor = stashed.position;
+		stashed = item;
+		stashed.position = anchor;
+		Stash.dirty = true;
+		++rerolled;
+
+		DevxFillTrace(StrCat("reroll: uid ", stashed._iUid, " ", stashed._iIName, " dam ", oldMinDam, "-", oldMaxDam, " -> ", stashed._iMinDam, "-", stashed._iMaxDam, " ac ", oldAC, " -> ", stashed._iAC, " tohit ", stashed._iPLToHit, " dam% ", stashed._iPLDam).c_str());
+	}
+
+	int uniquesInStash = 0;
+	for (const Item &stashed : Stash.stashList) {
+		if (stashed._iMagical == ITEM_QUALITY_UNIQUE)
+			++uniquesInStash;
+	}
+
+	DevxFillTrace(StrCat("reroll done: rerolled ", rerolled, " skipped ", skipped, ", stash has ", uniquesInStash, " uniques").c_str());
+
+	if (rerolled > 0) {
+		sfile_write_stash();
+		Log(StrCat("stash: rerolled ", rerolled, " unique items, skipped ", skipped, ", stash has ", uniquesInStash, " uniques"));
+	}
+
+	return rerolled;
+}
+
+int DevxRerollStashFromEnv()
+{
+	if (std::getenv("DEVX_STASH_REROLL") == nullptr || MyPlayer == nullptr)
+		return 0;
+
+	static bool alreadyRerolled = false;
+	if (alreadyRerolled)
+		return 0;
+	alreadyRerolled = true;
+
+	return RerollStashUniques(*MyPlayer);
 }
 
 int DevxFillStashFromEnv()

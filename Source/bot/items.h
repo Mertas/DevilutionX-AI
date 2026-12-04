@@ -13,6 +13,18 @@ namespace devilution::bot {
 
 bool BeltHasRoom(const Player &player);;
 bool DrinkHealPotion(Player &player);
+/** Drink a mana flask when the hero casts spells and the pool is low. */
+bool DrinkManaPotion(Player &player);
+/** Mana and full-mana flasks in the pack and on the belt together. */
+int CountManaPotions(const Player &player);
+/** True when the hero knows an attack spell, whatever his class line says. */
+bool KnowsAttackSpell(const Player &player);
+
+/** @brief True when the hero drinks mana flasks (a caster, or a shield that burns mana). */
+bool UsesManaPotions(const Player &player);
+
+/** @brief True when the hero drinks healing flasks (everyone but a shielded mage). */
+bool UsesHealthPotions(const Player &player);
 /** True when @p item is one of the four bottles that raise an attribute. */
 bool IsStatElixir(const Item &item);
 /** True when drinking @p item would still raise an attribute below the engine cap. */

@@ -717,8 +717,8 @@ void DrawDungeon(const Surface &out, Point tilePosition, Point targetBufferPosit
 		DrawMissile(out, tilePosition, targetBufferPosition, true, lightTableIndex);
 	}
 
-	if (lightTableIndex < LightsMax && bDead != 0) {
-		const Corpse &corpse = Corpses[(bDead & 0x1F) - 1];
+	if (const int corpseIndex = (bDead & 0x1F) - 1; lightTableIndex < LightsMax && bDead != 0 && corpseIndex >= 0 && Corpses[corpseIndex].sprites.has_value()) {
+		const Corpse &corpse = Corpses[corpseIndex];
 		const Point position { targetBufferPosition.x - CalculateSpriteTileCenterX(corpse.width), targetBufferPosition.y };
 		const ClxSprite sprite = corpse.spritesForDirection(static_cast<Direction>((bDead >> 5) & 7))[corpse.frame];
 		if (corpse.translationPaletteIndex != 0) {

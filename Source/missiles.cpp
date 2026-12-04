@@ -29,6 +29,7 @@
 #include "levels/trigs.h"
 #include "lighting.h"
 #include "monster.h"
+#include "multi.h"
 #include "options.h"
 #include "spells.h"
 #include "utils/is_of.hpp"
@@ -773,7 +774,71 @@ void SpawnLightning(Missile &missile, int dam)
 	}
 }
 
+/// A missile lives 256 ticks, and nothing this side of a boss fight is worth a third of that.
+constexpr int MaxTracedFlightTicks = 96;
+
+/**
+ * @brief Replays a missile's flight with the engine's own movement code.
+ * @see TraceMissileTiles()
+ */
+MissileTrace TraceMissileTilesImpl(Point start, Point dst, MissileID type, int velocityInPixels, Point watch)
+{
+	Missile missile {};
+	missile._mitype = type;
+	// UpdateMissilePos() drags the missile's light along as it moves; a trace owns no light, and
+	// NO_LIGHT is what ChangeLightOffset() reads as "there is nothing to move".
+	missile._mlid = NO_LIGHT;
+	missile.position.start = start;
+	missile.position.tile = start;
+	missile.position.traveled = {};
+	missile.position.velocity = {};
+	UpdateMissileVelocity(missile, dst, velocityInPixels);
+
+	MissileTrace trace {};
+	trace.stop = start;
+	trace.reached = start == watch;
+	if (missile.position.velocity == Displacement {}) {
+		return trace;
+	}
+
+	for (int ticks = 1; ticks <= MaxTracedFlightTicks; ticks++) {
+		bool blocked = false;
+		MoveMissile(
+		    missile,
+		    [&](Point tile) {
+			    // CheckMissileCol() runs before the tile test, so a missile that stands on its mark
+			    // has already had its chance at whatever body is there, pillar or not.
+			    if (tile == watch) {
+				    trace.reached = true;
+				    return true;
+			    }
+			    if (!IsMissileBlockedByTile(tile)) {
+				    return true;
+			    }
+			    blocked = true;
+			    return false;
+		    },
+		    false);
+		trace.ticks = ticks;
+		trace.stop = missile.position.tile;
+		if (blocked) {
+			trace.blocked = true;
+			break;
+		}
+		if (trace.reached) {
+			break;
+		}
+	}
+
+	return trace;
+}
+
 } // namespace
+
+MissileTrace TraceMissileTiles(Point start, Point dst, MissileID type, int velocityInPixels, Point watch)
+{
+	return TraceMissileTilesImpl(start, dst, type, velocityInPixels, watch);
+}
 
 #ifdef BUILD_TESTING
 void TestRotateBlockedMissile(Missile &missile)
@@ -3322,6 +3387,7 @@ void ProcessTownPortal(Missile &missile)
 		if (player.plractive && player.isOnActiveLevel() && !player._pLvlChanging && player._pmode == PM_STAND && player.position.tile == missile.position.tile) {
 			ClrPlrPath(player);
 			if (&player == MyPlayer) {
+				// Arena: the portal is the way back to town (potions, selling loot).
 				NetSendCmdParam1(true, CMD_WARP, missile._misource);
 				player._pmode = PM_NEWLVL;
 			}

@@ -88,8 +88,14 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 		return;
 	}
 
-	if (pSFX->pSnd == nullptr)
+	if (pSFX->pSnd == nullptr) {
+		// Hellfire-only effects reference files that don't exist in the Diablo MPQ, and the
+		// loader aborts the game when a sound file can't be opened. Never lazy-load them in
+		// Diablo mode (PrivSoundInit skips them for the same reason).
+		if (!gbIsHellfire && (pSFX->bFlags & sfx_HELLFIRE) != 0)
+			return;
 		pSFX->pSnd = sound_file_load(pSFX->pszName.c_str());
+	}
 
 	if (pSFX->pSnd != nullptr && pSFX->pSnd->DSB.IsLoaded())
 		snd_play_snd(pSFX->pSnd.get(), lVolume, lPan);

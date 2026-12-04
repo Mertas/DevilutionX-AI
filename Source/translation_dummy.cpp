@@ -593,6 +593,7 @@ const char *UNIQUE_ITEM_106_NAME = N_("Bone Chain Armor");
 const char *UNIQUE_ITEM_107_NAME = N_("Demon Plate Armor");
 const char *UNIQUE_ITEM_108_NAME = N_("Acolyte's Amulet");
 const char *UNIQUE_ITEM_109_NAME = N_("Gladiator's Ring");
+const char *UNIQUE_ITEM_110_NAME = N_("Gravewind");
 const char *ITEM_PREFIX_0_NAME = N_("Tin");
 const char *ITEM_PREFIX_1_NAME = N_("Brass");
 const char *ITEM_PREFIX_2_NAME = N_("Bronze");

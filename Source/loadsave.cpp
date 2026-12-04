@@ -17,6 +17,7 @@
 #include <fmt/core.h>
 
 #include "automap.h"
+#include "bot/trace.h"
 #include "codec.h"
 #include "control.h"
 #include "cursor.h"
@@ -26,12 +27,14 @@
 #include "engine/random.hpp"
 #include "game_mode.hpp"
 #include "inv.h"
+#include "itemdat.h"
 #include "levels/dun_tile.hpp"
 #include "lighting.h"
 #include "menu.h"
 #include "missiles.h"
 #include "monster.h"
 #include "mpq/mpq_common.hpp"
+#include "multi.h"
 #include "pfile.h"
 #include "playerdat.hpp"
 #include "qol/stash.h"
@@ -976,6 +979,17 @@ bool LevelFileExists(SaveWriter &archive)
 
 	GetPermLevelNames(szName);
 	return archive.HasFile(szName);
+}
+
+bool LevelFileExistsOnDisk()
+{
+	char szName[MaxMpqPathSize];
+
+	std::optional<SaveReader> archive = OpenSaveArchive(gSaveNumber);
+	GetTempLevelNames(szName);
+	if (!archive || !archive->HasFile(szName))
+		GetPermLevelNames(szName);
+	return archive && archive->HasFile(szName);
 }
 
 void LoadMatchingItems(LoadHelper &file, const Player &player, const int n, Item *pItem)
@@ -2064,7 +2078,14 @@ tl::expected<void, std::string> ConvertLevels(SaveWriter &saveWriter)
 
 void RemoveInvalidItem(Item &item)
 {
-	bool isInvalid = !IsItemAvailable(item.IDidx) || !IsUniqueAvailable(item._iUid);
+	// DevX: the stash fill stores every unique from the loaded table, Hellfire ones
+	// included, even when the game is not in Hellfire mode. IsUniqueAvailable() only
+	// knows the original 90 (uid <= 89), so saving and reloading those items cleared
+	// them: the husk kept its name and icon but lost its type and seed, which left the
+	// stash with no tooltip, no hover highlight and a click that dropped it from the list.
+	const bool uniqueKnown = IsUniqueAvailable(item._iUid)
+	    || (static_cast<int>(item._iUid) >= 0 && static_cast<size_t>(item._iUid) < UniqueItems.size());
+	bool isInvalid = !IsItemAvailable(item.IDidx) || !uniqueKnown;
 
 	if (!gbIsHellfire) {
 		isInvalid = isInvalid || (item._itype == ItemType::Staff && GetSpellStaffLevel(item._iSpell) == -1);
@@ -2343,6 +2364,7 @@ void RemoveEmptyInventory(Player &player)
 
 tl::expected<void, std::string> LoadGame(bool firstflag)
 {
+	bot::TraceFmt("dbg: LoadGame start");
 	FreeGameMem();
 
 	LoadHelper file(OpenSaveArchive(gSaveNumber), "game");
@@ -2396,6 +2418,7 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 	Player &myPlayer = *MyPlayer;
 
 	LoadPlayer(file, myPlayer);
+	bot::TraceFmt("dbg: LoadGame player ok");
 
 	if (sgGameInitInfo.nDifficulty < DIFF_NORMAL || sgGameInitInfo.nDifficulty > DIFF_HELL)
 		sgGameInitInfo.nDifficulty = DIFF_NORMAL;
@@ -2404,6 +2427,7 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 		LoadQuest(&file, i);
 	for (int i = 0; i < MAXPORTAL; i++)
 		LoadPortal(&file, i);
+	bot::TraceFmt("dbg: LoadGame quests ok");
 
 	if (gbIsHellfireSaveGame != gbIsHellfire) {
 		RETURN_IF_ERROR(pfile_convert_levels());
@@ -2465,6 +2489,8 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 		}
 	}
 
+	if (gbArenaMode)
+		bot::TraceFmt("dbg: save parse: items");
 	LoadDroppedItems(file, savedItemCount);
 
 	LoadAdditionalMissiles();
@@ -2531,6 +2557,8 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 	AutomapZoomReset();
 	ResyncQuests();
 
+	if (gbArenaMode)
+		bot::TraceFmt("dbg: save parse: vision");
 	if (leveltype != DTYPE_TOWN) {
 		RedoPlayerVision();
 		ProcessVisionList();
@@ -2548,6 +2576,20 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 	SetUpMissileAnimationData();
 	RedoMissileFlags();
 	gbProcessPlayers = IsDiabloAlive(!firstflag);
+
+	if (gbArenaMode) {
+		// The save restore above re-applied its own monsters and dMonster markers on top
+		// of the hall, so build the arena floor again once the save has been fully read.
+		setlevel = false;
+		bot::TraceFmt("arena: rebuilding hall after save restore");
+		RETURN_IF_ERROR(LoadGameLevel(firstflag, ENTRY_LOAD));
+		// InitPlayerGFX() inside that call resets the hero's AnimInfo.sprites; with ENTRY_LOAD
+		// nothing re-creates the stand animation afterwards, and the first autosave would
+		// dereference a null sprite list in SavePlayer (getSpriteWidth).
+		SetPlrAnims(myPlayer);
+		SyncPlrAnim(myPlayer);
+		bot::TraceFmt("arena: hall rebuilt after save restore (active=%d)", static_cast<int>(ActiveMonsterCount));
+	}
 
 	if (gbIsHellfireSaveGame != gbIsHellfire) {
 		SaveGame();
@@ -2792,6 +2834,11 @@ void SaveGameData(SaveWriter &saveWriter)
 
 	SaveAdditionalMissiles(saveWriter);
 	SaveLevelSeeds(saveWriter);
+}
+
+bool TempLevelFileExists()
+{
+	return LevelFileExistsOnDisk();
 }
 
 void SaveGame()

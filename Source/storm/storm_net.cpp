@@ -14,6 +14,7 @@
 #endif
 
 #include "dvlnet/abstract_net.h"
+#include "bot/move.h"
 #include "engine/demomode.h"
 #include "headless_mode.hpp"
 #include "menu.h"
@@ -149,9 +150,21 @@ bool SNetInitializeProvider(uint32_t provider, struct GameData *gameData,
 	dvlnet_inst = net::abstract_net::MakeNet(provider);
 	NetTrace2("MakeNet done");
 	if (skipMenu || (HeadlessMode && !demo::IsRunning())) {
+		// Normal-mode bot: the hero slot was already picked in diablo.cpp (DEVX_BOT_HERO or
+		// LastSinglePlayerHero), so keep it and let InitSingle load that character. The default
+		// hero below used to kick in here and replaced her with a level-1 Warrior in slot 0.
+		if (bot::NormalMode() && OpenSaveArchive(gSaveNumber).has_value()) {
+			NetTrace2("save_create skipped: continuing the saved hero");
+			return true;
+		}
+
 		devilution::_uidefaultstats defaults;
 		devilution::_uiheroinfo heroInfo;
-		HeroClass heroClass = HeroClass::Warrior;
+		// The unattended run is a spellcaster training run: a level-1 Warrior has no mana
+		// worth training and every spell branch of the bot stays dead code. A hero created
+		// by hand in the menu never reaches this branch and keeps the player's choice.
+		const bool botRun = std::getenv("DEVX_BOT") != nullptr || std::getenv("DEVX_BOT_TRACE") != nullptr;
+		HeroClass heroClass = botRun ? HeroClass::Sorcerer : HeroClass::Warrior;
 
 		pfile_ui_set_class_stats(heroClass, &defaults);
 

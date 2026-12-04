@@ -408,7 +408,15 @@ void UpdateStuckWatchdogs(Player *player, Point self)
 				// Only start the stair errand once: re-stamping stairIssuedTick on every
 				// breakout restarted StairHardLimit, so the "stairs unreachable, forcing the
 				// level change" fallback could never expire and the hero paced for ever.
-				if (!wantDescend) {
+				// Arena: the way down is the cleared hall, never a staircase. A stair order
+				// set here shut the floor-wide hunt off (errandPending -> reach 1) while the
+				// last twelve monsters still stood in the far corner: the hero paced tiles
+				// it had already covered, the hall could never be cleared, and the order
+				// itself could never be carried out - Descend() refuses the arena stairs,
+				// since a hall has none until the last corpse. Break out, hunt instead.
+				if (gbArenaMode) {
+					TraceFmt("arena: no progress three times with %d monster(s) left, hunting the hall instead of the stairs", LiveLevelMonsterCount());
+				} else if (!wantDescend) {
 					Trace("bot: no progress three times in a row, leaving this area for the stairs");
 					wantDescend = true;
 					wantTown = false;
@@ -763,6 +771,66 @@ void UpdateHeroUpkeep(Player *player, Point self)
 			std::strncat(body, one, sizeof(body) - std::strlen(body) - 1);
 		}
 		TraceFmt("bot: body%s%s", body, IsUnarmed(*player) ? " | UNARMED" : "");
+	}
+}
+
+
+/** @brief Arrows in a row that never touched one monster before it is written off. */
+namespace {
+constexpr int WideShotLimit = 3;
+int airShotTarget = -1;
+int airShotCount = 0;
+} // namespace
+
+void UpdateShotVerdict()
+{
+	if (shootTarget < 0)
+		return;
+	const int id = shootTarget;
+	const Monster &shot = Monsters[id];
+	if (shot.isInvalid || (shot.hitPoints >> 6) <= 0) {
+		// It died to something else: no verdict on the arrow.
+		shootTarget = -1;
+		return;
+	}
+	if (shot.hitPoints < shotHitsBefore) {
+		// The arrow found it. Until now a hit was silent - it just cleared the sample - so the
+		// trace could prove every miss and none of the hits, and a run with 68 arrows and no
+		// lines looked identical to a run with 68 arrows that all flew true.
+		TraceFmt("bot: arrow hit monster %d for %d hp (%d left), %d missed in a row before it",
+		    id, (shotHitsBefore - shot.hitPoints) >> 6, shot.hitPoints >> 6, airShotCount);
+		airShotTarget = -1;
+		airShotCount = 0;
+		shootTarget = -1;
+		return;
+	}
+	if (shot.hitPoints > shotHitsBefore) {
+		shootTarget = -1; // it healed, the sample is spoiled
+		return;
+	}
+	// Wait until the arrow has had time to arrive: flight ticks plus the draw that loosed it.
+	if (ticks - shotAtTick < shotFlightTicks + 20)
+		return;
+	shootTarget = -1;
+	if (airShotTarget == id) {
+		airShotCount++;
+	} else {
+		airShotTarget = id;
+		airShotCount = 1;
+	}
+	TraceFmt("bot: arrow at monster %d (%d,%d) never landed, %d in a row", id, shot.position.tile.x,
+	    shot.position.tile.y, airShotCount);
+	if (airShotCount >= WideShotLimit) {
+		// Three clean-looking shots that touch nothing mean the line is not as clean as the
+		// geometry says - a railing, a grille, a monster inside a wall. Railing it here is what
+		// stops the archer emptying the quiver into the fence for the rest of the floor.
+		TraceArrowLine(shotFrom, shotAimTile);
+		TraceFmt("bot: %d arrows never touched monster %d at (%d,%d), written off for a while",
+		    airShotCount, id, shot.position.tile.x, shot.position.tile.y);
+		MarkUnhittable(id, ticks + 6000);
+		IgnoreMonster(id, ticks + 6000);
+		airShotCount = 0;
+		airShotTarget = -1;
 	}
 }
 

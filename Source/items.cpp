@@ -2441,7 +2441,7 @@ void InitItemGFX()
 	}
 }
 
-void InitItems()
+void ResetItemState()
 {
 	ActiveItemCount = 0;
 	memset(dItem, 0, sizeof(dItem));
@@ -2458,6 +2458,11 @@ void InitItems()
 	for (uint8_t i = 0; i < MAXITEMS; i++) {
 		ActiveItems[i] = i;
 	}
+}
+
+void InitItems()
+{
+	ResetItemState();
 
 	if (!setlevel) {
 		DiscardRandomValues(1);
@@ -3303,7 +3308,8 @@ void SetupAllItems(const Player &player, Item &item, _item_indexes idx, uint32_t
 			ItemRndDur(item);
 	} else {
 		if (item._iLoc != ILOC_UNEQUIPABLE) {
-			if (iseed > 109 || AllItemsList[static_cast<size_t>(idx)].iItemId != UniqueItems[iseed].UIItemId) {
+			if (iseed < 0 || static_cast<size_t>(iseed) >= UniqueItems.size()
+			    || AllItemsList[static_cast<size_t>(idx)].iItemId != UniqueItems[iseed].UIItemId) {
 				item.clear();
 				return;
 			}

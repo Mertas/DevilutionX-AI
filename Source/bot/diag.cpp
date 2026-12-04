@@ -105,7 +105,7 @@ void DumpAutomap(const Player &player)
 	}
 
 	if (FILE *file = std::fopen(path, "w")) {
-		std::fprintf(file, "level %d player (%d,%d) cov %d\n", currlevel, player.position.tile.x, player.position.tile.y, VisitedTiles());
+		std::fprintf(file, "level %d player (%d,%d) view (%d,%d) cov %d\n", currlevel, player.position.tile.x, player.position.tile.y, ViewPosition.x, ViewPosition.y, VisitedTiles());
 		for (int my = 0; my < DMAXY; my++)
 			std::fprintf(file, "%s\n", grid[my].data());
 		std::fprintf(file, "legend: @ player M monster C container B breakable D closed door S stairs down U stairs up $ item # wall . explored ' ' unseen\n");
@@ -129,6 +129,17 @@ void TraceHeartbeat(const Player &player)
 	    player._pHitPoints, stepsTaken, stepsRefused, attacksMade, descents,
 	    levelTicks, quietTicks, VisitedTiles(), FloorPhaseName(floorPhase), lastOrderWhy);
 	Trace(line);
+	{
+		const Item &lh = player.InvBody[INVLOC_HAND_LEFT];
+		const Item &rh = player.InvBody[INVLOC_HAND_RIGHT];
+		char gear[256];
+		std::snprintf(gear, sizeof(gear),
+		    "bot: dmg=%d-%d cls=%d L[type=%d dmg=%d-%d pl=%d flag=%d] R[type=%d dmg=%d-%d pl=%d flag=%d]",
+		    player._pIMinDam, player._pIMaxDam, static_cast<int>(player._pClass),
+		    static_cast<int>(lh._itype), lh._iMinDam, lh._iMaxDam, lh._iPLDam, lh._iStatFlag ? 1 : 0,
+		    static_cast<int>(rh._itype), rh._iMinDam, rh._iMaxDam, rh._iPLDam, rh._iStatFlag ? 1 : 0);
+		Trace(gear);
+	}
 }
 
 /**
@@ -226,10 +237,19 @@ void TracePerception(const Player &player)
 			nearestWork = object.position;
 		}
 	}
+	// Loose piles are what lies on the FLOOR. Items[] also holds the hero's pack, belt and worn
+	// gear, so the old count read 93 "loose" on a floor with a dozen piles and sent runs looking
+	// for a hoard that was in her own backpack. Only what the map grid points at counts.
 	int loose = 0;
 	for (int i = 0; i < MAXITEMS; i++) {
-		if (!Items[i].isEmpty())
-			loose++;
+		const Item &item = Items[i];
+		if (item.isEmpty())
+			continue;
+		if (item.position.x < 0 || item.position.x >= MAXDUNX || item.position.y < 0 || item.position.y >= MAXDUNY)
+			continue;
+		if (dItem[item.position.x][item.position.y] != i + 1)
+			continue;
+		loose++;
 	}
 	static const int upMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 	static const int downMessages[] = { WM_DIABNEXTLVL };
@@ -338,6 +358,7 @@ std::string DiagnosticsReport()
 	add("=== bot diagnostics ===");
 	add("tick=%d heartbeat=%d enabled=%d paused=%d menu=%d qtext=%d", ticks, heartbeat, IsEnabled() ? 1 : 0,
 	    PauseMode, gmenu_is_active() ? 1 : 0, qtextflag ? 1 : 0);
+	add("teleports=%d (tile jumps landed without a walk animation)", teleports);
 	add("level=%d setlevel=%d setlvlnum=%d leveltype=%d", currlevel, setlevel ? 1 : 0, static_cast<int>(setlvlnum), static_cast<int>(leveltype));
 	const Player *player = MyPlayer;
 	if (player != nullptr) {

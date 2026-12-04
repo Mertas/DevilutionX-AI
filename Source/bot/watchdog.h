@@ -15,6 +15,7 @@ void UpdateMovementWatchdogs(Player *player, Point self);
 void UpdateStuckWatchdogs(Player *player, Point self);
 void BreakStuckAnimations(Player *player, Point self);
 void UpdateSwingVerdict();
+void UpdateShotVerdict();
 void NormalModeUpkeep(Player *player);
 void UpdateHeroUpkeep(Player *player, Point self);
 

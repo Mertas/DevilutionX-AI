@@ -20,6 +20,7 @@
 #include "utils/log.hpp"
 
 #include "diablo.h"
+#include "multi.h"
 
 #include "bot/town.h"
 
@@ -48,6 +49,47 @@ namespace devilution::bot {
 bool IsBusy(const Player &player)
 {
 	return player._pmode != PM_STAND || player.destAction != ACTION_NONE;
+}
+
+bool StepInFlight(const Player &player)
+{
+	// A step stays in flight until the engine lands it. At the last frame the tile has not
+	// moved yet: DoWalk() copies position.temp into position.tile on the following pass, so
+	// anything that rewrites position.temp at that moment (a ranged aim) becomes the tile the
+	// hero lands on. A walk queued but not begun holds the same tile in temp.
+	return player.isWalking() || player.destAction == ACTION_WALK;
+}
+
+bool FinishStep(Player &player)
+{
+	static int waitSince = -1;
+	if (!StepInFlight(player)) {
+		waitSince = -1;
+		return false;
+	}
+	if (waitSince < 0)
+		waitSince = ticks;
+	// A step the engine never starts (blocked, refused on every frame) would park the bot for
+	// good: drop the order after two seconds and let the caller decide again next tick.
+	if (ticks - waitSince > 40) {
+		Trace("bot: step never landed, dropping the walk order");
+		player.Stop();
+		waitSince = -1;
+		return false;
+	}
+	// Wait for the walk to play out. The old body snapped currentFrame to the last frame and
+	// cleared walkpath, so the engine landed position.temp on its very next pass: the hero
+	// jumped a whole tile with no walk frames drawn. That is the "the bot teleports by tiles"
+	// report, once for every interrupted step. Parking the bot for the remaining frames costs a
+	// few ticks and moves the sprite the way the game itself does.
+	static int lastLog = -1000;
+	if (ticks - lastLog > 20) {
+		lastLog = ticks;
+		TraceFmt("bot: step in flight (pmode=%d frame=%d/%d), waiting for it to land",
+		    static_cast<int>(player._pmode), static_cast<int>(player.AnimInfo.currentFrame),
+		    static_cast<int>(player.AnimInfo.numberOfFrames));
+	}
+	return true;
 }
 
 /**
@@ -212,6 +254,14 @@ bool WalkReachable(const Player &player, Point target)
 /** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
 void BeginStep(Player &player, Direction dir, Point goal)
 {
+	// Mid-step the engine has already taken entry 0 out of the queue and the hero's own tile is
+	// still the one behind, so a run written here starts one step early. When the new plan points
+	// back the way he came - the trace read "the corner blocks the step: (74,83) to (73,84),
+	// future (75,84)" while the hero was actually stepping east - he walks the same tile back and
+	// forth, which is the pacing the player sees as teleporting. The queued run is already planned
+	// from a real tile: let it play, and plan again from the tile he lands on.
+	if (player.isWalking())
+		return;
 	// One tile per order makes the hero stand for a frame between tiles: the walk
 	// animation starts over from its first frame and the sprite visibly jerks on every
 	// step. Hand the engine a short run of straight steps instead
@@ -434,6 +484,18 @@ bool StairErrand(Player &player)
 	static const int upMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 	if (!wantTown && !wantDescend)
 		return false;
+	// A body at arm's length outranks the walk to the stairs. The errand used to own the tick
+	// while the pack closed in: in trace-next6 the hero stood at 41 % health with six carvers
+	// inside two tiles, ordered every tick to a staircase the pathfinder could not reach (the
+	// monsters themselves stood on the walkable tiles), never lifted the bow for a hundred
+	// ticks, and died. The errand stands down while something alive is within two tiles - but
+	// not when the hero's own town portal is already up, because walking into it is the way out.
+	const bool portalUp = wantTown && TownPortalOnThisFloor().x >= 0;
+	if (!portalUp && ThreatWithin(player, 2) >= 0) {
+		if (ticks % 120 == 0)
+			TraceFmt("bot: stair errand stands down, a monster is within two tiles");
+		return false;
+	}
 	const bool toTown = wantTown;
 	// A quest set level (the Poisoned Water Supply, the Chamber of Bone, ...) has no stairs down:
 	// the exit is the up stairs back to the floor it was entered from. Searching for a down stair
@@ -460,6 +522,25 @@ bool StairErrand(Player &player)
 	if (found && !remembered)
 		RememberStair(wantUp, stair);
 	if (!found) {
+		// Arena halls have no upstairs: the way home is a portal, and the engine-call fallback
+		// below is exactly the "the bot suddenly teleported to town" the player saw mid-run.
+		// Retry the cast while a scroll is left (a fight interrupts it mid-animation), then
+		// give the trip up instead of yanking the hero out of the hall.
+		if (gbArenaMode && toTown) {
+			if (CountPortalScrolls(player) > 0 && ticks - stairOrderTick <= StairGiveUpTicks * 4) {
+				static int lastArenaCast = -100000;
+				if (ticks - lastArenaCast > 90 && OpenTownPortal(player)) {
+					lastArenaCast = ticks;
+					Trace("bot: arena - the town portal is not up yet, casting it again");
+				}
+				return false;
+			}
+			Trace("bot: arena - no portal home this time, staying in the hall");
+			wantTown = false;
+			wantDescend = false;
+			stairGoal = Point { -1, -1 };
+			return false;
+		}
 		// A floor with no such staircase at all can never satisfy the order on foot. The old
 		// code simply returned "nothing to walk to" for ever, so the bot that had reached
 		// the bottom of the dungeon (level 16 has no stairs down) sat on it until the run
@@ -548,10 +629,19 @@ bool StairErrand(Player &player)
 	// never planned from that tile.
 	const int stairDx = std::abs(static_cast<int>(player.position.tile.x) - static_cast<int>(stair.x));
 	const int stairDy = std::abs(static_cast<int>(player.position.tile.y) - static_cast<int>(stair.y));
-	if (toTown)
-		TraceFmt("bot: stair errand: portal=(%d,%d) hero=(%d,%d) walking=%d threat=%d busy=%d", stair.x, stair.y,
-		    player.position.tile.x, player.position.tile.y, player.position.tile.WalkingDistance(stair), meleeThreat,
-		    IsBusy(player) ? 1 : 0);
+	if (toTown) {
+		// Once per tile change (or every 120 ticks): the per-tick copy turned one frozen
+		// walk home into hundreds of identical lines that hid the rest of the log.
+		static Point stairTraceTile { -1, -1 };
+		static int stairTraceTick = -1000;
+		if (player.position.tile != stairTraceTile || ticks - stairTraceTick >= 120) {
+			stairTraceTile = player.position.tile;
+			stairTraceTick = ticks;
+			TraceFmt("bot: stair errand: portal=(%d,%d) hero=(%d,%d) walking=%d threat=%d busy=%d", stair.x, stair.y,
+			    player.position.tile.x, player.position.tile.y, player.position.tile.WalkingDistance(stair), meleeThreat,
+			    IsBusy(player) ? 1 : 0);
+		}
+	}
 	if (stairDx <= 1 && stairDy <= 1 && !IsBusy(player)) {
 		const Direction dir = GetDirection(player.position.tile, stair);
 		const bool walkable = PosOkPlayer(player, stair);
@@ -560,7 +650,17 @@ bool StairErrand(Player &player)
 		// presence). Only a real monster on the tile is a reason to stay: it has to be killed
 		// first, which the combat code does anyway.
 		const bool monsterOnStair = FindMonsterAtPosition(stair) != nullptr;
-		if (dir != Direction::NoDirection && (walkable || !monsterOnStair)) {
+		// The engine's corner rule has the last word here too. A diagonal last step
+		// between two solid corners is refused by PlrDirOK, so the hero stays in PM_STAND
+		// while this branch rewrote the same refused step every tick - the trace read
+		// "the corner blocks the step: (40,43) to (39,44)" over and over with the hero
+		// standing beside her own portal. When the engine refuses the step, fall through
+		// to the route planning below: the pathfinder walks around the corner and the
+		// next tick takes the side step in.
+		const bool stepOk = dir != Direction::NoDirection && PlrDirOK(player, dir);
+		if (!stepOk && dir != Direction::NoDirection && ticks % 120 == 0)
+			TraceFmt("bot: the last step onto the %s at (%d,%d) is refused, walking around", toTown ? "portal" : "stair", stair.x, stair.y);
+		if (stepOk && (walkable || !monsterOnStair)) {
 			if (!walkable && ticks % 120 == 0)
 				TraceFmt("bot: the %s tile (%d,%d) is not walkable, stepping into it anyway", toTown ? "portal" : "stair", stair.x, stair.y);
 			player.walkpath[0] = WalkCode[static_cast<size_t>(dir)];
@@ -666,6 +766,12 @@ bool StairErrand(Player &player)
 /** @brief The engine call that actually changes the floor; only used as a last resort. */
 void ForceDescend(Player &player)
 {
+	// Arena floors are left through the portal that opens when the hall is cleared; a forced
+	// level change would skip the fight and the difficulty ramp the mode is built on.
+	if (gbArenaMode) {
+		Trace("bot: arena floor, no engine descent - waiting for the portal");
+		return;
+	}
 	// A set level (the Chamber of Bone and the other side areas) has no down stairs: a forced
 	// level change from inside it walked the hero straight out of the chamber and three floors
 	// down. Its own way back is handled by the tick, never by a descend call.
@@ -715,6 +821,26 @@ void ForceDescend(Player &player)
 /** @brief Order the walk down to the next dungeon level; the hero takes the stairs herself. */
 void Descend(Player &player)
 {
+	if (gbArenaMode) {
+		if (leveltype == DTYPE_TOWN) {
+			// Arena: town is a supply stop, not the end of the run. ArenaReturnToHall put the
+			// run's pad into Portals[] when the town level loaded; with the town errand cleared
+			// and the descend order up, StairErrand walks into that pad (move.cpp:511) and the
+			// engine carries the hero back to the hall. Refusing here - as this did - left the
+			// hero standing in Tristram until the run's clock ran out.
+			wantTown = false;
+			if (!wantDescend) {
+				wantDescend = true;
+				stairIssuedTick = ticks;
+				TraceFmt("bot: arena: town trip done, walking back to the portal pad");
+			}
+			return;
+		}
+		// Arena: a hall has no stairs down. It is left through the staircase that appears
+		// with the last corpse; a forced engine descent here would skip the fight.
+		wantDescend = false;
+		return;
+	}
 	// A side area (the Chamber of Bone and the other set levels) has no way down: the engine keeps
 	// the floor number it was entered from, so the descend order kept firing there and the log
 	// filled with "no way down stairs on level 2" while the hero stood still.
@@ -1118,7 +1244,19 @@ bool PathTo(Player &player, Point target, bool endspace)
 		static bool inDoorDetour = false;
 		Point door {};
 		Point doorStand {};
-		if (!inDoorDetour && FindClosedDoor(player, door, doorStand)
+		// A door is the way through an empty room, never through a fight. With awake monsters
+		// on her the failed route is their doing - the pack is the wall - and turning her back
+		// on it to stroll to a door in the wall is what read in play as "in a crowd she
+		// suddenly goes to open a door". The fight is what clears the route.
+		bool packOnHer = false;
+		for (size_t k = 0; k < ActiveMonsterCount; k++) {
+			const Monster &monster = Monsters[ActiveMonsters[k]];
+			if (!IsMonsterDead(monster) && monster.position.tile.WalkingDistance(player.position.tile) <= 5) {
+				packOnHer = true;
+				break;
+			}
+		}
+		if (!packOnHer && !inDoorDetour && FindClosedDoor(player, door, doorStand)
 		    && door.WalkingDistance(target) < player.position.tile.WalkingDistance(target)) {
 			inDoorDetour = true;
 			const bool detour = PathTo(player, doorStand, false);

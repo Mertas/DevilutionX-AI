@@ -19,11 +19,23 @@ bool IsJunk(const Player &player, const Item &item);
 /** @brief True for pack items Adria buys that this hero has no use for. */
 bool IsMiscJunk(const Player &player, const Item &item);
 
+/**
+ * @brief True for the heroes who turn mana flasks and staves into gold: the warrior and the
+ *        rogue. Both fight with a weapon — steel, or a bow — and never with a spell, so a
+ *        flask they never drink and a staff they never raise are luggage, not loot. Keeping
+ *        this in one place stops the four rules that care (sell, pick up, belt, wear) from
+ *        drifting apart class by class.
+ */
+bool SellsManaAndStaves(const Player &player);
+
 /** @brief True when the pack holds anything for the Adria sell visit. */
 bool HasMiscJunk(const Player &player);
 
 /** @brief True when the item on the floor is worth picking up. */
 bool WantsLootItem(const Player &player, const Item &item);
+
+/** @brief True when the hero can take this pile now: wanted, and the pack has a hole for it. */
+bool CanTakeLootItem(const Player &player, const Item &item);
 
 /** @brief What the smith actually pays for an item (StartSmithSell's max(_ivalue / 4, 1)). */
 int SellPrice(const Item &item);

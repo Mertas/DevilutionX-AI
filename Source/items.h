@@ -500,6 +500,7 @@ bool IsItemAvailable(int i);
 bool IsUniqueAvailable(int i);
 void ClearUniqueItemFlags();
 void InitItemGFX();
+void ResetItemState();
 void InitItems();
 void CalcPlrItemVals(Player &player, bool Loadgfx);
 void CalcPlrInv(Player &player, bool Loadgfx);

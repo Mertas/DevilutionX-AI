@@ -51,6 +51,7 @@ int stepsTaken = 0;
 int stepsRefused = 0;
 
 int heartbeat = 0;
+int teleports = 0;
 
 int attacksMade = 0;
 
@@ -138,6 +139,12 @@ Point lastPosition {};
 int swingTarget = -1;
 int shootTarget = -1;   // target of the last bow order
 int shootTick = 0;      // when that order was given
+int shootSpotTick = 0;  // when she last stepped aside for a clean shot
+int shotHitsBefore = 0; // monster hit points when the last arrow was loosed
+int shotAtTick = 0;     // when that arrow was loosed
+int shotFlightTicks = 0;// how long the bot expected it to fly
+Point shotFrom {-1, -1};
+Point shotAimTile {-1, -1};
 
 Point lastLoopPosition {-1, -1};
 
@@ -225,6 +232,7 @@ bool wantsMove = false;
 ShopVisit shop;
 bool townSoldOut = false;
 bool townPotionsDone = false;
+bool townManaDone = false;
 bool townUpgradeDone = false;
 bool townHealDone = false;
 bool townIdentifyDone = false;

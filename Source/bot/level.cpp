@@ -129,6 +129,17 @@ bool FindStair(const Player &player, const int *messages, int count, Point &resu
 /** @brief Order the walk back up to town. The hero climbs the stairs herself. */
 void GoTown(Player &player, const char *why)
 {
+	if (gbArenaMode) {
+		// Arena has no stairs up: a trip home is a walk into the portal - either the one a
+		// scroll opens now, or the free one that already stands on the floor once the hall is
+		// swept. Refusing the trip because the pack holds no scroll left the bot standing in
+		// the hall with a full pack and an open portal two tiles away.
+		if (CountPortalScrolls(player) == 0 && TownPortalOnThisFloor().x < 0) {
+			Trace("bot: arena - no portal scroll, fighting on");
+			wantTown = false;
+			return;
+		}
+	}
 	if (currlevel == 0)
 		return;
 	if (wantTown) {
@@ -161,7 +172,7 @@ void GoTown(Player &player, const char *why)
 	static int lastPortalTick = -100000;
 	// Short cooldown: a cancelled cast (a monster interrupted the animation) has to be retried soon,
 	// or the hero starts walking the stairs and the scroll stays in the pack for ever.
-	if (currlevel >= 2 && CountPortalScrolls(player) > 0 && ticks - lastPortalTick > 90 && OpenTownPortal(player)) {
+	if ((currlevel >= 2 || gbArenaMode) && CountPortalScrolls(player) > 0 && ticks - lastPortalTick > 90 && OpenTownPortal(player)) {
 		lastPortalTick = ticks;
 		// Protect the animation for a moment: the engine needs a few frames between ACTION_SPELL
 		// and the frame that spawns the portal, and a walk order in between cancels the cast (the
@@ -289,6 +300,14 @@ void RequestTown(Player &player)
 	// "Previous floor" only steps one floor up: with the hero at 11% health and no potions that is
 	// how she walked 9 -> 8 -> 7 -> 6 while trying to get home. The portal trigger passes 0 with
 	// WM_DIABTOWNWARP (trigs.cpp: _tlvl = 0), the handler loads plrlevel, and 0 is town.
+	//
+	// CreateTown() has no branch for ENTRY_TWARPDN, and GetPortalLvlPos() runs only for
+	// ENTRY_WARPLVL, so the arrival tile is whatever ViewPosition the old floor left behind.
+	// The arena hero came home holding its hall coordinates (91,91) - outside the town grid
+	// (10..84) - and the bot could not path anywhere from there: no shop goal, no vendor,
+	// idle for thousands of ticks. Land next to the player's own portal pad instead, the
+	// same tile the engine puts the hero on when a town portal is taken.
+	ViewPosition = Point { 58, 41 };
 	StartNewLvl(player, WM_DIABTOWNWARP, 0);
 }
 
@@ -326,8 +345,9 @@ void HandleLevelChange(Player *player, Point self)
 		Trace(line);
 		// A floor change nobody ordered means the engine moved the hero: the only thing that
 		// does that in single player is a town portal he stepped on. It is logged loudly
-		// because it silently undoes an entire sweep.
-		if (lastLevel >= 0 && !wantTown && !wantDescend)
+		// because it silently undoes an entire sweep. Arena halls are the exception: their
+		// stairs and portals change the hall without ever raising a town/descend order.
+		if (lastLevel >= 0 && !wantTown && !wantDescend && !gbArenaMode)
 			Trace("bot: level changed without an order - the hero was teleported (town portal?)");
 		// Coming back from town refreshes the floor (monsters respawn), so continuing a
 		// finished sweep is worthless. But a town trip is often taken mid-floor (a full pack,

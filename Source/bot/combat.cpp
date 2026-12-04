@@ -5,6 +5,11 @@
  */
 #include "bot/combat.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
 #include "bot/explore.h"
 
 #include "bot/strategy.h"
@@ -19,6 +24,8 @@
 
 #include "bot/objects.h"
 
+#include "multi.h"
+
 #include "levels/gendung.h"
 
 #include "bot/doors.h"
@@ -31,6 +38,10 @@
 #include "diablo.h"
 #include "objects.h"
 #include "monster.h"
+#include "player.h"
+
+#include "itemdat.h"
+#include "missiles.h"
 
 namespace devilution::bot {
 
@@ -208,11 +219,16 @@ int ApproachableMonster(const Player &player, int radius)
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
 			continue;
-		if (IsMonsterUnhittable(i) || IsMonsterIgnored(i))
+		if (IsMonsterUnhittable(i))
+			continue;
+		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
+		// An ignore is a walking decision, not a fighting one: a monster written off while it
+		// stood behind a shut door still has to be met when it walks up to the hero. Skipping
+		// the whole entry let a pack the router had given up on eat her in melee range.
+		if (IsMonsterIgnored(i) && distance > 2)
 			continue;
 		if (IsForbiddenUnique(monster) && !MayFightForbiddenUnique(player))
 			continue;
-		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
 		if (distance > radius || distance >= bestDistance)
 			continue;
 		if (!WalkReachable(player, monster.position.tile))
@@ -260,6 +276,8 @@ static bool OpenLineOfWalk(const Player &player, Point from, Point to)
 	}
 	return true;
 }
+
+bool ArrowPathClear(Point from, Point to); // defined below; ChooseTarget needs the sticky-target test
 
 int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance)
 {
@@ -332,13 +350,20 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// exactly what the trace showed (a new target every swing, no experience for hours).
 	// With the descent already ordered the sticky target must be adjacent too - held at two
 	// tiles it kept the hero stepping back and forth behind the pack instead of leaving.
-	const bool errandPending = wantTown || wantDescend;
+	const bool errandPending = wantTown || wantDescend || manualOrder != ManualOrder::None;
+	// An archer fights from up to eighteen tiles out, so a two-tile leash re-picked a target every
+	// tick: the level-1 trace read shots at #31, #11, #64 and #22 within a few seconds, and every
+	// pick restarted the draw - the hero took one step, loosed nothing, turned to the next one and
+	// stepped back. Hold the monster she is already shooting at for as long as the line to it is
+	// clean; the adjacent scan above still puts a monster in her face first.
+	const int stickyReach = errandPending ? 1 : (HasBow(*player) ? RangedMaxRange : 2);
 	if (attackedMonster >= 0 && attackedMonster < static_cast<int>(MaxMonsters)) {
 		const Monster &sticky = Monsters[attackedMonster];
 		if (activeMonsterFlag[attackedMonster] && !IsMonsterDead(sticky) && !CanTalkToMonst(sticky)
 		    && !IsMonsterUnhittable(attackedMonster) && !IsMonsterIgnored(attackedMonster)
 		    && !(IsForbiddenUnique(sticky) && !MayFightForbiddenUnique(*player))
-		    && self.WalkingDistance(sticky.position.tile) <= (errandPending ? 1 : 2)) {
+		    && self.WalkingDistance(sticky.position.tile) <= stickyReach
+		    && (!HasBow(*player) || errandPending || ArrowPathClear(self, sticky.position.future))) {
 			targetDistance = 1;
 			return attackedMonster;
 		}
@@ -362,7 +387,10 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// engine keeps on the level has a tile in Monsters[], so there is no reason to sweep blind.
 	// The small radius is what the player sees as "circling with nothing to do" - the diagnostics
 	// showed 109 monsters alive on the level and near30=0, so every candidate was out of reach.
-	const bool huntFloor = !errandPending && floorPhase == FloorPhase::Clear;
+	// Arena: the floor is a closed hall whose portal opens only when the last monster dies,
+	// so a pending errand must not switch the hunt off - that is what left the hero wandering
+	// the cleared rooms with two stragglers alive. Elsewhere the errand keeps its priority.
+	const bool huntFloor = (gbArenaMode || !errandPending) && floorPhase == FloorPhase::Clear;
 	// A hunt target is a promise. With a hundred monsters on a deep floor every tick re-scored
 	// them from scratch, the pick flipped whenever two were nearly equidistant, and each flip
 	// threw the walkpath away: a level-4 trace read 1803 steps walked and 25 swings landed,
@@ -381,7 +409,9 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 			return huntAnchor;
 		huntAnchor = -1;
 	}
-	int reach = (swept || huntFloor) ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
+	// Arena is one walled hall with a fixed kill list: a straggler forty-odd tiles off is the
+	// last thing between the hero and the portal, so the hunt radius there covers the floor.
+	int reach = (swept || huntFloor) ? (gbArenaMode ? 100000 : AttackRadius) : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius));
 	// With the descent already ordered the hero fights only what it cannot walk past: a monster
 	// in the next tile, or the one that just hit it (that branch above keeps its own reach).
 	// Anything further is the "гоняется за мобами" the player called out - the level-4 trace
@@ -461,8 +491,13 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 			    Monsters[target].position.tile.y, targetDistance);
 		}
 	}
+	// A monster the router cannot reach right now is written off, but only for a few seconds:
+	// the reach field is today's map, and a door opening or a pack stepping out of a room makes
+	// the same monster walkable again. Half a minute of ignore emptied a floor of targets one
+	// tick at a time - seventeen alive, eleven ignored, nothing left to chase - and the hero
+	// paced rooms the sweep had already walked.
 	if (target >= 0 && !WalkReachable(*player, Monsters[target].position.tile)) {
-		IgnoreMonster(target, ticks + 1800);
+		IgnoreMonster(target, ticks + 300);
 		target = -1;
 	}
 	if (escapeRun)
@@ -488,7 +523,567 @@ bool HasBow(const Player &player)
 	return !weapon.isEmpty() && weapon._itype == ItemType::Bow;
 }
 
+/**
+ * @brief Pixels an arrow covers per tick, mirroring what AddArrow() gives the missile.
+ *
+ * Arrows leave the bow at 32 pixels a tick. A Rogue's fly one pixel faster per four character
+ * levels, the Warrior and Bard one per eight, and the Hellfire speed affixes stack on top. The bot
+ * needs the real number: a tick of lead is a whole tile of ground for a monster that is walking.
+ */
+int ArrowVelocityInPixels(const Player &player)
+{
+	int av = 32;
+	if (player._pClass == HeroClass::Rogue)
+		av += (player.getCharacterLevel() - 1) / 4;
+	else if (player._pClass == HeroClass::Warrior || player._pClass == HeroClass::Bard)
+		av += (player.getCharacterLevel() - 1) / 8;
+	if (gbIsHellfire) {
+		if (HasAnyOf(player._pIFlags, ItemSpecialEffect::QuickAttack))
+			av += 1;
+		if (HasAnyOf(player._pIFlags, ItemSpecialEffect::FastAttack))
+			av += 2;
+		if (HasAnyOf(player._pIFlags, ItemSpecialEffect::FasterAttack))
+			av += 4;
+		if (HasAnyOf(player._pIFlags, ItemSpecialEffect::FastestAttack))
+			av += 8;
+	}
+	return av;
+}
+
+/**
+ * @brief The engine's own chance to hit for this shot, in percent.
+ *
+ * Mirrors MonsterMHit() in missiles.cpp: the arrow roll is the hero's ranged to-hit minus the
+ * monster's armour, and then a distance penalty of dist*dist/2. That last term is what makes a
+ * long shot worthless: the roll is clamped to 5..95, so ten tiles out (-50) leaves a Rogue barely
+ * above the floor no matter how good her bow is, while the same monster at four tiles (-8) is a
+ * real target. The bot has to know this before it empties the quiver down a corridor.
+ *
+ * @p dist is the number of tiles the missile crosses, which is what the engine counts into
+ * Missile::_midist - one per tile, so the flight time in ticks is the honest estimate.
+ */
+int ArrowHitChance(const Player &player, const Monster &monster, int dist)
+{
+	int hper = player.GetRangedPiercingToHit();
+	hper -= player.CalculateArmorPierce(monster.armorClass, false);
+	hper -= (dist * dist) / 2;
+	return std::clamp(hper, 5, 95);
+}
+
+namespace {
+/// 1.0 in the 16.16 fixed point the engine stores its normalised vectors in.
+constexpr int FixedOne = 65536;
+
+/// An arrow that has not stood on its target tile by now never will: 256 ticks of life, and a
+/// target 18 tiles out is 26 ticks of flight.
+constexpr int MaxArrowFlightTicks = 48;
+
+/**
+ * @brief Screen-space heading of the tile delta @p delta, halved vertically like worldToNormalScreen().
+ *
+ * The screen projection is the rotation the engine uses for movement: a tile step along x costs 32
+ * pixels on the horizontal axis and 16 on the vertical, and the vertical component of the unit
+ * vector is divided by two again on its way to the missile. Both halves matter for the speed, so
+ * both are reproduced here.
+ */
+void ArrowHeading(int deltaX, int deltaY, int &horizontal, int &vertical)
+{
+	const int screenX = deltaY - deltaX;
+	const int screenY = -(deltaY + deltaX);
+	// Displacement::normalized() works in float, so the result matches only if this does too.
+	const float length = std::sqrt(static_cast<float>(screenX * screenX + screenY * screenY));
+	if (length < 1.0F) {
+		horizontal = 0;
+		vertical = 0;
+		return;
+	}
+	horizontal = static_cast<int>(static_cast<float>(screenX * FixedOne) / length);
+	vertical = static_cast<int>(static_cast<float>(screenY * FixedOne) / length) / 2;
+}
+
+/// screenToMissile(): the tile offset the travelled pixels round to.
+Displacement ArrowTileOffset(int pixelX, int pixelY)
+{
+	const int numeratorX = 2 * pixelY + pixelX;
+	const int numeratorY = 2 * pixelY - pixelX;
+	return Displacement {
+		(numeratorX >= 0 ? numeratorX + 32 : numeratorX - 32) / 64,
+		(numeratorY >= 0 ? numeratorY + 32 : numeratorY - 32) / 64,
+	};
+}
+} // namespace
+
+/**
+ * @brief Ticks an arrow loosed at @p to spends in the air before it stands on that tile.
+ *
+ * This replays the engine's own arithmetic rather than approximating it, because the shape of the
+ * flight is not the shape of the line. UpdateMissileVelocity() normalises the heading in screen
+ * space, halves the vertical component and scales it by the arrow speed; UpdateMissilePos() then
+ * adds that velocity to the travelled vector every tick and rounds the result back into a tile with
+ * screenToMissile(). Two things come out of that:
+ *
+ *  - the tile speed is a constant 32/sqrt(2) pixels a tick, so a tile costs sqrt(2) ticks whether it
+ *    is walked along an axis or diagonally - a closed form like sqrt(2 * (dx*dx + dy*dy)) agrees to
+ *    within a tick, but a tick is a whole tile of lead;
+ *  - the rounding makes the arrow land on a given tile one tick early or late depending on where
+ *    that tile falls in the sequence of rounded offsets, and that shift is not a function of the
+ *    distance in any simple way. Measured against the engine: 6 tiles along an axis is reached on
+ *    tick 8, 6 tiles diagonally on tick 10, (7,3) on tick 11, (5,2) on tick 7.
+ *
+ * Hence the loop. It also handles the speed affix: RandomArrowVelocity rolls a fresh 16..47 range
+ * every shot, so with that affix the caller does not lead at all.
+ */
+int ArrowFlightTicks(Point from, Point to, bool *blocked = nullptr, bool *reached = nullptr)
+{
+	if (blocked != nullptr)
+		*blocked = false;
+	if (reached != nullptr)
+		*reached = false;
+	if (from == to)
+		return 0;
+	// The flight is not the line between two tiles. MoveMissile() walks the projectile in pixels,
+	// rounds the travelled offset back into a tile every tick and tests that tile - and the tiles
+	// the step skipped over - with IsMissileBlockedByTile(). Replaying that is the only honest
+	// answer: the old sampler looked only at the tiles a straight line crosses, so a pillar one
+	// pixel off the line read as clear (shots died on it) and a gap between two pillars read as
+	// blocked (good shots were never taken).
+	const MissileTrace trace = TraceMissileTiles(from, to, MissileID::Arrow, ArrowVelocityInPixels(*MyPlayer), to);
+	if (blocked != nullptr)
+		*blocked = trace.blocked;
+	if (reached != nullptr)
+		*reached = trace.reached;
+	return trace.ticks > 0 ? trace.ticks : 1;
+}
+
+
+/**
+ * @brief True when an arrow loosed from @p from can reach @p to without hitting the level.
+ *
+ * UpdateMissileVelocity() sends the arrow along the straight isometric screen line to its target, and
+ * that transform is linear, so the line the arrow visits in tile space is the straight segment from
+ * the archer to the target - not merely the eight-way ray of GetDirection(). Sampling that segment
+ * and asking IsMissileBlockedByTile() mirrors what the missile itself tests on every tile it enters:
+ * walls (dPiece) as well as the columns, braziers and doors (dObject) that LineClearMissile() ignored.
+ * The target tile is skipped - it is where the arrow is meant to end, not an obstacle on the way.
+ */
+void TraceArrowLine(Point from, Point to)
+{
+	if (from == to)
+		return;
+	bool blocked = false;
+	bool reached = false;
+	const int flight = ArrowFlightTicks(from, to, &blocked, &reached);
+	const int velocity = ArrowVelocityInPixels(*MyPlayer);
+	int horizontal = 0;
+	int vertical = 0;
+	ArrowHeading(from.x - to.x, from.y - to.y, horizontal, vertical);
+	const int velocityX = horizontal * velocity;
+	const int velocityY = vertical * velocity;
+	int travelledX = 0;
+	int travelledY = 0;
+	std::string walls;
+	std::string objects;
+	for (int ticks = 1; ticks <= MaxArrowFlightTicks; ticks++) {
+		travelledX += velocityX;
+		travelledY += velocityY;
+		const Point tile = from + ArrowTileOffset(travelledX >> 16, travelledY >> 16);
+		if (TileHasAny(tile, TileProperties::BlockMissile)) {
+			walls += " (" + std::to_string(tile.x) + "," + std::to_string(tile.y) + ")";
+		}
+		const Object *object = FindObjectAtPosition(tile);
+		if (object != nullptr) {
+			objects += " (" + std::to_string(tile.x) + "," + std::to_string(tile.y) + ")type="
+			    + std::to_string(static_cast<int>(object->_otype))
+			    + (object->_oMissFlag ? " pass" : " stop");
+		}
+		if (tile == to)
+			break;
+	}
+	TraceFmt("bot: arrow path (%d,%d)->(%d,%d): %d ticks, arrived=%d, walls:%s, objects:%s", from.x, from.y,
+	    to.x, to.y, flight, reached ? 1 : 0, walls.empty() ? " none" : walls.c_str(),
+	    objects.empty() ? " none" : objects.c_str());
+}
+
+bool ArrowPathClear(Point from, Point to)
+{
+	if (from == to)
+		return true;
+	// The walk below knew only the tiles a straight line in tile coordinates crosses, and the
+	// pillars of a grate stand on the floor beside that line: the sampler grazed a pillar corner
+	// and vetoed a shot the arrow itself would have flown between the bars. Ask the flight
+	// instead - same projection, same speed, same per-tile test the engine resolves the missile
+	// with - so "clear" here means "the arrow gets there" and nothing else.
+	bool blocked = false;
+	ArrowFlightTicks(from, to, &blocked);
+	return !blocked;
+}
+
+/**
+ * @brief The tile @p monster will stand on when an arrow loosed now gets there.
+ *
+ * position.future is already one step ahead of the monster, but a long shot stays in the air for
+ * many steps, and a monster that keeps walking meets the arrow two or three tiles further on. The
+ * walk animation says how far: numberOfFrames frames per tile, so the ticks left in the step in
+ * progress plus every whole step after it turn into tiles. A monster that is not walking is fed its
+ * future tile unchanged, which is exact.
+ */
+Point LeadMonsterTile(const Monster &monster, int flightTicks)
+{
+	Point predicted = monster.position.future;
+	if (!IsMonsterModeMove(monster.mode) || flightTicks <= 0)
+		return predicted;
+	// The step in progress runs from the tile the monster still stands on to position.future, and that
+	// is the one true heading. monster.direction is only the facing: a monster that turns to look at
+	// the hero while it keeps sliding towards its old goal would be led sideways by it.
+	Direction step = Direction::NoDirection;
+	if (monster.position.future != monster.position.tile)
+		step = GetDirection(monster.position.tile, monster.position.future);
+	if (step == Direction::NoDirection)
+		step = monster.direction;
+	if (step == Direction::NoDirection)
+		return predicted;
+	const int frames = monster.animInfo.numberOfFrames;
+	const int ticksPerFrame = std::max(1, static_cast<int>(monster.animInfo.ticksPerFrame));
+	if (frames <= 0)
+		return predicted;
+
+	// Ticks left before the step in progress ends, then whole tiles at the same pace.
+	int remaining = (frames - static_cast<int>(monster.animInfo.currentFrame)) * ticksPerFrame
+	    - static_cast<int>(monster.animInfo.tickCounterOfCurrentFrame);
+	if (remaining < 0)
+		remaining = 0;
+	const int ticksPerTile = frames * ticksPerFrame;
+	int tilesAhead = 0;
+	if (flightTicks > remaining && ticksPerTile > 0)
+		tilesAhead = 1 + (flightTicks - remaining) / ticksPerTile;
+
+	Point tile = predicted;
+	for (int i = 0; i < tilesAhead; i++) {
+		const Point next = tile + step;
+		// A wall ahead ends the walk; the monster will be standing in front of it.
+		if (!InDungeonBounds(next) || TileHasAny(next, TileProperties::Solid))
+			break;
+		tile = next;
+	}
+	return tile;
+}
+
+/**
+ * @brief The nearest living monster whose tile the arrow crosses on its way to @p to.
+ *
+ * CheckMissileCol() stops a missile on the first monster it reaches, so an arrow aimed past the
+ * front rank is resolved on that rank instead: the level-1 trace read fifteen shots in a row at a
+ * monster ten tiles out whose hit points never moved, while the pack in between took every arrow.
+ * Firing at the body on the line is the shot the engine was going to resolve anyway - it lands,
+ * the kill counts, and the miss verdict then reads the hit points of the monster that was really
+ * shot at.
+ */
+int FirstMonsterOnArrowLine(Point from, Point to, int skip)
+{
+	const int dx = to.x - from.x;
+	const int dy = to.y - from.y;
+	const int steps = 5 * (std::abs(dx) + std::abs(dy));
+	if (steps <= 0)
+		return -1;
+	for (int i = 1; i < steps; i++) {
+		const Point tile { from.x + (dx * i) / steps, from.y + (dy * i) / steps };
+		if (tile == from || tile == to || !InDungeonBounds(tile))
+			continue;
+		const int value = dMonster[tile.x][tile.y];
+		if (value == 0)
+			continue;
+		const int index = std::abs(value) - 1;
+		if (index < 0 || index >= static_cast<int>(MaxMonsters) || index == skip)
+			continue;
+		const Monster &monster = Monsters[index];
+		if (!activeMonsterFlag[index] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		return index;
+	}
+	return -1;
+}
+
 /** @brief Swing at an adjacent monster, or walk up to a far one, guarding against empty swings. */
+/**
+ * @brief Plan the arrow shot at @p monster from @p self.
+ *
+ * One place answers "would this shot land, and is it worth the draw": the walking code asks it
+ * about monsters the melee chooser never names, and AttackOrApproach asks it about the target it
+ * is about to shoot, so the two can never disagree and leave the hero frozen between a step and
+ * a refused draw.
+ */
+ArrowShot PlanArrowShot(const Player &player, const Monster &monster, Point self)
+{
+	ArrowShot shot;
+	const Point monsterTile = monster.position.future;
+	const int liveDistance = self.WalkingDistance(monsterTile);
+	shot.aimTile = monsterTile;
+	if (liveDistance < 1)
+		return shot;
+	int flightTicks = ArrowFlightTicks(self, monsterTile);
+	Point aimTile = LeadMonsterTile(monster, flightTicks);
+	// The lead tile sits further out than the monster stands now, so the arrow is in the air a
+	// little longer than the first guess assumed, and that extra time buys a little more lead. The
+	// two estimates settle on each other in two or three passes; a monster that is not walking is
+	// aimed at exactly, so the loop is skipped for it.
+	if (HasAnyOf(player._pIFlags, ItemSpecialEffect::RandomArrowVelocity)) {
+		// The affix rolls a new arrow speed for every shot, so there is no flight time to lead
+		// with: aiming at the tile the monster is stepping into is the best bet left.
+		aimTile = monsterTile;
+		flightTicks = ArrowFlightTicks(self, aimTile);
+	} else {
+		for (int pass = 0; pass < 3 && aimTile != monsterTile; pass++) {
+			const int aimTicks = ArrowFlightTicks(self, aimTile);
+			if (aimTicks == flightTicks)
+				break;
+			flightTicks = aimTicks;
+			aimTile = LeadMonsterTile(monster, flightTicks);
+		}
+	}
+	// Leading is a bet on where the monster walks. When the bet breaks the line - the monster is
+	// walking into a corner, or the lead tile sits behind a wall - the tile it stands on right now
+	// is the honest target: it may stop or turn before the arrow lands, so this one still hits.
+	bool leadBlocked = false;
+	ArrowFlightTicks(self, aimTile, &leadBlocked);
+	bool standingBlocked = false;
+	ArrowFlightTicks(self, monsterTile, &standingBlocked);
+	if (leadBlocked && !standingBlocked)
+		aimTile = monsterTile;
+	bool blocked = false;
+	bool reached = false;
+	const int aimFlightTicks = ArrowFlightTicks(self, aimTile, &blocked, &reached);
+	// The roll the engine will make, worked out before the bow is drawn: one tick of flight is
+	// one tile of distance, which is exactly the dist MonsterMHit() charges dist*dist/2 for.
+	const int shotChance = ArrowHitChance(player, monster, aimFlightTicks);
+	// A monster already on top of her is still a shot, not a swing: the bow is the whole
+	// ranged build and staving at a body inside arm's reach trades a ninety-percent arrow
+	// for a fraction of the damage. KeepAwayDistance is the same rule one step out: inside
+	// it the draw is taken at whatever the roll gives instead of walking the last tiles
+	// into the pack to make the roll prettier.
+	// blocked/reached are the flight's own verdict: ArrowFlightTicks() walks the same
+	// projection and the same tile test the engine kills the missile with, so a second,
+	// coarser path test here only re-litigated the pillars and threw away good shots.
+	shot.aimTile = aimTile;
+	shot.flightTicks = aimFlightTicks;
+	shot.chance = shotChance;
+	shot.blocked = blocked;
+	shot.reached = reached;
+	shot.canShoot = liveDistance >= 1 && HasBow(player) && !blocked && reached && aimFlightTicks > 0
+	    && aimTile.WalkingDistance(self) <= RangedMaxRange
+	    && (shotChance >= MinShotChance || liveDistance <= KeepAwayDistance);
+	return shot;
+}
+
+// ---- The mage layer -----------------------------------------------------------------
+// A hero who carries attack spells in memory (the episode hero config hands the Sorcerer a
+// book of them) fires them instead of arrows. The school is picked by damage per point of
+// mana, the flight to the monster is traced with the very test the arrows use, and the cast
+// is ordered through the engine's own queuedSpell -> ACTION_SPELLMON path, so the animation,
+// the mana cost and the damage roll stay the engine's business.
+
+struct MageSchool {
+	SpellID spell;
+	MissileID missile;
+	int velocityCap; ///< @brief cap of the 16 + 2 * level missile speed, 0 for the beam
+	int range;       ///< @brief furthest tile the school opens fire from
+};
+
+static constexpr MageSchool MageSchools[] = {
+	{ SpellID::Lightning, MissileID::Lightning, 0, 8 },
+	{ SpellID::Fireball, MissileID::Fireball, 34, 7 },
+	{ SpellID::Firebolt, MissileID::Firebolt, 47, 7 },
+};
+
+struct MageShot {
+	bool canCast = false;
+	SpellID spell = SpellID::Null;
+	Point aimTile {};
+	int level = 0;
+	int mana = 0;
+	int damage = 0;
+	int ticks = 0;
+};
+
+static bool MageKnows(const Player &player, SpellID spell)
+{
+	// The engine numbers the bits from spell - 1 (GetSpellBitmask), not from the enum.
+	const uint64_t bit = GetSpellBitmask(spell);
+	return (player._pMemSpells & bit) != 0 && player.GetSpellLevel(spell) > 0;
+}
+
+/** @brief Whether the hero fights with spells at all.
+ *  A bow in hand wins over the spellbook: the archer build was there first, and a monster that
+ *  walks into arrow range must not turn its next shot into a slow cast. The mage is the hero
+ *  with an attack spell and no bow to fall back on. */
+static bool MageReady(const Player &player)
+{
+	if (HasBow(player))
+		return false;
+	for (const MageSchool &school : MageSchools) {
+		if (MageKnows(player, school.spell))
+			return true;
+	}
+	return false;
+}
+
+static int MageVelocity(const MageSchool &school, int level)
+{
+	if (school.velocityCap <= 0)
+		return 32; // the lightning beam is no flying missile; only the line it sweeps matters
+	int boost = 2 * level;
+	if (boost > school.velocityCap)
+		boost = school.velocityCap;
+	return 16 + boost;
+}
+
+/**
+ * @brief Plans one school's cast at @p monster from @p self.
+ * @param needMana False when the question is only "would the missile reach", asked while
+ *                 picking targets: a dry mage still sees the monster, it just cannot burn it.
+ */
+static MageShot PlanMageShot(const Player &player, const Monster &monster, Point self, const MageSchool &school, bool needMana)
+{
+	MageShot shot;
+	shot.spell = school.spell;
+	shot.level = player.GetSpellLevel(school.spell);
+	if (shot.level <= 0)
+		return shot;
+	const Point aim = monster.position.future;
+	int dx = aim.x - self.x;
+	int dy = aim.y - self.y;
+	if (dx < 0)
+		dx = -dx;
+	if (dy < 0)
+		dy = -dy;
+	if ((dx > dy ? dx : dy) > school.range)
+		return shot;
+	shot.mana = GetManaAmount(player, school.spell);
+	if (shot.mana <= 0 || (needMana && shot.mana > player._pMana))
+		return shot;
+	const MissileTrace trace = TraceMissileTiles(self, aim, school.missile, MageVelocity(school, shot.level), aim);
+	if (!trace.reached || trace.blocked)
+		return shot;
+	const DamageRange damage = GetDamageAmt(school.spell, shot.level);
+	shot.damage = damage.min + damage.max; // twice the average roll, enough to rank the schools
+	shot.aimTile = aim;
+	shot.ticks = trace.ticks;
+	shot.canCast = true;
+	return shot;
+}
+
+/** @brief Whether any school could put its missile on @p monster from @p self, mana aside. */
+static bool MageReaches(const Player &player, const Monster &monster, Point self)
+{
+	for (const MageSchool &school : MageSchools) {
+		if (MageKnows(player, school.spell) && PlanMageShot(player, monster, self, school, false).canCast)
+			return true;
+	}
+	return false;
+}
+
+/** @brief Orders the best-ranked spell at @p target. False when none is worth or able to fly. */
+static bool MageAttack(Player *player, Point self, int target)
+{
+	if (!MageReady(*player))
+		return false;
+	if (player->destAction == ACTION_SPELLMON)
+		return true; // the engine is playing the cast out; re-ordering restarts its frames
+	MageShot best;
+	int bestScore = -1;
+	for (const MageSchool &school : MageSchools) {
+		if (!MageKnows(*player, school.spell))
+			continue;
+		const MageShot shot = PlanMageShot(*player, Monsters[target], self, school, true);
+		if (!shot.canCast)
+			continue;
+		// What kills faster per point of mana wins; a tie goes to the cheaper cast.
+		const int score = shot.damage * 64 / shot.mana;
+		if (score > bestScore || (score == bestScore && shot.mana < best.mana)) {
+			best = shot;
+			bestScore = score;
+		}
+	}
+	if (!best.canCast) {
+		// A dry caster is not finished yet: one flask buys the next shot, while a hero
+		// with no weapon in hand and no mana is only walking in to die. The gulp costs a
+		// tick and the next tick plans the shot again.
+		if (player->_pMaxMana > 0 && player->_pMana * 4 < player->_pMaxMana && DrinkManaPotion(*player))
+			return true;
+		return false;
+	}
+	TraceFmt("bot: mage casts spell %d at monster %d from (%d,%d) aim (%d,%d) %d ticks, lvl %d, mana %d/%d, dmg %d",
+	    static_cast<int>(best.spell), target, self.x, self.y, best.aimTile.x, best.aimTile.y, best.ticks, best.level,
+	    best.mana, player->_pMana, best.damage / 2);
+	player->queuedSpell.spellId = best.spell;
+	player->queuedSpell.spellType = SpellType::Spell;
+	player->queuedSpell.spellFrom = 0;
+	player->queuedSpell.spellLevel = best.level;
+	player->_pRSpell = best.spell;
+	player->_pRSplType = SpellType::Spell;
+	player->destAction = ACTION_SPELLMON;
+	player->destParam1 = target;
+	return true;
+}
+/**
+ * @brief The nearest monster a clean, worthwhile arrow reaches from @p self, or -1.
+ *
+ * The hero walks to loot, to a quest and to the stairs with a bow in hand and used to pass shot
+ * after shot: the fight code was only asked about monsters inside DefenseRadius, so anything
+ * farther was "not a job" and the archer walked past it into melee. This is the question the
+ * walking code asks instead: not "is it close", but "would the arrow land from here".
+ */
+int ShootableMonster(const Player &player, Point self, int radius, int &distance)
+{
+	distance = 0;
+	if (!HasBow(player) && !MageReady(player))
+		return -1;
+	int best = -1;
+	int bestDistance = radius + 1;
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || monster.isInvalid || IsMonsterDead(monster))
+			continue;
+		if ((monster.hitPoints >> 6) <= 0)
+			continue;
+		if (CanTalkToMonst(monster))
+			continue;               // the engine turns a shot at it into a conversation
+		if (IsMonsterIgnored(i) || IsMonsterUnhittable(i))
+			continue;
+		const int walk = self.WalkingDistance(monster.position.future);
+		if (walk < 1 || walk > radius || walk >= bestDistance)
+			continue;
+		if (!PlanArrowShot(player, monster, self).canShoot && !MageReaches(player, monster, self))
+			continue;
+		best = i;
+		bestDistance = walk;
+	}
+	if (best < 0)
+		return -1;
+	distance = bestDistance;
+	return best;
+}
+
+/**
+ * @brief Whether the hero can put a blow or an arrow into @p monster from @p self right now.
+ *
+ * The door errand asks this before it lets a monster break the door order. A body on the far
+ * side of a wall corner or a shut door cannot be hit from where the hero stands - and, since a
+ * blow or an arrow needs the same line, it cannot hit her either. Counting it as "already on
+ * top of her" is what froze the level-2 run: the trace read door (47,86), chase (49,86),
+ * hold-range (49,86) over and over while the door that led to the monster stayed shut.
+ */
+static bool CanHitFromHere(const Player &player, Point self, int monster)
+{
+	if (monster < 0 || monster >= static_cast<int>(MaxMonsters))
+		return false;
+	const Monster &target = Monsters[monster];
+	if (CanMeleeAttack(player, target.position.future) || CanMeleeAttack(player, target.position.tile))
+		return true;
+	if (!HasBow(player) && !MageReady(player))
+		return false;
+	return PlanArrowShot(player, target, self).canShoot || MageReaches(player, target, self);
+}
+
 bool AttackOrApproach(Player *player, Point self, int target, int targetDistance)
 {
 	// The target can die between ChooseTarget() and this call (a trap, a stray blow, another
@@ -500,6 +1095,10 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 	// and the hit frame never arrived (7000 orders, no kills). Trust the engine to play the
 	// swing out; the mode check is deliberately narrow because PM_ATTACK lingers on its own.
 	if (player->destAction == ACTION_ATTACKMON || player->destAction == ACTION_ATTACK)
+		return true;
+	// The spell is this hero's ranged build: the cast goes out before the arrow logic is
+	// even asked, because a mage has no bow and PlanArrowShot could only answer "no".
+	if (target >= 0 && MageAttack(player, self, target))
 		return true;
 	if (target >= 0 && self.WalkingDistance(Monsters[target].position.tile) > 1) {
 		// A shut door between the hero and the monster is the reason the chase paces along the
@@ -533,6 +1132,71 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			doorCommitUntil = ticks + DoorCommitTicks;
 			doorChosen = true;
 		}
+		// The door is the way to the target, not a reason to stop fighting. A different monster
+		// already on top of her is hit first: the door is still there after the fight, the hit
+		// points spent on the handle are not. The trace showed doors opened while the pack stood
+		// two tiles away - the chooser was committed to a monster behind that door, so the door
+		// errand ran tick after tick with the pack swinging at her back. Anything fightable inside
+		// three tiles answers first; a monster *behind* the door is not reachable, so the case
+		// this branch was written for still opens the door.
+		static bool doorDeferBusy = false;
+		static int doorDeferTraceTick = 0;
+		if (doorChosen && !doorDeferBusy) {
+			const int onShoulder = ApproachableMonster(*player, 3);
+			// A monster the hero cannot reach with a blow or an arrow from here is not on top
+			// of her: it may be the one waiting on the far side of this very door, with the
+			// wall between the two tiles. Deferring to it restarted the chase order every
+			// tick while the next tick dropped the door order again.
+			if (onShoulder >= 0 && onShoulder != target && CanHitFromHere(*player, self, onShoulder)) {
+				const int nearDistance = self.WalkingDistance(Monsters[onShoulder].position.tile);
+				if (ticks - doorDeferTraceTick >= 120) {
+					doorDeferTraceTick = ticks;
+					TraceFmt("bot: door at (%d,%d) waits, monster %d is %d tiles away", door.x, door.y, onShoulder, nearDistance);
+				}
+				doorDeferBusy = true;
+				const bool acted = AttackOrApproach(player, self, onShoulder, nearDistance);
+				doorDeferBusy = false;
+				return acted;
+			}
+			// The door stays first only when nobody within three tiles can be hit from here.
+			// Say so once in a while: this is the branch that ends the door/chase/hold-range
+			// carousel, and without a line in the trace it is invisible.
+			static int doorSkipTraceTick = 0;
+			if (doorChosen && onShoulder >= 0 && onShoulder != target && ticks - doorSkipTraceTick >= 120) {
+				doorSkipTraceTick = ticks;
+				TraceFmt("bot: door at (%d,%d) goes first, monster %d at %d tiles cannot be hit from (%d,%d)",
+				    door.x, door.y, onShoulder, self.WalkingDistance(Monsters[onShoulder].position.tile), self.x, self.y);
+			}
+		}
+		// Bodies on her: the door waits, whatever the chooser thinks. This is the "in a crowd
+		// she suddenly goes to open a door" report - the committed monster stood behind a door,
+		// the pack on her back was not "approachable" by the defer rule above, and the errand
+		// walked her to the handle. A door is not worth a swing in the back.
+		// Only a monster that can actually be hit from where the hero stands vetoes the door.
+		// ThreatWithin() counted a body behind a wall corner too, and the level-2 trace froze
+		// in front of the handle at (47,86): the Burning Dead two tiles away took no damage,
+		// the arrow stopped on the corner after one tick, and the only walk route to it ran
+		// through the door the veto kept shut. A pack swinging at her back is hittable and
+		// still vetoes; a monster nobody can touch does not.
+		bool underFire = false;
+		for (int i = 0; i < static_cast<int>(MaxMonsters) && !underFire; i++) {
+			const Monster &monster = Monsters[i];
+			if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+				continue;
+			if (self.WalkingDistance(monster.position.tile) > 2)
+				continue;
+			underFire = CanHitFromHere(*player, self, i);
+		}
+		if (doorChosen && !underFire) {
+			static int doorKeepTraceTick = 0;
+			if (ticks - doorKeepTraceTick >= 120) {
+				doorKeepTraceTick = ticks;
+				TraceFmt("bot: door at (%d,%d) kept, nothing within 2 tiles can be hit from (%d,%d)",
+				    door.x, door.y, self.x, self.y);
+			}
+		}
+		if (doorChosen && underFire)
+			doorChosen = false;
 		if (doorChosen) {
 			if (self.WalkingDistance(door) <= 1) {
 				// ACTION_OPERATE wants the OBJECT INDEX in destParam1, not the tile. Passing x/y made
@@ -561,41 +1225,217 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			doorCommitTarget = -1;
 		}
 	}
+	if (target >= 0 && (Monsters[target].isInvalid || (Monsters[target].hitPoints >> 6) <= 0))
+		target = -1;
 	if (target >= 0) {
 		// A monster that is mid-step already occupies the tile it is walking to: M_StartWalk()
 		// sets position.future and marks dMonster there at once, and DoAttack() resolves the
 		// blow through FindMonsterAtPosition(tile + _pdir). Aiming at position.tile therefore
 		// swung at the tile the monster had just left - the hero played the swing, hit nothing
 		// and stepped after the shadow again. Everything below uses the future tile.
-		const Point monsterTile = Monsters[target].position.future;
-		const int liveDistance = self.WalkingDistance(monsterTile);
+		Point monsterTile = Monsters[target].position.future;
+		int liveDistance = self.WalkingDistance(monsterTile);
+		// The arrow dies on the first body it touches, so a shot aimed over the front rank never
+		// reaches its mark: the trace read fifteen arrows in a row at a monster ten tiles out
+		// whose hit points never moved while the pack in between took every one, and the miss
+		// verdict blamed the wrong monster. Aim at the body on the line instead - that is the
+		// shot the engine resolves anyway, so it lands and the kill counts.
+		const int blocker = HasBow(*player) ? FirstMonsterOnArrowLine(self, monsterTile, target) : -1;
+		if (blocker >= 0
+		    && !(IsForbiddenUnique(Monsters[blocker]) && !MayFightForbiddenUnique(*player))) {
+			target = blocker;
+			monsterTile = Monsters[target].position.future;
+			liveDistance = self.WalkingDistance(monsterTile);
+		}
 		// An archer fights from a distance. The old code walked her into the pack for every class:
 		// the bow was fired only from the tile next to the monster, which is the one place a
 		// ranged hero never wants to stand.
-		if (liveDistance > 1 && liveDistance <= RangedAttackRange && HasBow(*player)
-		    && LineClearMissile(self, monsterTile)) {
-			// One order per shot. The engine restarts the draw-and-loose animation whenever a second
-			// order lands mid-way, so the arrow never leaves the bow: the old code queued the same
-			// shot on every tick and the monster walked through a rain of nothing.
-			if (shootTarget == target && ticks - shootTick < 14) {
-				lastCombatTick = ticks;
-				return true;
+		// A clean line at any length was the old rule, and the arrows still did not land: the engine
+		// charges dist*dist/2 on the to-hit roll (missiles.cpp, MonsterMHit), so an eleven-tile shot
+		// from a level-one bow is a five-percent coin toss that no amount of lead can fix. The archer
+		// therefore only looses when the roll is worth taking and closes the distance otherwise - the
+		// walk is the price of the hit. Inside that range the lead still matters: the arrow spends
+		// about one tick per tile in the air and a walking monster does not wait for it.
+
+		const ArrowShot shot = PlanArrowShot(*player, Monsters[target], self);
+		const Point aimTile = shot.aimTile;
+		const int flightTicks = shot.flightTicks;
+		const int shotChance = shot.chance;
+		const bool canShoot = shot.canShoot;
+		// The plan's own verdict on why the bow was not drawn from here: which gate refused
+		// it, at what distance, and with what roll. Without this the closing read as the
+		// distance penalty doing it, when it may be the flight test or the hit roll.
+		if (!canShoot && liveDistance <= 8 && ticks % 30 == 0)
+			TraceFmt("bot: no shot at monster %d from %d tiles: chance=%d blocked=%d reached=%d flight=%d", target,
+			    liveDistance, shotChance, shot.blocked ? 1 : 0, shot.reached ? 1 : 0, flightTicks);
+		// An aim that can no longer be shot must be disarmed: the engine keeps loosing arrows at
+		// destParam for as long as destAction stays ACTION_RATTACK (player.cpp re-issues the draw on
+		// the release frame), so a stale order would empty the bow into a column or a corpse.
+		if (!canShoot && player->destAction == ACTION_RATTACK)
+			player->destAction = ACTION_NONE;
+		// No sidestep to a "shooting spot" here. It was tried: whenever the flight was blocked the
+		// archer stepped to the nearest tile with a clean line. At a doorway that tile is behind
+		// her, so she stepped away from the monster, the chase pulled her back on the next tick,
+		// and the two orders ping-ponged - the hero jerked on the spot for as long as the trace
+		// ran. Walking in and letting the flight test say when a shot exists is simpler and is
+		// what a player does: the pillar comes out of the line as she closes, and if it does not,
+		// the sword is the answer.
+		if (canShoot) {
+			// A pack in her face is not a firing position: twenty-five bodies two tiles
+			// wide out-swing any quiver, and the arrows traded there cost more health
+			// than they take. One step out of the ring first - at most once every
+			// twenty ticks, and only when the step is really free. ThreatWithin() returns
+			// the nearest monster index, not a count: "ThreatWithin(...) >= 3" was true
+			// for any monster past the third slot, so she stepped away from a lone
+			// skeleton and lost the shot. The ring is counted now, and a step that cannot
+			// be taken falls through to the shot from where she stands.
+			static int kiteTick = -1000;   // last step out of the ring
+			const bool packOnTop = liveDistance <= 2 && NearbyMonsters(*player, 2) >= 3;
+			if (packOnTop && ticks - kiteTick >= 20 && player->_pmode == PM_STAND) {
+				// A walk begun under a draw is a jump, not a step: the draw is what writes
+				// position.temp (the aim tile). Disarm it for the step, and put the draw
+				// back when the step is refused - a cornered archer has nowhere to go and
+				// must loose from where she stands instead of burning the tick on a step
+				// that never happens (the user: "pressed from all sides she skips shots").
+				const action_id armed = player->destAction;
+				player->destAction = ACTION_NONE;
+				if (StepAway(*player, monsterTile)) {
+					kiteTick = ticks;
+					SetOrderDetail("kite");
+					NoteOrder("kite", self);
+					TraceFmt("bot: kites out of %d monsters on her, monster %d at %d tiles", NearbyMonsters(*player, 2), target, liveDistance);
+					lastCombatTick = ticks;
+					return true;
+				}
+				player->destAction = armed;
 			}
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
-			if (player->position.future != player->position.tile)
-				player->Stop();
+			// A shot is not loosed in the middle of a step. The draw leaves walk mode at once, and
+			// the sprite is drawn from the tile the hero is stepping into until that mode ends: he
+			// blinks one tile ahead on the shot and back again when the next step starts, which is
+			// exactly the "the bot teleports" report. FinishStep() plays the step out (its own last
+			// frame lands the tile on the next engine pass) and the arrow goes out next tick from
+			// the tile it really starts on.
+			if (FinishStep(*player))
+				return true;
+			player->Stop();
 			SetOrderDetail(Monsters[target].name());
-			NoteOrder("shoot", monsterTile);
-			player->destAction = ACTION_ATTACK;
-			player->destParam1 = monsterTile.x;
-			player->destParam2 = monsterTile.y;
-			attacksMade++;
+			NoteOrder("shoot", aimTile);
+			// With a bow in hand the melee order plays the swing animation and no arrow ever exists:
+			// ranged shots are ACTION_RATTACK, and the engine turns it into StartRangeAttack() on the
+			// next ProcessPlayers() pass. DoRangeAttack() then builds the arrow from position.temp on
+			// the release frame (frame _pAFNum - 1), and the order is re-issued by player.cpp at that
+			// same frame for as long as it stays armed - so the animation, not a bot-side timer, sets
+			// the rate of fire. Writing the aim here on every tick of the draw (instead of once per
+			// shot) is what puts the arrow where a walking monster is about to step; re-ordering the
+			// whole attack each tick, as the old code did, only restarted the animation.
+			// Mid-draw means the draw is already running and this write only refreshes its aim;
+			// the engine's release frame (player.cpp:1413) re-issues the draw for as long as
+			// destAction stays ACTION_RATTACK, so the animation sets the rate of fire. Only a
+			// fresh draw is one shot: counting every tick of a draw would inflate attacksMade
+			// and tell the watchdog that a hero plinking at nothing is making progress.
+			const bool midDraw = player->_pmode == PM_RATTACK && player->destAction == ACTION_RATTACK;
+			player->destAction = ACTION_RATTACK;
+			player->destParam1 = aimTile.x;
+			player->destParam2 = aimTile.y;
+			// position.temp is the tile a walk is landing on: DoWalk() copies it into position.tile
+			// on the last frame. Writing the aim into it whenever the bot re-aims threw the hero
+			// onto the monster's tile - jumps of three to seven tiles in one tick, the user's
+			// "the bot teleports by tiles" report. Only a running draw owns temp (the engine's own
+			// StartRangeAttack writes it from destParam on a fresh one).
+			if (midDraw)
+				player->position.temp = WorldTilePosition { static_cast<WorldTileCoord>(aimTile.x), static_cast<WorldTileCoord>(aimTile.y) };
+			if (!midDraw) {
+				attacksMade++;
+				TraceFmt("bot: shoots monster %d from %d tiles, aim (%d,%d) %d ticks out, %d%% to hit, hp %d (%s)", target,
+				    liveDistance, aimTile.x, aimTile.y, flightTicks, shotChance, Monsters[target].hitPoints >> 6,
+				    IsMonsterModeMove(Monsters[target].mode) ? "leading a walker" : "standing still");
+				// One sample per streak, not one per arrow. The draw re-arms itself every ten or so
+				// ticks, and taking the sample afresh on every shot pushed the verdict's own
+				// deadline out with it: the check "flight ticks + 20 since the shot" never came
+				// due, so a monster that could not be hit at all was never written off and the
+				// archer emptied the quiver at it for a whole floor (fifteen arrows at one tile
+				// in the trace, not one hit point lost). The clock starts at the first shot that
+				// found the target unhurt and restarts only when the hit points move or the
+				// target changes.
+				if (shootTarget != target || Monsters[target].hitPoints != shotHitsBefore) {
+					shotHitsBefore = Monsters[target].hitPoints;
+					shotAtTick = ticks;
+				}
+				shootTarget = target;
+				shotFlightTicks = flightTicks;
+				shotFrom = self;
+				shotAimTile = aimTile;
+			}
 			attackedMonster = target;
 			shootTarget = target;
 			shootTick = ticks;
 			lastCombatTick = ticks;
-			TraceFmt("bot: shoots monster %d at (%d,%d) from %d tiles", target, monsterTile.x, monsterTile.y, liveDistance);
 			return true;
+		}
+		// No hunting for a nicer firing position, no backing off: the shot is taken from the tile the
+		// hero already stands on. Stepping to a 'clean spot' is what made the archer stroll into
+		// the pack before loosing anything, and the back-off step read as teleporting. If the line
+		// is blocked from here the shot is simply not taken this tick and normal navigation
+		// (quest, stairs, loot) decides where to go next.
+		// A bow in hand, a good roll and a corner one tile out: the flight dies before it reaches
+		// the body, so the old code walked the rest of the way in and fought the pack at arm's
+		// length - the trace showed her standing beside the monster and swinging a bow at empty
+		// air. A player takes one sidestep instead and shoots from the doorway. Try the eight
+		// neighbours, keep a tile the arrow reaches from and that does not shorten the distance,
+		// and play the step out like any other walk. One look every 25 ticks: a sidestep is a
+		// reposition, not a dance, and a walking monster breaks the line again anyway.
+		if (HasBow(*player) && shot.blocked && aimTile.WalkingDistance(self) <= RangedMaxRange) {
+			static int sideStepTick = -1000;
+			if (ticks - sideStepTick >= 25) {
+				sideStepTick = ticks;
+				Point best {};
+				int bestDistance = -1;
+				for (const Direction dir : AllDirections) {
+					const Point next = self + dir;
+					if (!PosOkPlayer(*player, next))
+						continue;
+					const int nextDistance = next.WalkingDistance(monsterTile);
+					// A step that backs further out of range only turns into a walk back in on the
+					// next tick (the old sidestep did exactly that at every doorway), and a step that
+					// closes in is the melee walk this branch exists to avoid.
+					if (nextDistance > KeepAwayDistance && nextDistance > liveDistance)
+						continue;
+					if (!PlanArrowShot(*player, Monsters[target], next).canShoot)
+						continue;
+					if (nextDistance > bestDistance) {
+						bestDistance = nextDistance;
+						best = next;
+					}
+				}
+				if (bestDistance >= 0 && StepTowards(*player, best)) {
+					SetOrderDetail(Monsters[target].name());
+					NoteOrder("shoot-step", best);
+					lastCombatTick = ticks;
+					TraceFmt("bot: bow sidestep to (%d,%d) for a clear line to monster %d, dist %d", best.x, best.y, target, bestDistance);
+					return true;
+				}
+			}
+		}
+		// A bow does not charge. Walking in from three tiles to one is what the order "chasing
+		// skeleton" was: the walk line was open, so the hero stepped in until the body was
+		// adjacent and the first arrow left the bow in melee, with the pack already swinging.
+		// A ranged hero holds the range instead - one step back, because a corner one tile out
+		// clears from two tiles away, and the next tick takes the shot the step opened. Only
+		// when the arrow physically cannot fly: a missed roll or a weak chance is no reason to
+		// give ground.
+		if (HasBow(*player) && shot.blocked && liveDistance <= 3) {
+			static int holdRangeTick = -1000;
+			if (ticks - holdRangeTick >= 12) {
+				holdRangeTick = ticks;
+				if (StepAway(*player, monsterTile)) {
+					SetOrderDetail(Monsters[target].name());
+					NoteOrder("hold-range", monsterTile);
+					attackedMonster = target;
+					lastCombatTick = ticks;
+					TraceFmt("bot: holding the range from monster %d at %d tiles, stepping off", target, liveDistance);
+					return true;
+				}
+			}
 		}
 		if (liveDistance <= 1) {
 			if (!CanMeleeAttack(*player, monsterTile) && !CanMeleeAttack(*player, Monsters[target].position.tile)) {
@@ -654,10 +1494,13 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			    static_cast<int>(Monsters[target].talkMsg), swingsLanded, swingsIntoAir);
 			// ACTION_ATTACK aims from position.tile (the engine computes GetDirection(tile,
 			// destParam)), so a pending step must land first or the blow is aimed from a tile
-			// the hero has not reached yet.
-			if (player->position.future != player->position.tile)
-				player->Stop();
-			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+			// the hero has not reached yet - and, because the sprite is drawn from the tile he
+			// is stepping into, stopping mid-step made it blink a tile forward and back as well.
+			// FinishStep() lands the step and drops the rest of the run; the swing follows on the
+			// next tick, from a standing hero.
+			if (FinishStep(*player))
+				return true;
+			player->Stop();
 			SetOrderDetail(Monsters[target].name());
 			NoteOrder("attack", monsterTile);
 			player->destAction = ACTION_ATTACK;
@@ -681,7 +1524,22 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// long routes round a wall, and in the open it flipped the step north-south beside a
 		// monster that stood two tiles east - the hero danced between (67,32) and (67,33)
 		// while the route east was re-planned every other tick.
-		if (liveDistance <= 3 && OpenLineOfWalk(*player, self, monsterTile) && StepTowards(*player, monsterTile)) {
+		// Diagnostic: why the bow did not loose before she walked in.
+		if (HasBow(*player) && liveDistance <= 6) {
+			static int lastBowWhyTick = -1000;
+			if (ticks - lastBowWhyTick > 20) {
+				lastBowWhyTick = ticks;
+				// What stopped the arrow, tile and object, so a blocked shot can be read off the trace
+				// without guessing at pillars and door frames.
+				const MissileTrace why = TraceMissileTiles(self, aimTile, MissileID::Arrow, ArrowVelocityInPixels(*player), aimTile);
+				const Object *stopper = FindObjectAtPosition(why.stop);
+				TraceFmt("bot: bow closing, no shot: dist=%d chance=%d blocked=%d reached=%d flight=%d stop=(%d,%d) obj=%d pass=%d walkdist=%d",
+				    liveDistance, shotChance, shot.blocked ? 1 : 0, shot.reached ? 1 : 0, shot.flightTicks,
+				    why.stop.x, why.stop.y, stopper == nullptr ? -1 : static_cast<int>(stopper->_otype),
+				    stopper == nullptr ? -1 : (stopper->_oMissFlag ? 1 : 0), aimTile.WalkingDistance(self));
+			}
+		}
+		if (!HasBow(*player) && liveDistance <= 3 && OpenLineOfWalk(*player, self, monsterTile) && StepTowards(*player, monsterTile)) {
 			SetOrderDetail(Monsters[target].name());
 			NoteOrder("chase-raw", monsterTile);
 			attackedMonster = target;
@@ -697,9 +1555,90 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// along the dominant axis reads as "not further" (max(9, 5) == max(9, 6)) and the
 		// guard let it through. The level-2 trace paced (61,62) -> (61,73) -> (61,62) with
 		// a monster sitting nine tiles east, never once running the route the router had.
-		if (PathTo(*player, monsterTile, false)) {
+		// With a bow in hand the goal is a firing stand, never the body. The order read
+		// "chasing skeleton" all the way in and the first arrow left the bow at one tile:
+		// the walk goal was the monster's own tile, so the only place the line happened to
+		// be clear was the one place a ranged hero never wants to stand.
+		//
+		// The stand is a tile in the band the shot is worth taking from - KeepAwayDistance
+		// to RangedAttackRange - where the flight is already clear. The band matters at
+		// both ends. The first cut scanned two to KeepAwayDistance tiles and kept the
+		// cheapest tile; the cheapest tile is the one nearest the hero, so the moment she
+		// was five tiles out every candidate sat on the near edge of the ring and "go to
+		// the firing stand" was a walk into the pack that stopped two tiles short. And
+		// because the stand was only computed outside KeepAwayDistance, the walk goal at
+		// one to four tiles stayed the monster's tile: one pillar across the line and she
+		// charged the body, then shot it point-blank. Full band, no distance guard, and a
+		// monster with no stand at all is left alone rather than walked into.
+		Point walkGoal = monsterTile;
+		if (HasBow(*player)) {
+			static int standTarget = -1;
+			static int standLogged = -1;
+			static Point standSpot {};
+			static int standUntil = 0;
+			if (standTarget != target || ticks >= standUntil) {
+				standTarget = target;
+				standUntil = ticks + 60;
+				standSpot = Point { -1, -1 };
+				int bestCost = 1 << 20;
+				for (int dy = -RangedAttackRange; dy <= RangedAttackRange; dy++) {
+					for (int dx = -RangedAttackRange; dx <= RangedAttackRange; dx++) {
+						const Point spot { monsterTile.x + dx, monsterTile.y + dy };
+						const int toMonster = spot.WalkingDistance(monsterTile);
+						if (toMonster < KeepAwayDistance || toMonster > RangedAttackRange)
+							continue;
+						if (!PosOkPlayer(*player, spot))
+							continue;
+						if (!PlanArrowShot(*player, Monsters[target], spot).canShoot)
+							continue;
+						const int cost = self.WalkingDistance(spot);
+						if (cost < bestCost) {
+							bestCost = cost;
+							standSpot = spot;
+						}
+					}
+				}
+				if (standSpot.x < 0) {
+					// No clean line anywhere in the band: a monster in a nook. Take the
+					// closest tile that can shoot at all, but still never its own body.
+					for (int dy = -(KeepAwayDistance - 1); dy <= KeepAwayDistance - 1; dy++) {
+						for (int dx = -(KeepAwayDistance - 1); dx <= KeepAwayDistance - 1; dx++) {
+							const Point spot { monsterTile.x + dx, monsterTile.y + dy };
+							const int toMonster = spot.WalkingDistance(monsterTile);
+							if (toMonster < 2 || toMonster >= KeepAwayDistance)
+								continue;
+							if (!PosOkPlayer(*player, spot))
+								continue;
+							if (!PlanArrowShot(*player, Monsters[target], spot).canShoot)
+								continue;
+							const int cost = self.WalkingDistance(spot);
+							if (cost < bestCost) {
+								bestCost = cost;
+								standSpot = spot;
+							}
+						}
+					}
+				}
+			}
+			if (standSpot.x >= 0) {
+				walkGoal = standSpot;
+				if (standLogged != standTarget) {
+					standLogged = standTarget;
+					TraceFmt("bot: firing stand (%d,%d) for monster %d, %d tiles off", standSpot.x, standSpot.y, target, standSpot.WalkingDistance(monsterTile));
+				}
+			} else {
+				if (standLogged == target) {
+					standLogged = -1;
+					TraceFmt("bot: no firing stand for monster %d, holding the range", target);
+				}
+				// Nowhere to shoot from and the body is off limits for a bow: swallow
+				// the tick rather than walk into the pack.
+				return false;
+			}
+		}
+		if (PathTo(*player, walkGoal, false)) {
 			SetOrderDetail(Monsters[target].name());
-			NoteOrder("chase", monsterTile);
+			NoteOrder("chase", walkGoal);
 			attackedMonster = target;
 			chaseTarget = target;
 			lastCombatTick = ticks;
@@ -743,8 +1682,13 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		}
 		// No path and no door in the way: give up on this one for a while. A full-level BFS
 		// already failed inside PathTo, so the monster sits behind a wall pocket.
-		IgnoreMonster(target, ticks + 1200);
-		TraceFmt("bot: monster %d at (%d,%d) has no path to it, leaving it for a while", target, monsterTile.x, monsterTile.y);
+		// A monster three tiles away is not behind a wall pocket: the usual reason a step will not
+		// be taken is another monster standing in the doorway, and that clears in a second or two.
+		// Writing it off for the full twenty seconds is what let the archer walk away from a pack
+		// it could almost touch and come back to it a minute later.
+		const int giveUpTicks = liveDistance <= 4 ? 160 : 1200;
+		IgnoreMonster(target, ticks + giveUpTicks);
+		TraceFmt("bot: monster %d at (%d,%d) has no step towards it, leaving it for %d ticks", target, monsterTile.x, monsterTile.y, giveUpTicks);
 	}
 
 	return false;
@@ -770,6 +1714,25 @@ bool CanMeleeAttack(const Player &player, Point target)
 	if (dir == Direction::West && IsTileSolid(from + Direction::SouthWest))
 		return false;
 	return true;
+}
+
+/** @brief True when the route's very first step lands on a live monster's tile. */
+static bool FirstStepOntoMonster(const Player &player)
+{
+	if (player.walkpath[0] == WALK_NONE)
+		return false;
+	const Direction first = DirectionForWalkCode(player.walkpath[0]);
+	if (first == Direction::NoDirection)
+		return false;
+	const Point next = player.position.tile + first;
+	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
+		const Monster &monster = Monsters[i];
+		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
+			continue;
+		if (monster.position.tile == next)
+			return true;
+	}
+	return false;
 }
 
 /** @brief Run for it: walk to the reachable tile that is furthest from the nearest monster.
@@ -811,8 +1774,15 @@ bool FleeStep(Player &player)
 					continue;
 				if (tile.WalkingDistance(danger) <= threatDistance + 3)
 					continue;
-				if (PathTo(player, tile, false))
-					return true;
+				if (PathTo(player, tile, false)) {
+					// A route whose first step lands on a monster never starts: the engine's
+					// PosOkPlayer() refuses that tile, so the hero stood in the middle of the
+					// pack, re-planned the same step every tick and died there. Drop such a
+					// route and look for another way out; when none is left the caller fights.
+					if (!FirstStepOntoMonster(player))
+						return true;
+					player.Stop();
+				}
 			}
 		}
 	}

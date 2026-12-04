@@ -769,14 +769,38 @@ int LootStep(Player &player)
 			objectForcedUntil = 0;
 			objectOk = false;
 			break;
-		case LootKind::Barrel:
+		case LootKind::Barrel: {
 			SetOrderDetail("a barrel");
+			// A barrel stands on a tile nobody walks on, so a route onto it can only fail - and
+			// it did: "no route to (32,78) from (33,79): exhausted after 2427 tiles (goal
+			// walkable 0)" eight times in sixty ticks while the hero stood right beside it.
+			// The engine smashes a breakable from a neighbouring tile, so swing from there.
+			int barrelIndex = -1;
+			const bool barrelKnown = GetBarrelIndex(pick.at, barrelIndex);
+			if (barrelKnown && pick.at.WalkingDistance(player.position.future) <= 1)
+				return SmashBarrel(player, pick.at, barrelIndex) ? 3 : 0;
 			if (PathTo(player, pick.at, false))
 				return 3;
+			// Too far to hit yet: walk to the reachable tile beside it rather than to the barrel.
+			if (barrelKnown) {
+				Point beside {};
+				int besideDistance = -1;
+				for (const Direction direction : AllDirections) {
+					const Point next = pick.at + direction;
+					const int distance = ReachDistance(next);
+					if (distance < 0 || (besideDistance >= 0 && distance >= besideDistance))
+						continue;
+					beside = next;
+					besideDistance = distance;
+				}
+				if (besideDistance >= 0 && PathTo(player, beside, false))
+					return 3;
+			}
 			containerIgnored = pick.at;
 			containerIgnoreUntil = ticks + 900;
 			barrelOk = false;
 			break;
+		}
 		case LootKind::None:
 			return 0;               // the queue is empty, nothing here to report
 		}

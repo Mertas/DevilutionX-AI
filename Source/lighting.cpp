@@ -15,6 +15,7 @@
 #include "automap.h"
 #include "engine/load_file.hpp"
 #include "engine/points_in_rectangle_range.hpp"
+#include "multi.h"
 #include "player.h"
 #include "utils/attributes.h"
 #include "utils/is_of.hpp"
@@ -662,6 +663,20 @@ void ProcessVisionList()
 	}
 
 	UpdateVision = false;
+}
+
+void ArenaLightHall()
+{
+	// Arena: the hall is lit end to end by design. The engine refuses to draw a
+	// monster on a tile that is not marked as lit (DrawMonsterHelper), which is what
+	// made the far half of the crowd blink out while it moved. Marking every tile as
+	// lit and fully bright keeps the whole horde on screen at any distance.
+	for (int x = 0; x < MAXDUNX; x++) {
+		for (int y = 0; y < MAXDUNY; y++) {
+			dFlags[x][y] |= DungeonFlag::Lit;
+			dLight[x][y] = 0;
+		}
+	}
 }
 
 void lighting_color_cycling()

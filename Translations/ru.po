@@ -11275,6 +11275,10 @@ msgstr "Амулет Приспешника"
 msgid "Gladiator's Ring"
 msgstr "Кольцо Гладиатора"
 
+#: Source/translation_dummy.cpp:596
+msgid "Gravewind"
+msgstr "Могильный Ветер"
+
 # Хотелось бы как-то добавить средний и женский род для всех последующих слов до Doppelganger's включительно. Оловянный дубина/кольцо
 #: Source/translation_dummy.cpp:596
 msgid "Tin"

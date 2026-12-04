@@ -54,6 +54,8 @@ extern bool gbGameDestroyed;
 extern DVL_API_FOR_TEST GameData sgGameInitInfo;
 extern bool gbSelectProvider;
 extern DVL_API_FOR_TEST bool gbIsMultiplayer;
+/** @brief Arena mode: a single player spawned alone in a large lit hall of dungeon level 1. */
+extern bool gbArenaMode;
 extern std::string GameName;
 extern std::string GamePassword;
 extern bool PublicGame;

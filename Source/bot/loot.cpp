@@ -349,21 +349,33 @@ bool IsJunk(const Player &player, const Item &item)
 	return true;
 }
 
+bool SellsManaAndStaves(const Player &player)
+{
+	return player._pClass == HeroClass::Warrior || player._pClass == HeroClass::Rogue;
+}
+
 bool IsMiscJunk(const Player &player, const Item &item)
 {
 	if (item.isEmpty() || item._iClass == ICLASS_QUEST)
 		return false;
 	// Staves sell at Adria (WitchSellOk), never at the smith: SmithWouldBuy() refuses them.
-	// A warrior fights with steel, so a staff is gold whatever the engine thinks of its
-	// requirements; anyone else only sells one they cannot use.
+	// The warrior and the rogue fight with steel or a bow, so a staff is gold whatever the
+	// engine thinks of its requirements; anyone else only sells one they cannot use.
 	if (item._itype == ItemType::Staff)
-		return item.IDidx != IDI_LAZSTAFF && (player._pClass == HeroClass::Warrior || !player.CanUseItem(item));
-	if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
-		return player._pClass == HeroClass::Warrior;
+		return item.IDidx != IDI_LAZSTAFF && (SellsManaAndStaves(player) || !player.CanUseItem(item));
+	if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA) {
+		// A hero who knows an attack spell drinks these whatever his class line says: the
+		// old class test sold the mage's flasks back to Adria right after he looted them.
+		if (UsesManaPotions(player))
+			return false;
+		return true;
+	}
 	if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL) {
 		// The same number the town visit stocks up to: selling below it turned the Adria stop
 		// into an undo of Pepin's counter (buy seven, sell four, buy them again next visit).
 		// Only a real surplus is sold, and the pack keeps a small reserve besides.
+		if (!UsesHealthPotions(player))
+			return true; // a shielded mage has no use for healing flasks
 		return PackPotionCount(player) > 3 && CountHealingPotions(player) > PotionStockGoal;
 	}
 	// Rejuvenation flasks are gold, not belt stock: the hero asked for them to be sold, and
@@ -433,6 +445,25 @@ static quest_id QuestForQuestItem(_item_indexes id)
  * (a staff the smith refuses, an item with no free body slot) is pure luggage, and the
  * pack that holds it eventually refuses loot that does have value.
  */
+/**
+ * @brief True when this flask is one the hero's class never drinks.
+ *
+ * The archer takes no mana flasks and the shielded mage takes no healing flasks, whether
+ * the pack has room or not: the "a floor is left empty" rule below used to sweep them up
+ * for resale and filled the pack with bottles nobody would ever drink.
+ */
+static bool IsUnwantedPotion(const Player &player, const Item &item)
+{
+	if (item._itype != ItemType::Misc)
+		return false;
+	if ((item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA) && !UsesManaPotions(player))
+		return true;
+	if ((item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL) && !UsesHealthPotions(player))
+		return true;
+	return false;
+}
+
+
 bool WantsLootItem(const Player &player, const Item &item)
 {
 	if (item.isEmpty())
@@ -454,26 +485,31 @@ bool WantsLootItem(const Player &player, const Item &item)
 	// with a price tag comes along; the "is this worth a cell" debate below only starts when
 	// the pack fills up, and that is what the walk home is for. The reported symptom was a
 	// floor declared looted with dozens of piles still lying on it.
+	// A flask the class never drinks is not loot, room in the pack or not.
+	if (IsUnwantedPotion(player, item))
+		return false;
 	if (FreeInventoryCells(player) > 6 && SellPrice(item) > 0)
 		return true;
 	if (item._itype == ItemType::Misc) {
-		// A warrior has no spells worth drinking for: mana potions are dead weight. Do not
-		// pick them up, do not stock them on the belt, do not buy them.
-		if ((item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA) && player._pClass == HeroClass::Warrior)
+		// The warrior and the rogue have no spell worth drinking for: mana potions are dead
+		// weight. Do not pick them up, do not stock them on the belt, do not buy them.
+		if ((item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA) && !UsesManaPotions(player))
 			return false;
 		if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL) {
 			// The belt holds the flasks the hero drinks from; the pack keeps a small reserve
 			// and Adria buys the rest. Taking every flask on the floor filled the pack with
 			// potions and left the town trip with nothing to sell.
+			if (!UsesHealthPotions(player))
+				return false; // the shielded mage leaves healing flasks where they lie
 			return PackPotionCount(player) < 3;
 		}
 		return true;                        // potions, scrolls and books are consumed
 	}
 	// A staff is Adria's business: SmithWouldBuy() refuses them, so IsJunk() says "not junk"
-	// and the piece stayed on the floor although the witch pays for it. A staff this hero
-	// cannot use is luggage that turns into gold.
+	// and the piece stayed on the floor although the witch pays for it. A staff the warrior or
+	// the rogue will never raise is luggage that turns into gold.
 	if (item._itype == ItemType::Staff && item._iClass != ICLASS_QUEST && item.IDidx != IDI_LAZSTAFF
-	    && (player._pClass == HeroClass::Warrior || !player.CanUseItem(item)))
+	    && (SellsManaAndStaves(player) || !player.CanUseItem(item)))
 		return true;
 	// Blue drops are the reason to sweep a floor: the piece may be an upgrade, Cain can name
 	// it, and an unidentified unique belongs in the stash. IsJunk() deliberately refuses to
@@ -500,6 +536,30 @@ bool WantsLootItem(const Player &player, const Item &item)
 		return item._iIvalue >= 100;        // cheap junk only clogs the pack on a deep dive
 	const int worn = WornValueFor(player, item);
 	return worn >= 0 && item._iIvalue > worn;
+}
+
+/**
+ * @brief True when the hero can actually take this pile: wanted, and the pack has a hole for it.
+ *
+ * "There is loot on the floor" and "there is loot worth walking to" are not the same answer.
+ * LootLeft() said yes to every pile, so a hero whose pack was down to five scattered cells
+ * stood on a cleared hall for twenty thousand ticks: the sweep would not end, the descent
+ * stayed on hold, and every walk to a pile ended in "no room in the pack". The pack grid is
+ * asked the engine's own question (CanFitItemInInventory), so "swept" now means the floor
+ * holds nothing the hero could carry.
+ *
+ * A quest piece is the one exception: the pickup drops the cheapest thing carried to make room
+ * for it, so it is worth the walk even when the grid says no.
+ */
+bool CanTakeLootItem(const Player &player, const Item &item)
+{
+	if (!WantsLootItem(player, item))
+		return false;
+	if (item.isGold())
+		return true;
+	if (item._iClass == ICLASS_QUEST)
+		return true;
+	return CanFitItemInInventory(player, item);
 }
 
 /** @brief First junk item in the pack, or -1 when there is nothing to sell. */
@@ -580,6 +640,10 @@ bool BetterThanWorn(const Player &player, const Item &candidate)
 		if (candidateBow != wornBow)
 			return candidateBow;
 	}
+	// A staff is gold, not a weapon, to the classes that sell staves (see SellsManaAndStaves):
+	// the gear pass refuses to raise one, so buying one would only carry it to Adria at a loss.
+	if (candidate._itype == ItemType::Staff && SellsManaAndStaves(player))
+		return false;
 	const int wornScore = WornScoreFor(player, candidate);
 	if (wornScore <= 0)
 		return true;                // nothing worn there: any usable piece is an improvement

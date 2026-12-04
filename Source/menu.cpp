@@ -6,8 +6,6 @@
 
 #include <cstdint>
 
-#include "bot/state.h"
-#include "bot/trace.h"
 
 #include "DiabloUI/diabloui.h"
 #include "DiabloUI/settingsmenu.h"
@@ -70,14 +68,29 @@ bool InitMenu(_selhero_selections type)
 
 bool InitSinglePlayerMenu()
 {
+	gbArenaMode = false;
 	gbIsMultiplayer = false;
 	return InitMenu(SELHERO_NEW_DUNGEON);
 }
 
 bool InitMultiPlayerMenu()
 {
+	gbArenaMode = false;
 	gbIsMultiplayer = true;
 	return InitMenu(SELHERO_CONNECT);
+}
+
+/**
+ * @brief Arena: pick a hero (and difficulty in the same dialog) and drop into a lit hall.
+ *
+ * No network game is created, so the menu dialog used for single player is reused; the
+ * hero selection screen is where the difficulty is chosen.
+ */
+bool InitArenaMenu()
+{
+	gbArenaMode = true;
+	gbIsMultiplayer = false;
+	return InitMenu(SELHERO_NEW_DUNGEON);
 }
 
 void PlayIntro()
@@ -107,23 +120,6 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 	} else if (!gbIsMultiplayer) {
 		pSaveNumberFromOptions = gbIsHellfire ? &GetOptions().Hellfire.lastSinglePlayerHero : &GetOptions().Diablo.lastSinglePlayerHero;
 		gSaveNumber = **pSaveNumberFromOptions;
-		if (bot::ConsumeAutoNewGame()) {
-			// After a death the bot asks for exactly what a player does by hand: ESC -> New Game ->
-			// pick the same hero -> Normal. The dialogs are skipped and their answers are given
-			// here, so the engine builds a fresh world around that character.
-			pfile_read_player_from_save(gSaveNumber, Players[0]);
-			// A new game begins in town with a fresh dungeon: keeping the saved floor put the hero
-			// back on level 8 with the same seed and she died in the same fight five times in a row
-			// ("died at tick 2038" every time), which looks exactly like "no new game started".
-			Players[0].plrlevel = 0;
-			for (bool &visited : Players[0]._pLvlVisited)
-				visited = false;
-			dlgresult = SELHERO_NEW_DUNGEON;
-			gameData->nDifficulty = DIFF_NORMAL;
-			gbLoadGame = false;
-			bot::RequestStateReset();
-			bot::Trace("bot: answering the hero dialog with the saved hero, a new world on Normal");
-		} else {
 		UiSelHeroSingDialog(
 		    pfile_ui_set_hero_infos,
 		    pfile_ui_save_create,
@@ -133,7 +129,6 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 		    &gSaveNumber,
 		    &gameData->nDifficulty);
 
-		}
 		gbLoadGame = (dlgresult == SELHERO_CONTINUE);
 		if (!gbLoadGame && dlgresult != SELHERO_PREVIOUS) {
 			// The hero-list scan (pfile_ui_set_hero_infos) unpacks every readable slot into
@@ -194,6 +189,10 @@ void mainmenu_loop()
 			break;
 		case MAINMENU_MULTIPLAYER:
 			if (!InitMultiPlayerMenu())
+				done = true;
+			break;
+		case MAINMENU_ARENA:
+			if (!InitArenaMenu())
 				done = true;
 			break;
 		case MAINMENU_ATTRACT_MODE:

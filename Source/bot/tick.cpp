@@ -47,6 +47,7 @@
 #include "menu.h"
 #include "player.h"
 #include "items.h"
+#include "spells.h"
 #include "quests.h"
 #include "utils/log.hpp"
 
@@ -590,6 +591,7 @@ void Tick()
 		}
 	}
 	UpdateSwingVerdict();
+	UpdateShotVerdict();
 	OnFirstTick(player);
 
 	const Point self = player->position.tile;
@@ -599,12 +601,71 @@ void Tick()
 	UpdateHeroUpkeep(player, self);
 	BreakStuckAnimations(player, self);
 	NormalModeUpkeep(player);
+	if (gbArenaMode && leveltype != DTYPE_TOWN) {
+		// Arena: the stairs down open when the hall is empty, but the walk to them waits for the
+		// loot sweep and for the town trip that loot has earned: cast a scroll of town portal,
+		// sell and restock, step back through it, and only then go down.
+		// In town this block must stay out of the way: ArenaPortalTarget is a hall tile, and
+		// ordering a walk to it from Tristram re-routed every shop errand to a spot that does
+		// not exist there - the hero shuttled between the pad and Adria until the clock ran out.
+		const Point arenaPortal = ArenaPortalTarget();
+		// The walk to the staircase waits for the loot sweep, but a pile the pack cannot take
+		// is not loot: nothing more can be picked up, and the loot trip home is a trap - it
+		// puts the hero back into a hall rebuilt from the level file while the same piles still
+		// lie on the floor. In the reporting run the pack sat at fourteen pieces and five
+		// scattered cells, LootLeft() said "still loot" for every pile under six cells, and the
+		// hero wandered sector after sector with the portal open behind her. LootLeft() now
+		// answers with the pack in hand, so this is the normal exit; the crowded-pack and
+		// stuck-loot clauses stay as valves for what the grid cannot see.
+		const bool lootLeftNow = LootLeft(*player);
+		const bool lootDone = !lootLeftNow || FreeInventoryCells(*player) <= 2 || (lootStuckSince >= 0 && ticks - lootStuckSince > LootGiveUpTicks);
+		if (arenaPortal.x >= 0 && !wantTown && lootDone && !IsBusy(*player) && player->position.tile != arenaPortal && PathTo(*player, arenaPortal, false)) {
+			lastOrderWhy = "arena portal";
+			// Once per portal, not once per tick: the walk re-orders PathTo every frame and the
+			// trace filled with the same line an entire hall long.
+			static Point reportedPortal { -1, -1 };
+			static int reportedPortalTick = -100000;
+			if (arenaPortal != reportedPortal || ticks - reportedPortalTick > 300) {
+				reportedPortal = arenaPortal;
+				reportedPortalTick = ticks;
+				TraceFmt("bot: arena portal is open at (%d,%d), walking in (cells %d, takeable loot left %d)",
+				    arenaPortal.x, arenaPortal.y, FreeInventoryCells(*player), lootLeftNow ? 1 : 0);
+			}
+			return;
+		}
+	}
 	// Get off the stair tile immediately: standing on it re-arms the level trigger,
 	// so the engine ping-pongs the player between two floors.
 	if (stairsGuard > 0) {
+		// The tile the hero arrived on: stepping back onto it trips the stair again,
+		// and the arena bounces the hero between halls instead of fighting the next one.
+		static Point guardOrigin { -1, -1 };
+		if (stairsGuard == 90) {
+			guardOrigin = self;
+			TraceFmt("bot: stairs guard begins at (%d,%d), tick %d", self.x, self.y, ticks);
+		}
 		stairsGuard--;
-		if (!IsBusy(*player))
+		// The guard exists to walk the hero off the stair tile, not to stand under the
+		// welcome party: whatever already spawned around the landing is shot first, or
+		// the first seconds on a new floor are free hits.
+		int guardDistance = 1;
+		int guardTarget = ChooseTarget(player, self, false, false, guardDistance);
+		if (guardTarget < 0 || guardDistance > DefenseRadius) {
+			int guardShot = 0;
+			const int shot = ShootableMonster(*player, self, RangedMaxRange, guardShot);
+			if (shot >= 0) {
+				guardTarget = shot;
+				guardDistance = guardShot;
+			}
+		}
+		if (guardTarget >= 0 && AttackOrApproach(player, self, guardTarget, guardDistance)) {
+			TraceFmt("bot: stairs guard attacks monster %d from %d tiles (tick %d, %d guard ticks left)", guardTarget, guardDistance, ticks, stairsGuard);
+			return;
+		}
+		if (!IsBusy(*player) && !StepAway(*player, guardOrigin))
 			WanderStep(*player);
+		if (stairsGuard == 0)
+			guardOrigin = { -1, -1 };
 		return;
 	}
 
@@ -918,6 +979,31 @@ void Tick()
 	if (!IsBusy(*player) && ThreatWithin(*player, 6) < 0 && DrinkStatElixir(*player)) {
 		NoteOrder("elixir");
 		return;
+	}
+	// The mage's pact: healing flasks are not stocked, so the shield must be up. Cast it
+	// before anything else in the dungeon; the engine keeps it until the mana runs dry.
+	// A retry gap of thirty ticks keeps a cancelled cast from eating every frame in melee.
+	static int lastShieldTick = -100000;
+	const int shieldLevel = player->GetSpellLevel(SpellID::ManaShield);
+	if (NormalMode() && currlevel > 0 && shieldLevel > 0 && !UsesHealthPotions(*player)
+	    && !player->pManaShield
+	    && !IsBusy(*player) && ticks - lastShieldTick > 30) {
+		const int shieldCost = GetManaAmount(*player, SpellID::ManaShield);
+		if (shieldCost > 0 && player->_pMana >= shieldCost) {
+			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
+			player->queuedSpell.spellId = SpellID::ManaShield;
+			player->queuedSpell.spellType = SpellType::Spell;
+			player->queuedSpell.spellFrom = 0;
+			player->queuedSpell.spellLevel = shieldLevel;
+			player->destAction = ACTION_SPELL;
+			player->destParam1 = player->position.tile.x;
+			player->destParam2 = player->position.tile.y;
+			player->destParam3 = shieldLevel;
+			lastShieldTick = ticks;
+			TraceFmt("bot: mana shield up (mana %d, cost %d)", player->_pMana >> 6, shieldCost >> 6);
+			NoteOrder("mana-shield");
+			return;
+		}
 	}
 	// A healing scroll is a potion in paper form: use one when the belt has run out.
 	if (player->_pHitPoints * 3 < player->_pMaxHP && CountBeltPotions(*player) == 0

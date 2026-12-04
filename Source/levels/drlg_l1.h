@@ -13,6 +13,8 @@
 namespace devilution {
 
 void PlaceMiniSetRandom(const Miniset &miniset, int rndper);
+/** Arena: stamp a stairs-down miniset into the bare hall; returns false if no room. */
+bool PlaceArenaStairsDown(WorldTilePosition nearGrid, WorldTilePosition &placed);
 WorldTilePosition SelectChamber();
 void CreateL5Dungeon(uint32_t rseed, lvl_entry entry);
 void LoadPreL1Dungeon(const char *path);

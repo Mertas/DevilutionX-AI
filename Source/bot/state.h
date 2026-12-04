@@ -77,6 +77,15 @@ constexpr int ShopKeyDelay = 4;
 /** @brief Loot and chests wait while a monster stands this close: fight first, collect after. */
 constexpr int LootSafeRadius = 3;
 
+/**
+ * @brief In the clear pass a pile this close is taken right away, before the sweep moves on.
+ *
+ * The bow kills from up to eight tiles, so the drop of a fight the hero just won can land that
+ * far away; the reach has to cover it or the pack stays shut while the hero walks off to an
+ * unexplored corner and leaves the corpse's loot behind.
+ */
+constexpr int ClearLootReach = 10;
+
 /** @brief Ticks a pickup that is already under way keeps the tick (only a melee monster breaks it). */
 constexpr int PickupCommitTicks = 90;
 
@@ -100,6 +109,9 @@ constexpr int SweepFocusTicks = 150;
 
 /** @brief Healing potions the town visit stocks up to (belt and pack together). */
 constexpr int PotionStockGoal = 15;
+
+/** @brief Mana flasks a caster keeps in the pack and on the belt. */
+constexpr int ManaStockGoal = 4;
 
 /** @brief From this character level the bot rushes down instead of sweeping. */
 constexpr int RushLevel = 15;
@@ -196,6 +208,8 @@ extern int stepsTaken;
 extern int stepsRefused;
 
 extern int heartbeat;
+/** @brief Tile jumps landed without a walk animation (the "the bot teleports" report). */
+extern int teleports;
 
 extern int attacksMade;
 
@@ -295,6 +309,14 @@ extern int swingTarget;
 /** @brief Target of the last bow order and when it was given (one order per shot). */
 extern int shootTarget;
 extern int shootTick;
+/** @brief Tick of the last sidestep taken to line up a shot (kept apart so she does not dance). */
+extern int shootSpotTick;
+/** @brief The last arrow: its monster's blood, the tick, the flight time and the two ends of the line. */
+extern int shotHitsBefore;
+extern int shotAtTick;
+extern int shotFlightTicks;
+extern Point shotFrom;
+extern Point shotAimTile;
 
 extern Point lastLoopPosition;
 

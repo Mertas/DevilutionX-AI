@@ -81,6 +81,7 @@ void ActivateVision(Point position, int r, size_t id);
 void ChangeVisionRadius(size_t id, int r);
 void ChangeVisionXY(size_t id, Point position);
 void ProcessVisionList();
+void ArenaLightHall();
 void lighting_color_cycling();
 
 constexpr int MaxCrawlRadius = 18;

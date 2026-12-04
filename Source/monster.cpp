@@ -21,12 +21,14 @@
 #include <fmt/format.h>
 
 #include "bot/state.h"
+#include "bot/trace.h"
 #include "control.h"
 #include "crawl.hpp"
 #include "cursor.h"
 #include "dead.h"
 #include "engine/load_cl2.hpp"
 #include "engine/load_file.hpp"
+#include "engine/path.h"
 #include "engine/points_in_rectangle_range.hpp"
 #include "engine/random.hpp"
 #include "engine/render/clx_render.hpp"
@@ -226,12 +228,109 @@ void InitMonster(Monster &monster, Direction rd, size_t typeIndex, Point positio
 		monster.armorClass += HellAcBonus;
 		monster.resistance = monster.data().resistanceHell;
 	}
+
+	if (gbArenaMode && currlevel > 1) {
+		// Arena: every hall is one notch above the last one - the pack gains hit points,
+		// damage and a little armour per floor, so a run climbs instead of looping flat.
+		const int steps = std::min(currlevel - 1, 14);
+		monster.maxHitPoints += (monster.maxHitPoints / 10) * steps;
+		monster.hitPoints = monster.maxHitPoints;
+		monster.minDamage += steps;
+		monster.maxDamage += steps;
+		monster.minDamageSpecial += steps;
+		monster.maxDamageSpecial += steps;
+		monster.armorClass += steps;
+	}
+}
+
+namespace {
+
+bool ArenaReachGrid[MAXDUNX][MAXDUNY];
+Point ArenaReachQueue[MAXDUNX * MAXDUNY];
+
+/// Tiles around the hero spawn that stay free of monsters.
+/// Arena: only the tile under the hero stays free, the hall is packed corner to corner.
+constexpr int ArenaSpawnClearance = 0;
+
+/// Side of the square Arena hall in tiles (see GenerateArena() in drlg_l1.cpp).
+constexpr int ArenaHallSize = 72;
+
+/// Ticks the Arena crowd stands still after a floor loads, so the hero is not
+/// hit before the screen fades in.
+int ArenaGraceTicks = 0;
+
+} // namespace
+
+/**
+ * @brief Flood-fills the walkable floor of the Arena hall from the hero spawn.
+ *
+ * Cathedral wall patterns leave walkable floor tiles behind the outer wall of
+ * the hall. Those tiles are sealed off, yet CanPlaceMonster() would scatter
+ * monsters onto them, and such a monster can never be reached - the hall then
+ * never clears and the portal never opens.
+ */
+void BuildArenaReachGrid()
+{
+	memset(ArenaReachGrid, 0, sizeof(ArenaReachGrid));
+	if (!InDungeonBounds(ViewPosition))
+		return;
+
+	size_t head = 0;
+	size_t tail = 0;
+	ArenaReachGrid[ViewPosition.x][ViewPosition.y] = true;
+	ArenaReachQueue[tail++] = ViewPosition;
+
+	static constexpr Displacement Directions[] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+	while (head < tail) {
+		const Point current = ArenaReachQueue[head++];
+		for (const Displacement &direction : Directions) {
+			const Point next = current + direction;
+			if (!InDungeonBounds(next) || ArenaReachGrid[next.x][next.y])
+				continue;
+			if (!IsTileWalkable(next))
+				continue;
+			ArenaReachGrid[next.x][next.y] = true;
+			ArenaReachQueue[tail++] = next;
+		}
+	}
+
+	// One-shot picture of the south-east corner: '#' solid, 'w' walkable but cut off
+	// from the spawn, 'R' walkable and reachable. "Monsters on tiles nobody can walk
+	// to" is otherwise a guess about what the cathedral wall patterns left behind.
+	static bool gridDumped = false;
+	if (!gridDumped) {
+		gridDumped = true;
+		for (int y = 90; y < MAXDUNY; y++) {
+			std::string row;
+			row.reserve(MAXDUNX - 85);
+			for (int x = 85; x < MAXDUNX; x++) {
+				const Point tile { x, y };
+				row += !IsTileWalkable(tile) ? '#' : (ArenaReachGrid[x][y] ? 'R' : 'w');
+			}
+			bot::TraceFmt("arena grid y=%d %s", y, row.c_str());
+		}
+	}
 }
 
 bool CanPlaceMonster(Point position)
 {
-	return InDungeonBounds(position)
-	    && dMonster[position.x][position.y] == 0
+	if (!InDungeonBounds(position))
+		return false;
+	if (gbArenaMode) {
+		// Arena: the hall is packed right up to the hero. Visible tiles are fair
+		// game too, otherwise the hero's own light radius leaves an empty ring
+		// around him and monsters look like they spawn at a distance.
+		if (position.WalkingDistance(ViewPosition) <= ArenaSpawnClearance)
+			return false;
+		// Never scatter monsters into floor tiles sealed off behind the outer wall.
+		if (!ArenaReachGrid[position.x][position.y])
+			return false;
+		return dMonster[position.x][position.y] == 0
+		    && dPlayer[position.x][position.y] == 0
+		    && !TileContainsSetPiece(position)
+		    && !IsTileOccupied(position);
+	}
+	return dMonster[position.x][position.y] == 0
 	    && dPlayer[position.x][position.y] == 0
 	    && !IsTileVisible(position)
 	    && !TileContainsSetPiece(position)
@@ -265,6 +364,8 @@ void PlaceGroup(size_t typeIndex, size_t num, Monster *leader = nullptr, bool le
 	uint8_t placed = 0;
 
 	for (int try1 = 0; try1 < 10; try1++) {
+		if (placed != 0)
+			bot::TraceFmt("dbg: PlaceGroup rollback placed=%u active=%d", static_cast<unsigned>(placed), static_cast<int>(ActiveMonsterCount));
 		while (placed != 0) {
 			ActiveMonsterCount--;
 			placed--;
@@ -281,8 +382,15 @@ void PlaceGroup(size_t typeIndex, size_t num, Monster *leader = nullptr, bool le
 			yp = position.y;
 		} else {
 			do {
-				xp = GenerateRnd(80) + 16;
-				yp = GenerateRnd(80) + 16;
+				if (gbArenaMode) {
+					// Scatter over the Arena hall itself. The regular 80x80 field starts
+					// at 16, which in the smaller Arena room left the hero's corner empty.
+					xp = ViewPosition.x - ArenaHallSize / 2 + GenerateRnd(ArenaHallSize);
+					yp = ViewPosition.y - ArenaHallSize / 2 + GenerateRnd(ArenaHallSize);
+				} else {
+					xp = GenerateRnd(80) + 16;
+					yp = GenerateRnd(80) + 16;
+				}
 			} while (!CanPlaceMonster({ xp, yp }));
 		}
 		int x1 = xp;
@@ -440,6 +548,7 @@ void ClearMVars(Monster &monster)
 
 void ClrAllMonsters()
 {
+	bot::TraceFmt("dbg: ClrAllMonsters active=%d", static_cast<int>(ActiveMonsterCount));
 	for (auto &monster : Monsters) {
 		ClearMVars(monster);
 		monster.goal = MonsterGoal::None;
@@ -593,6 +702,7 @@ tl::expected<void, std::string> LoadDiabMonsts()
 
 void DeleteMonster(size_t activeIndex)
 {
+	bot::TraceFmt("dbg: DeleteMonster idx=%zu active_before=%d", activeIndex, static_cast<int>(ActiveMonsterCount));
 	const Monster &monster = Monsters[ActiveMonsters[activeIndex]];
 	if ((monster.flags & MFLAG_BERSERK) != 0) {
 		AddUnLight(monster.lightId);
@@ -3270,6 +3380,7 @@ tl::expected<void, std::string> PrepareUniqueMonst(Monster &monster, UniqueMonst
 
 void InitLevelMonsters()
 {
+	bot::TraceFmt("dbg: InitLevelMonsters currlevel=%d active_before=%d", currlevel, static_cast<int>(ActiveMonsterCount));
 	LevelMonsterTypeCount = 0;
 	monstimgtot = 0;
 
@@ -3536,6 +3647,11 @@ void WeakenNaKrul()
 
 void InitGolems()
 {
+	// Arena heroes start with no golems: the four holding-cell placeholders would otherwise
+	// count as living monsters forever and keep the exit portal from opening.
+	if (gbArenaMode)
+		return;
+
 	if (!setlevel) {
 		for (int i = 0; i < MAX_PLRS; i++)
 			AddMonster(GolemHoldingCell, Direction::South, 0, false);
@@ -3551,7 +3667,8 @@ tl::expected<void, std::string> InitMonsters()
 		LoadDiabMonsts();
 
 	int nt = numtrigs;
-	if (currlevel == 15)
+	// Arena halls carry no triggers: floor 15 must not reach for trigs[0].
+	if (currlevel == 15 && numtrigs > 0)
 		nt = 1;
 	for (int i = 0; i < nt; i++) {
 		for (int s = -2; s < 2; s++) {
@@ -3559,10 +3676,10 @@ tl::expected<void, std::string> InitMonsters()
 				DoVision(trigs[i].position + Displacement { s, t }, 15, MAP_EXP_NONE, false);
 		}
 	}
-	if (!gbIsSpawn)
+	if (!gbIsSpawn && !gbArenaMode)
 		RETURN_IF_ERROR(PlaceQuestMonsters());
 	if (!setlevel) {
-		if (!gbIsSpawn)
+		if (!gbIsSpawn && !gbArenaMode)
 			RETURN_IF_ERROR(PlaceUniqueMonsters());
 		size_t na = 0;
 		for (int s = 16; s < 96; s++) {
@@ -3577,6 +3694,11 @@ tl::expected<void, std::string> InitMonsters()
 		if (ActiveMonsterCount + numplacemonsters > MaxMonsters - 10)
 			numplacemonsters = MaxMonsters - 10 - ActiveMonsterCount;
 		totalmonsters = ActiveMonsterCount + numplacemonsters;
+		if (gbArenaMode) {
+			// Arena: a full hall - 190 monsters. A hall cleared before the town trip
+			// stays empty when the engine reloads it on the way back.
+			totalmonsters = ArenaFloorCleared() ? 0 : MaxMonsters - 10;
+		}
 		int numscattypes = 0;
 		size_t scattertypes[NUM_MTYPES];
 		for (size_t i = 0; i < LevelMonsterTypeCount; i++) {
@@ -3585,6 +3707,9 @@ tl::expected<void, std::string> InitMonsters()
 				numscattypes++;
 			}
 		}
+		if (gbArenaMode)
+			BuildArenaReachGrid(); // Arena: know which floor tiles the hero can actually reach
+		int attempts = 0;
 		while (ActiveMonsterCount < totalmonsters) {
 			const size_t typeIndex = scattertypes[GenerateRnd(numscattypes)];
 			if (currlevel == 1 || FlipCoin())
@@ -3593,7 +3718,30 @@ tl::expected<void, std::string> InitMonsters()
 				na = GenerateRnd(2) + 2;
 			else
 				na = GenerateRnd(3) + 3;
+			if (gbArenaMode) {
+				if (na > totalmonsters - ActiveMonsterCount)
+					na = totalmonsters - ActiveMonsterCount;
+				// The head count is fixed here, so don't spin forever when the hall is packed.
+				if (++attempts > 2000)
+					break;
+			}
 			PlaceGroup(typeIndex, na);
+		}
+		if (gbArenaMode) {
+			// Measured spawn distance: the visible ring of monsters used to be a
+			// private artifact of the old 12-tile clearing, so keep the number in
+			// the trace instead of guessing at it from a screenshot.
+			ArenaGraceTicks = 60; // the crowd stays quiet for ~3 s so the hero is not hit on the fade-in
+			int nearest = 1 << 30;
+			int near8 = 0;
+			for (size_t i = 0; i < ActiveMonsterCount; i++) {
+				const int distance = Monsters[ActiveMonsters[i]].position.tile.WalkingDistance(ViewPosition);
+				if (distance < nearest)
+					nearest = distance;
+				if (distance <= 8)
+					near8++;
+			}
+			bot::TraceFmt("arena spawn: active=%d nearest=%d near8=%d clearance=%d", ActiveMonsterCount, nearest, near8, ArenaSpawnClearance);
 		}
 	}
 	for (int i = 0; i < nt; i++) {
@@ -4061,6 +4209,7 @@ void DeleteMonsterList()
 		if (Monsters[ActiveMonsters[i]].isInvalid) {
 			if (pcursmonst == static_cast<int>(ActiveMonsters[i])) // Unselect monster if player highlighted it
 				pcursmonst = -1;
+			bot::TraceFmt("dbg: DeleteMonsterList victim type=%d hp=%d at (%d,%d)", static_cast<int>(Monsters[ActiveMonsters[i]].type().type), Monsters[ActiveMonsters[i]].hitPoints, Monsters[ActiveMonsters[i]].position.tile.x, Monsters[ActiveMonsters[i]].position.tile.y);
 			DeleteMonster(i);
 		} else {
 			i++;
@@ -4071,6 +4220,10 @@ void DeleteMonsterList()
 void ProcessMonsters()
 {
 	DeleteMonsterList();
+
+	if (gbArenaMode && ArenaGraceTicks > 0)
+		ArenaGraceTicks--;
+	const bool arenaGrace = gbArenaMode && ArenaGraceTicks > 0;
 
 	assert(ActiveMonsterCount <= MaxMonsters);
 	for (size_t i = 0; i < ActiveMonsterCount; i++) {
@@ -4124,17 +4277,22 @@ void ProcessMonsters()
 				monster.activeForTicks--;
 			}
 		}
-		while (true) {
-			if (!*GetOptions().Gameplay.blindMonsters) {
-				if ((monster.flags & MFLAG_SEARCH) == 0 || !AiPlanPath(monster)) {
-					AiProc[static_cast<int8_t>(monster.ai)](monster);
+		if (arenaGrace) {
+			// Arena floor just loaded: the hall is packed right up to the hero, so the
+			// crowd stays put for a few ticks instead of hitting him on frame one.
+		} else {
+			while (true) {
+				if (!*GetOptions().Gameplay.blindMonsters) {
+					if ((monster.flags & MFLAG_SEARCH) == 0 || !AiPlanPath(monster)) {
+						AiProc[static_cast<int8_t>(monster.ai)](monster);
+					}
 				}
+
+				if (!UpdateModeStance(monster))
+					break;
+
+				GroupUnity(monster);
 			}
-
-			if (!UpdateModeStance(monster))
-				break;
-
-			GroupUnity(monster);
 		}
 		if (monster.mode != MonsterMode::Petrified && (monster.flags & MFLAG_ALLOW_SPECIAL) == 0) {
 			monster.animInfo.processAnimation((monster.flags & MFLAG_LOCK_ANIMATION) != 0);

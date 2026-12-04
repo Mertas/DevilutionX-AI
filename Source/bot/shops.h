@@ -67,6 +67,7 @@ struct ShopVisit {
 extern ShopVisit shop;
 extern bool townSoldOut;
 extern bool townPotionsDone;
+extern bool townManaDone;
 extern bool townUpgradeDone;
 extern bool townHealDone;
 extern bool townIdentifyDone;
@@ -80,6 +81,7 @@ extern int restockFailedTick;
 extern ShopVisit shop;
 extern bool townSoldOut;
 extern bool townPotionsDone;
+extern bool townManaDone;
 extern bool townUpgradeDone;
 extern bool townHealDone;
 extern bool townIdentifyDone;

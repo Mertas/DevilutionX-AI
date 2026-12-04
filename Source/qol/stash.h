@@ -117,5 +117,17 @@ int FillStashWithUniques(Player &player, unsigned firstPage);
  * @return The number of items that were placed.
  */
 int DevxFillStashFromEnv();
+/**
+ * @brief Development helper: rerolls every unique item in the stash from the current item table.
+ * @param player The player used to roll the item powers.
+ * @return The number of unique items that were rerolled.
+ */
+int RerollStashUniques(Player &player);
+
+/**
+ * @brief Development helper: calls RerollStashUniques() once when DEVX_STASH_REROLL is set.
+ * @return The number of unique items that were rerolled.
+ */
+int DevxRerollStashFromEnv();
 
 } // namespace devilution

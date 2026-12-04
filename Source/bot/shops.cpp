@@ -129,8 +129,14 @@ void FinishShopVisit()
 	}
 	if (shop.task == ShopTask::Potions) {
 		StockBelt(*MyPlayer);               // the bought potions go to the belt, not the pack
-		if (shop.bought == 0)
+		if (CountManaPotions(*MyPlayer) >= ManaStockGoal)
+			townManaDone = true;
+		if (shop.bought == 0) {
 			townPotionsDone = true;
+			// An empty shelf must not turn the mana errand into a walk back and forth: the
+			// next town visit is what asks Adria again.
+			townManaDone = true;
+		}
 	}
 	if (shop.task == ShopTask::Upgrade) {
 		if (MyPlayer != nullptr)
@@ -616,6 +622,10 @@ bool ShopSellListStep(Player &player)
 	const bool wants = listed != nullptr && !listed->isEmpty()
 	    && (shop.task == ShopTask::Sell ? IsJunk(player, *listed) : IsMiscJunk(player, *listed));
 	if (wants) {
+		// One line per piece the list offers: the trace then shows *what* the visit sold (mana
+		// flask, staff, worn-out gear) instead of only a gold total at the end.
+		TraceFmt("bot: selling %s at %s for %d, purse %d", listed->_iIName,
+		    shop.task == ShopTask::Sell ? "the smith" : "Adria", SellPrice(*listed), player._pGold);
 		shop.sellSlot = packSlot;   // -1 for a belt item: the engineer's price is cosmetic
 		StoreEnter();               // asks "sell this for N gold?"
 		return true;
@@ -640,7 +650,13 @@ bool ShopPotionsRackStep(Player &player)
 	Item *stock = (cursor >= 0 && cursor < WITCH_ITEMS) ? &WitchItems[cursor] : nullptr;
 	const bool wantPortal = stock != nullptr && !stock->isEmpty() && stock->isScrollOf(SpellID::TownPortal)
 	    && shop.wantPortal && CountPortalScrolls(player) < PortalScrollsWanted;
-	const bool wants = wantPortal && player._pGold >= stock->_iIvalue && CanFitItemInInventory(player, *stock);
+	// Adria pins a mana flask and a full-mana flask on her first two shelves (SpawnWitch), so
+	// the same walk stocks the caster. Pack and belt are counted together, otherwise the visit
+	// buys one flask and the next tick cannot see that the errand is already done.
+	const bool wantMana = stock != nullptr && !stock->isEmpty()
+	    && (stock->_iMiscId == IMISC_MANA || stock->_iMiscId == IMISC_FULLMANA)
+	    && UsesManaPotions(player) && CountManaPotions(player) < ManaStockGoal;
+	const bool wants = (wantPortal || wantMana) && player._pGold >= stock->_iIvalue && CanFitItemInInventory(player, *stock);
 	if (wants) {
 		shop.buyLine = cursor;
 		shop.buyPrice = stock->_iIvalue;
@@ -665,7 +681,7 @@ bool ShopHealerRackStep(Player &player)
 	Item *stock = (cursor >= 0 && cursor < count) ? &HealerItems[cursor] : nullptr;
 	const bool wantHeal = stock != nullptr && !stock->isEmpty()
 	    && (stock->_iMiscId == IMISC_HEAL || stock->_iMiscId == IMISC_FULLHEAL)
-	    && shop.potionGoal > 0 && CountHealingPotions(player) < shop.potionGoal;
+	    && UsesHealthPotions(player) && shop.potionGoal > 0 && CountHealingPotions(player) < shop.potionGoal;
 	const bool wants = wantHeal && player._pGold >= stock->_iIvalue && CanFitItemInInventory(player, *stock);
 	if (wants) {
 		shop.buyLine = cursor;

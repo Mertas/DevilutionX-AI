@@ -8,6 +8,7 @@
 #include "engine/rectangle.hpp"
 #include "levels/crypt.h"
 #include "levels/gendung.h"
+#include "multi.h"
 #include "player.h"
 #include "quests.h"
 #include "utils/bitset2d.hpp"
@@ -1164,8 +1165,85 @@ bool PlaceStairs(lvl_entry entry)
 	return PlaceCathedralStairs(entry);
 }
 
+/**
+ * @brief Builds the Arena hall: one huge empty room surrounded by walls, no stairs, no objects.
+ *
+ * The room is described as a dungeon mask and turned into tiles by the normal
+ * cathedral pipeline (MakeDmt/AddWall/...), so it uses the same wall and floor
+ * tiles as every other level. The mask covers the whole map except a one
+ * megatile ring, which MakeDmt() turns into the outer wall.
+ */
+void GenerateArena()
+{
+	DRLG_InitTrans();
+	InitDungeonFlags(); // resets dungeon to Dirt and clears Protected/Chamber
+
+	// Square hall inset from the map border. MakeDmt() only builds walls where
+	// the dungeon mask is adjacent, and every tile outside the mask stays Dirt
+	// (solid rock), so a solid Dirt ring around the hall is what closes the far
+	// edges. The old hand-made HWall/VWall ring on the last row/column left a
+	// 1-tile walkable ledge outside the wall running along the map border.
+	DungeonMask.reset();
+	MapRoom(Rectangle { { 2, 2 }, { DMAXX - 4, DMAXY - 4 } });
+	MakeDmt();
+
+	FixTilesPatterns();
+	AddWall();
+	FloodTransparencyValues(13);
+
+	FixTransparency();
+	FixDirtTiles();
+	FixCornerTiles();
+	Substitution();
+	ApplyShadowsPatterns();
+	FillFloor();
+
+	memcpy(pdungeon, dungeon, sizeof(pdungeon));
+
+	// Hall centre: the room spans megatiles 2..37, i.e. world tiles 4..75.
+	ViewPosition = { 40, 40 };
+}
+
+bool PlaceArenaStairsDownImpl(WorldTilePosition nearGrid, WorldTilePosition &placed)
+{
+	// The hall is a bare square of megatiles 2..37, so the only things the miniset
+	// has to respect are the wall ring and the tile the hero is standing on. Until
+	// FillFloor() runs the whole block is plain Floor, hence writing Floor back over
+	// the 4x3 area is safe and makes the miniset match anywhere.
+	const WorldTilePosition want { nearGrid.x - 2, nearGrid.y - 1 };
+	for (int radius = 0; radius <= 8; radius++) {
+		for (int oy = -radius; oy <= radius; oy++) {
+			for (int ox = -radius; ox <= radius; ox++) {
+				const int adx = ox < 0 ? -ox : ox;
+				const int ady = oy < 0 ? -oy : oy;
+				if (radius > 0 && adx != radius && ady != radius)
+					continue;
+				const WorldTilePosition base { want.x + ox, want.y + oy };
+				if (base.x < 3 || base.y < 3 || base.x > DMAXX - 7 || base.y > DMAXY - 6)
+					continue;
+				if (nearGrid.x >= base.x && nearGrid.x < base.x + 4 && nearGrid.y >= base.y && nearGrid.y < base.y + 3)
+					continue;
+				for (int y = 0; y < 3; y++) {
+					for (int x = 0; x < 4; x++)
+						dungeon[base.x + x][base.y + y] = Floor;
+				}
+				STAIRSDOWN.place(base);
+				DRLG_LPass3(Dirt - 1);
+				placed = base;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void GenerateLevel(lvl_entry entry)
 {
+	if (gbArenaMode) {
+		GenerateArena();
+		return;
+	}
+
 	if (LevelSeeds[currlevel])
 		SetRndSeed(*LevelSeeds[currlevel]);
 
@@ -1249,9 +1327,16 @@ void Pass3()
 
 } // namespace
 
+// Arena: public wrapper so diablo.cpp can stamp the staircase (the miniset table
+// itself is internal to this translation unit).
+bool PlaceArenaStairsDown(WorldTilePosition nearGrid, WorldTilePosition &placed)
+{
+	return PlaceArenaStairsDownImpl(nearGrid, placed);
+}
+
 void PlaceMiniSetRandom(const Miniset &miniset, int rndper)
 {
-	const WorldTileCoord sw = miniset.size.width;
+	WorldTileCoord sw = miniset.size.width;
 	const WorldTileCoord sh = miniset.size.height;
 
 	for (WorldTileCoord sy = 0; sy < DMAXY - sh; sy++) {

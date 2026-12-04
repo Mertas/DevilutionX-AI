@@ -11,6 +11,7 @@
 #include <ankerl/unordered_dense.h>
 #include <expected.hpp>
 
+#include "bot/trace.h"
 #include "engine/clx_sprite.hpp"
 #include "engine/load_file.hpp"
 #include "engine/random.hpp"
@@ -24,6 +25,7 @@
 #include "levels/reencode_dun_cels.hpp"
 #include "levels/town.h"
 #include "lighting.h"
+#include "multi.h"
 #include "monster.h"
 #include "objects.h"
 #include "utils/algorithm/container.hpp"
@@ -353,6 +355,7 @@ void FindTransparencyValues(Point floor, uint8_t floorID)
 
 void InitGlobals()
 {
+	bot::TraceFmt("dbg: InitGlobals currlevel=%d leveltype=%d", currlevel, static_cast<int>(leveltype));
 	memset(dFlags, 0, sizeof(dFlags));
 	memset(dPlayer, 0, sizeof(dPlayer));
 	memset(dMonster, 0, sizeof(dMonster));
@@ -388,6 +391,9 @@ dungeon_type GetLevelType(int level)
 {
 	if (level == 0)
 		return DTYPE_TOWN;
+	// Arena halls always use the first-level tile set, whatever floor they are.
+	if (gbArenaMode)
+		return DTYPE_CATHEDRAL;
 	if (level <= 4)
 		return DTYPE_CATHEDRAL;
 	if (level <= 8)

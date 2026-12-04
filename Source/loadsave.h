@@ -43,6 +43,8 @@ void SaveGameData(SaveWriter &saveWriter);
 void SaveGame();
 void SaveLevel(SaveWriter &saveWriter);
 tl::expected<void, std::string> LoadLevel();
+/** @brief True when the save archive already holds the level file SaveLevel() wrote for the current level. */
+bool TempLevelFileExists();
 tl::expected<void, std::string> ConvertLevels(SaveWriter &saveWriter);
 void LoadStash();
 void SaveStash(SaveWriter &stashWriter);
