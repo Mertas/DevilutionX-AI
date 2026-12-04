@@ -1659,11 +1659,9 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// The spell book is a bow that shoots fire: a caster keeps the same band the archer
 		// keeps, and the stand search below asks the spellbook where the arrow code asks the bow.
 		const bool bowInHand = HasBow(*player);
-		// Dry and potionless, the spellbook is dead weight: then the hero closes with the
-		// staff instead of holding a range it cannot shoot from. The 25% line is the same
-		// one MageAttack drinks at, so the belt and the stand agree on what "charged" is.
-		const bool charged = player->_pMaxMana > 0 && player->_pMana * 4 >= player->_pMaxMana;
-		const bool caster = !bowInHand && MageReady(*player) && (charged || CountManaPotions(*player) > 0);
+		// A dry caster keeps the band too: walking into the body is never the way back from
+		// an empty pool - the retreat in AttackOrApproach opens the book's portal and leaves.
+		const bool caster = !bowInHand && MageReady(*player);
 		auto canFireFrom = [&](Point spot) {
 			if (bowInHand)
 				return PlanArrowShot(*player, Monsters[target], spot).canShoot;
