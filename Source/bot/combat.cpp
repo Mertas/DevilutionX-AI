@@ -13,6 +13,7 @@
 #include "bot/explore.h"
 
 #include "bot/strategy.h"
+#include "bot/level.h"
 
 #include "utils/log.hpp"
 
@@ -991,6 +992,59 @@ static bool MageReaches(const Player &player, const Monster &monster, Point self
 	return false;
 }
 
+/** @brief The class that never swings a staff: the spellbook is the only weapon. */
+static bool IsMageClass(const Player &player)
+{
+	return player._pClass == HeroClass::Sorcerer;
+}
+
+/**
+ * @brief True when no attack spell in the book can be paid for from the current pool.
+ *
+ * A dying pool is not the same thing as dry hands, so the cheapest known school decides: as
+ * long as one of them fits the mana bar the mage keeps casting. The belt is the caller's
+ * business - a blue flask still in the pack is a reason to fight on, not to leave.
+ */
+static bool MageOutOfMana(const Player &player)
+{
+	if (!IsMageClass(player) || !MageReady(player))
+		return false;
+	for (const MageSchool &school : MageSchools) {
+		if (!MageKnows(player, school.spell))
+			continue;
+		const int cost = GetManaAmount(player, school.spell);
+		if (cost > 0 && cost <= player._pMana)
+			return false;
+	}
+	return true;
+}
+
+/** @brief Whether the book itself can open the door home right now, mana included. */
+bool MageCanCastTownPortal(const Player &player)
+{
+	if (!MageKnows(player, SpellID::TownPortal))
+		return false;
+	const int cost = GetManaAmount(player, SpellID::TownPortal);
+	return cost > 0 && cost <= player._pMana;
+}
+
+/** @brief Casts the book's town portal where the hero stands; the stair order walks him in. */
+bool MageCastTownPortal(Player &player)
+{
+	if (!MageCanCastTownPortal(player))
+		return false;
+	std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+	player.queuedSpell.spellId = SpellID::TownPortal;
+	player.queuedSpell.spellType = SpellType::Spell;
+	player.queuedSpell.spellFrom = 0;
+	player.queuedSpell.spellLevel = player.GetSpellLevel(SpellID::TownPortal);
+	player.destAction = ACTION_SPELL;
+	player.destParam1 = player.position.tile.x;
+	player.destParam2 = player.position.tile.y;
+	player.destParam3 = player.queuedSpell.spellLevel;
+	return true;
+}
+
 /** @brief Orders the best-ranked spell at @p target. False when none is worth or able to fly. */
 static bool MageAttack(Player *player, Point self, int target)
 {
@@ -1110,6 +1164,18 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 	// even asked, because a mage has no bow and PlanArrowShot could only answer "no".
 	if (target >= 0 && MageAttack(player, self, target))
 		return true;
+	// The Sorcerer never trades blows: the staff stays on his back. Once the pool cannot pay for
+	// a single school and the belt is out of blue flasks there is nothing left to fight with -
+	// the book's portal (or a scroll) opens the way home and the stair order walks him through.
+	if (target >= 0 && currlevel > 0 && MageOutOfMana(*player) && CountManaPotions(*player) == 0) {
+		static int lastDryTrace = -100000;
+		if (ticks - lastDryTrace >= 120) {
+			lastDryTrace = ticks;
+			TraceFmt("bot: mage dry (mana %d/%d, no flasks) - leaving the fight", player->_pMana, player->_pMaxMana);
+		}
+		GoTown(*player, "out of mana");
+		return true;
+	}
 	if (target >= 0 && self.WalkingDistance(Monsters[target].position.tile) > 1) {
 		// A shut door between the hero and the monster is the reason the chase paces along the
 		// wall: the route to the room goes the long way round and the door itself is never
@@ -1447,7 +1513,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				}
 			}
 		}
-		if (liveDistance <= 1) {
+		if (liveDistance <= 1 && !IsMageClass(*player)) {
 			if (!CanMeleeAttack(*player, monsterTile) && !CanMeleeAttack(*player, Monsters[target].position.tile)) {
 				// A wall or a corner sits between the two tiles: the blow would land on the
 				// wall and the player would see no monster at all. Let it go instead.

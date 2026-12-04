@@ -3238,6 +3238,17 @@ static void ApplyHeroConfig(Player &player)
 		player._pRSplType = SpellType::Spell;
 	}
 
+	// The walk home is part of the caster's kit: TownPortal is deliberately kept out of the
+	// training draw above, so the bot hands it to the Sorcerer here. Without it a mage whose
+	// pool runs dry on a deep floor has no door of his own to open, and the retreat would have
+	// to walk him down a monster-filled shaft to the stairs instead of stepping through.
+	const bool botRun = std::getenv("DEVX_BOT") != nullptr || std::getenv("DEVX_BOT_TRACE") != nullptr;
+	if (botRun && player._pClass == HeroClass::Sorcerer) {
+		player._pMemSpells |= GetSpellBitmask(SpellID::TownPortal);
+		if (player._pSplLvl[static_cast<size_t>(SpellID::TownPortal)] <= 0)
+			player._pSplLvl[static_cast<size_t>(SpellID::TownPortal)] = 1;
+	}
+
 	// Replace default starting potions with the episode-randomized mix.
 	ApplyEpisodeStartingPotions(player);
 }

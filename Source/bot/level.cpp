@@ -134,7 +134,7 @@ void GoTown(Player &player, const char *why)
 		// scroll opens now, or the free one that already stands on the floor once the hall is
 		// swept. Refusing the trip because the pack holds no scroll left the bot standing in
 		// the hall with a full pack and an open portal two tiles away.
-		if (CountPortalScrolls(player) == 0 && TownPortalOnThisFloor().x < 0) {
+		if (CountPortalScrolls(player) == 0 && TownPortalOnThisFloor().x < 0 && !MageCanCastTownPortal(player)) {
 			Trace("bot: arena - no portal scroll, fighting on");
 			wantTown = false;
 			return;
@@ -179,6 +179,13 @@ void GoTown(Player &player, const char *why)
 		// scroll stays in the pack and no portal ever appears).
 		portalCastUntil = ticks + 12;
 		Trace("bot: opening a town portal");
+	}
+	else if ((currlevel >= 2 || gbArenaMode) && ticks - lastPortalTick > 90 && MageCastTownPortal(player)) {
+		// The book holds the same door the scroll opens, paid from the pool instead of the pack:
+		// a caster who has burned through every flask still walks home on his own mana.
+		lastPortalTick = ticks;
+		portalCastUntil = ticks + 12;
+		Trace("bot: mage opens a town portal with his own spell");
 	}
 }
 

@@ -110,4 +110,9 @@ bool CanMeleeAttack(const Player &player, Point target);
 bool FleeStep(Player &player);
 bool StepOffOwnTile(Player *player, Point self);
 
+/** @brief Whether the hero's spellbook can open a town portal right now (mana included). */
+bool MageCanCastTownPortal(const Player &player);
+/** @brief Casts the book's town portal under the hero; the caller walks him in. */
+bool MageCastTownPortal(Player &player);
+
 } // namespace devilution::bot
