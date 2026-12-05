@@ -251,6 +251,10 @@ bool WalkReachable(const Player &player, Point target)
 	return false;
 }
 
+namespace {
+bool WalkStepAllowed(Point from, Point to);
+} // namespace
+
 /** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
 void BeginStep(Player &player, Direction dir, Point goal)
 {
@@ -274,8 +278,10 @@ void BeginStep(Player &player, Direction dir, Point goal)
 		const Point next = tile + dir;
 		// The engine's own corner rule, not just PosOkPlayer: a straight run west/east that
 		// crosses a solid corner is refused by HandleWalkMode, and the hero then animates one
-		// step in place while the bot keeps the run in the walkpath.
-		if (!InDungeonBounds(next) || IsUnwantedStair(next) || !PosOkPlayer(player, next) || !devilution::CanStep(tile, next))
+		// step in place while the bot keeps the run in the walkpath. Ask the same rule the
+		// router plans with (WalkStepAllowed, the near-corner test PlrDirOK applies), not
+		// engine/path.h's CanStep, which checks the far corners and waves the step through.
+		if (!InDungeonBounds(next) || IsUnwantedStair(next) || !PosOkPlayer(player, next) || !WalkStepAllowed(tile, next))
 			break;
 		const int nextDistance = next.WalkingDistance(goal);
 		if (nextDistance >= distance)

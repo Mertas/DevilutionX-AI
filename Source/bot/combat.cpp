@@ -52,6 +52,7 @@ namespace devilution::bot {
 static bool MageReady(const Player &player);
 static bool MageReaches(const Player &player, const Monster &monster, Point self);
 static bool MageCanHurt(const Player &player, const Monster &monster);
+static bool IsMageClass(const Player &player);
 
 /** @brief Monsters still alive and hittable on this floor (the farm test). */
 int LiveMonsterCount()
@@ -369,7 +370,10 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	const bool shootsFromRange = HasBow(*player) || MageReady(*player);
 	// A hero whose only weapon is the book cannot punch its way past a warded body: a monster
 	// no school gets through is a wall to walk around, not a target to close on.
-	const bool bookOnly = !HasBow(*player) && MageReady(*player);
+	// A Sorcerer without a bow is a book fighter whatever the book holds: a hero who cannot
+	// swing and has no attack spell must not walk into the pack as if he could. The same flag
+	// then keeps every body no school can hurt out of the target scan.
+	const bool bookOnly = !HasBow(*player) && (MageReady(*player) || IsMageClass(*player));
 	const int stickyReach = errandPending ? 1 : (shootsFromRange ? RangedMaxRange : 2);
 	if (attackedMonster >= 0 && attackedMonster < static_cast<int>(MaxMonsters)) {
 		const Monster &sticky = Monsters[attackedMonster];
@@ -906,7 +910,7 @@ struct MageSchool {
 	SpellID spell;
 	MissileID missile;
 	DamageType element; ///< @brief what the monster's resistance table is asked about
-	int velocityCap;    ///< @brief cap of the 16 + 2 * level missile speed, 0 for the beam
+	int velocityCap;    ///< @brief cap of the 16 + 2 * level speed, 0 for the beam, negative for a fixed speed
 	int range;          ///< @brief furthest tile the school opens fire from
 };
 
@@ -918,6 +922,9 @@ static constexpr MageSchool MageSchools[] = {
 	{ SpellID::Lightning, MissileID::Lightning, DamageType::Lightning, 0, 8 },
 	{ SpellID::Fireball, MissileID::Fireball, DamageType::Fire, 34, 7 },
 	{ SpellID::Firebolt, MissileID::Firebolt, DamageType::Fire, 47, 7 },
+	// The charged bolt is a lightning missile even though it burns like fire: the engine's own
+	// missile table (misdat.tsv) types it Lightning, and its volley is what the spell is for.
+	{ SpellID::ChargedBolt, MissileID::ChargedBolt, DamageType::Lightning, -8, 7 },
 };
 
 struct MageShot {
@@ -954,12 +961,24 @@ static bool MageReady(const Player &player)
 
 static int MageVelocity(const MageSchool &school, int level)
 {
-	if (school.velocityCap <= 0)
+	if (school.velocityCap < 0)
+		return -school.velocityCap; // a fixed-speed missile (the charged bolt): the book cannot hurry it
+	if (school.velocityCap == 0)
 		return 32; // the lightning beam is no flying missile; only the line it sweeps matters
 	int boost = 2 * level;
 	if (boost > school.velocityCap)
 		boost = school.velocityCap;
 	return 16 + boost;
+}
+
+/** @brief Missiles one cast looses: the charged bolt fires a volley, every other school one. */
+static int MageBolts(SpellID spell, int level)
+{
+	// CastSpell() looses the book's missile and then, for the charged bolt, (level / 2) + 3
+	// more - see spells.cpp. Counting the volley keeps its rank honest against the fireball.
+	if (spell == SpellID::ChargedBolt)
+		return (level / 2) + 4;
+	return 1;
 }
 
 /**
@@ -996,7 +1015,9 @@ static MageShot PlanMageShot(const Player &player, const Monster &monster, Point
 	if (!trace.reached || trace.blocked)
 		return shot;
 	const DamageRange damage = GetDamageAmt(school.spell, shot.level);
-	shot.damage = damage.min + damage.max; // twice the average roll, enough to rank the schools
+	// One cast is one missile for every school but the charged bolt, whose volley is one cast:
+	// rank the whole volley, or a four-bolt spell looks weaker than a single fireball.
+	shot.damage = (damage.min + damage.max) * MageBolts(school.spell, shot.level);
 	// A resistant body takes half; the ranking must see the number the engine will apply,
 	// otherwise the book keeps choosing fire into a fire-warded monster the moment the fire
 	// rung is nominally the stronger one.
@@ -1108,8 +1129,10 @@ static bool MageAttack(Player *player, Point self, int target)
 		// fell out in the plan.
 		const DamageRange roll = GetDamageAmt(school.spell, shot.level);
 		const bool warded = Monsters[target].isResistant(school.missile, school.element);
-		const int floorDamage = warded ? roll.min / 2 : roll.min;
-		const int score = floorDamage >= hp ? 1 << 20 : shot.damage;
+		const int bolts = MageBolts(school.spell, shot.level);
+		const int floorDamage = warded ? (roll.min / 2) * bolts : roll.min * bolts;
+		// A volley scatters around the aim tile; only a single missile can promise the kill.
+		const int score = bolts == 1 && floorDamage >= hp ? 1 << 20 : shot.damage;
 		if (score > bestScore || (score == bestScore && shot.mana < best.mana)) {
 			best = shot;
 			bestScore = score;
@@ -1141,6 +1164,10 @@ static bool MageAttack(Player *player, Point self, int target)
 	player->_pRSplType = SpellType::Spell;
 	player->destAction = ACTION_SPELLMON;
 	player->destParam1 = target;
+	// A cast is the mage's attack: the progress watchdog and the quiet counter must see the
+	// fight he is in, or a winning exchange reads as idling and the errand layer walks off.
+	attacksMade++;
+	lastCombatTick = ticks;
 	return true;
 }
 /**

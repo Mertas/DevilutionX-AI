@@ -240,7 +240,7 @@ static bool StragglersOutOfSight()
 		if (walk >= 0 && (nearest < 0 || walk < nearest))
 			nearest = walk;
 	}
-	if (alive == 0 || alive >= FewMonstersLeft)
+	if (alive == 0 || alive > FewMonstersLeft)
 		return false;
 	return nearest < 0 || nearest > FewHuntRange;
 }
@@ -266,12 +266,12 @@ static void UpdateFloorPhase()
 	// Monsters sealed off when a pass ended come out later: the sign chamber's wall opens, a
 	// door is smashed, a room behind the pack is entered. The L4 trace ended Clear with 26
 	// monsters alive, then the chamber opened, 22 of them became reachable - and the floor was
-	// already in "done", where nothing is fought. A real pack (ten or more, the same line the
+	// already in "done", where nothing is fought. A real pack (more than ten, the same line the
 	// clear pass uses) sends the floor back to Clear once. Once per level only: a floor whose
 	// cap keeps expiring with the same unreachable pack must not ping-pong between passes.
 	static int recalledLevel = -1;
 	if (floorPhase != FloorPhase::Clear && recalledLevel != currlevel
-	    && ReachableLiveMonsters() >= FewMonstersLeft) {
+	    && ReachableLiveMonsters() > FewMonstersLeft) {
 		recalledLevel = currlevel;
 		SetFloorPhase(FloorPhase::Clear, "monsters came out");
 		return;
@@ -285,7 +285,7 @@ static void UpdateFloorPhase()
 		// empty level until the clear limit ran out. Ten monsters or fewer is a floor to loot,
 		// not one to search: they are still fought inside the defence radius on the way, the
 		// rest waits for the next visit.
-		if (currlevel > 0 && LiveLevelMonsterCount() < FewMonstersLeft && !LiveLevelUniqueMonsterAlive()) {
+		if (currlevel > 0 && LiveLevelMonsterCount() <= FewMonstersLeft && !LiveLevelUniqueMonsterAlive()) {
 			SetFloorPhase(FloorPhase::Loot, "few left");
 			break;
 		}
