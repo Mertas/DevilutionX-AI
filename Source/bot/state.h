@@ -111,7 +111,7 @@ constexpr int SweepFocusTicks = 150;
 constexpr int PotionStockGoal = 15;
 
 /** @brief Mana flasks a caster keeps in the pack and on the belt. */
-constexpr int ManaStockGoal = 4;
+constexpr int ManaStockGoal = 10;
 
 /** @brief From this character level the bot rushes down instead of sweeping. */
 constexpr int RushLevel = 15;

@@ -1075,6 +1075,13 @@ static bool MageAttack(Player *player, Point self, int target)
 			return true;
 		return false;
 	}
+	// A spell is not loosed in the middle of a step either. The engine draws the caster from the
+	// tile he is stepping into until the step ends, and the next walk snaps him back - the same
+	// blink the bow had (see the archer below, "the bot teleports"). Play the step out first and
+	// the cast goes off from the tile he really stands on.
+	if (FinishStep(*player))
+		return true;
+	player->Stop();
 	TraceFmt("bot: mage casts spell %d at monster %d from (%d,%d) aim (%d,%d) %d ticks, lvl %d, mana %d/%d, dmg %d",
 	    static_cast<int>(best.spell), target, self.x, self.y, best.aimTile.x, best.aimTile.y, best.ticks, best.level,
 	    best.mana, player->_pMana, best.damage / 2);
@@ -1673,10 +1680,22 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			static Point standSpot {};
 			static int standUntil = 0;
 			if (standTarget != target || ticks >= standUntil) {
+				const Point previous = standSpot;
 				standTarget = target;
 				standUntil = ticks + 60;
 				standSpot = Point { -1, -1 };
 				int bestCost = 1 << 20;
+				// A spot that still works is not traded for one that merely ties. Without this the
+				// search re-picked the first equal-cost tile on every expiry (the scan order never
+				// changes), so the hero stepped sideways onto it and the next expiry stepped him
+				// back - the jerk the archer never shows because she fires from wherever she is.
+				if (previous.x >= 0) {
+					const int heldDistance = previous.WalkingDistance(monsterTile);
+					if (heldDistance >= KeepAwayDistance && heldDistance <= RangedAttackRange && PosOkPlayer(*player, previous) && canFireFrom(previous)) {
+						standSpot = previous;
+						bestCost = self.WalkingDistance(previous);
+					}
+				}
 				for (int dy = -RangedAttackRange; dy <= RangedAttackRange; dy++) {
 					for (int dx = -RangedAttackRange; dx <= RangedAttackRange; dx++) {
 						const Point spot { monsterTile.x + dx, monsterTile.y + dy };
