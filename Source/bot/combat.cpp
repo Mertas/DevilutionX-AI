@@ -938,6 +938,7 @@ static constexpr MageSchool MageSchools[] = {
 	{ SpellID::Fireball, MissileID::Fireball, DamageType::Fire, 34, 7 },
 	{ SpellID::Firebolt, MissileID::Firebolt, DamageType::Fire, 47, 7 },
 	{ SpellID::HolyBolt, MissileID::HolyBolt, DamageType::Physical, 47, 8 },
+	{ SpellID::BloodStar, MissileID::BloodStar, DamageType::Magic, 0, 8 },
 	// The charged bolt is a lightning missile even though it burns like fire: the engine's own
 	// missile table (misdat.tsv) types it Lightning, and its volley is what the spell is for.
 	{ SpellID::ChargedBolt, MissileID::ChargedBolt, DamageType::Lightning, -8, 7 },

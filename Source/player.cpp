@@ -3032,8 +3032,7 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 		SpellID::ManaShield, SpellID::StoneCurse, SpellID::Phasing,
 		SpellID::Fireball, SpellID::LightningWall, SpellID::Lightning,
 		SpellID::ChainLightning, SpellID::FlameWave, SpellID::Inferno,
-		SpellID::Guardian, SpellID::HolyBolt, SpellID::Elemental,
-		SpellID::BloodStar, SpellID::Nova, SpellID::Immolation,
+		SpellID::HolyBolt, SpellID::BloodStar, SpellID::Nova, SpellID::Immolation,
 		SpellID::RingOfFire, SpellID::Apocalypse,
 	};
 	constexpr int kNumSpells = static_cast<int>(std::size(kSpells));
@@ -3054,10 +3053,9 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 				// training keeps the uniform distribution.
 				static constexpr SpellID kAttackSpells[] = {
 					SpellID::Firebolt, SpellID::Fireball, SpellID::ChainLightning,
-					SpellID::FlameWave, SpellID::Guardian, SpellID::HolyBolt,
-					SpellID::Elemental, SpellID::FireWall, SpellID::LightningWall,
-					SpellID::ChargedBolt, SpellID::BloodStar, SpellID::Apocalypse,
-					SpellID::RingOfFire, SpellID::Inferno,
+					SpellID::FlameWave, SpellID::HolyBolt, SpellID::BloodStar,
+					SpellID::FireWall, SpellID::LightningWall, SpellID::ChargedBolt,
+					SpellID::Apocalypse, SpellID::RingOfFire, SpellID::Inferno,
 				};
 				picked = kAttackSpells[ri(0, static_cast<int>(std::size(kAttackSpells)) - 1)];
 			} else {
