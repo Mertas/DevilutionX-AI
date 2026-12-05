@@ -434,21 +434,6 @@ void StockBelt(Player &player)
 	}
 }
 
-/** @brief True when the hero can cast an attack spell, whatever his class line says. */
-bool KnowsAttackSpell(const Player &player)
-{
-	static constexpr SpellID kAttackSpells[] = {
-		SpellID::Firebolt, SpellID::Fireball, SpellID::ChargedBolt, SpellID::Lightning,
-		SpellID::FireWall, SpellID::Flash,
-	};
-	for (const SpellID spell : kAttackSpells) {
-		const uint64_t bit = GetSpellBitmask(spell);
-		if ((player._pMemSpells & bit) != 0 && player.GetSpellLevel(spell) > 0)
-			return true;
-	}
-	return false;
-}
-
 /**
  * @brief True when the hero drinks mana flasks: a caster, or a mage whose shield burns mana.
  *

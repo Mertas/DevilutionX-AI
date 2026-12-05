@@ -213,6 +213,9 @@ extern int teleports;
 
 extern int attacksMade;
 
+/** @brief Attack spells actually cast: attacksMade counts orders of any kind, this counts shots. */
+extern int spellsCast;
+
 extern int descents;
 
 /** @brief Monsters the hero has killed since the bot started; the run's headline number. */

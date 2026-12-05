@@ -54,6 +54,7 @@ int heartbeat = 0;
 int teleports = 0;
 
 int attacksMade = 0;
+int spellsCast = 0;
 
 int descents = 0;
 int kills = 0;

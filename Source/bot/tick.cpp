@@ -1005,6 +1005,27 @@ void Tick()
 			return;
 		}
 	}
+	// The mage never trades blows, so a pool that cannot pay for one known shot and no blue
+	// flask in the pack is the end of the fight - with or without a monster in sight. The
+	// retreat used to hang off the attack branch (combat.cpp, "out of mana"), which needs a
+	// target: the trace showed him standing on floor 13 with mana 0, belt 0, order=idle,
+	// neither shooting nor leaving while the monsters took him apart.
+	if (NormalMode() && currlevel > 0 && !wantTown && MageOutOfMana(*player)) {
+		if (CountManaPotions(*player) > 0) {
+			// A flask is a shot: drinking it, like dragging it up from the pack first, needs
+			// no target at all.
+			if (DrinkManaPotion(*player)) {
+				NoteOrder("mana-flask");
+				return;
+			}
+		} else if (!gbArenaMode || CountPortalScrolls(*player) > 0 || TownPortalOnThisFloor().x >= 0
+		    || MageCanCastTownPortal(*player)) {
+			TraceFmt("bot: the mage is dry (mana %d/%d) with no blue flask - heading home", player->_pMana >> 6, player->_pMaxMana >> 6);
+			GoTown(*player, "out of mana");
+			NoteOrder("portal");
+			return;
+		}
+	}
 	// A healing scroll is a potion in paper form: use one when the belt has run out.
 	if (player->_pHitPoints * 3 < player->_pMaxHP && CountBeltPotions(*player) == 0
 	    && ticks - lastPotionTick > 120 && CastScrollAt(*player, SpellID::Healing, player->position.tile)) {

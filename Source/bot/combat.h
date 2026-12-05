@@ -115,4 +115,7 @@ bool MageCanCastTownPortal(const Player &player);
 /** @brief Casts the book's town portal under the hero; the caller walks him in. */
 bool MageCastTownPortal(Player &player);
 
+/** @brief True when the pool cannot pay for a single attack spell the book knows. */
+bool MageOutOfMana(const Player &player);
+
 } // namespace devilution::bot

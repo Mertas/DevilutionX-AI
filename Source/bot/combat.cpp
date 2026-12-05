@@ -11,6 +11,7 @@
 #include <string>
 
 #include "bot/explore.h"
+#include "bot/items.h"
 
 #include "bot/strategy.h"
 #include "bot/level.h"
@@ -997,6 +998,24 @@ static bool MageReady(const Player &player)
 	return false;
 }
 
+/**
+ * @brief True when the book holds an attack spell the shooter's table prices.
+ *
+ * The point is that this reads the same table as MageReady (MageSchools). There used to be a
+ * copy of the list here, and it fell behind every school added to the shooter: a Sorcerer with
+ * Flame Wave, Chain Lightning or Blood Star was "no caster" to the shopping code, so Adria sold
+ * him nothing blue, nothing went onto the belt, and the first dry fight left him standing with
+ * mana 0, belt 0 and order=idle.
+ */
+bool KnowsAttackSpell(const Player &player)
+{
+	for (const MageSchool &school : MageSchools) {
+		if (MageKnows(player, school.spell))
+			return true;
+	}
+	return false;
+}
+
 static int MageVelocity(const MageSchool &school, int level)
 {
 	if (school.velocityCap < 0)
@@ -1112,7 +1131,7 @@ static bool IsMageClass(const Player &player)
  * long as one of them fits the mana bar the mage keeps casting. The belt is the caller's
  * business - a blue flask still in the pack is a reason to fight on, not to leave.
  */
-static bool MageOutOfMana(const Player &player)
+bool MageOutOfMana(const Player &player)
 {
 	if (!IsMageClass(player) || !MageReady(player))
 		return false;
@@ -1216,6 +1235,7 @@ static bool MageAttack(Player *player, Point self, int target)
 	// A cast is the mage's attack: the progress watchdog and the quiet counter must see the
 	// fight he is in, or a winning exchange reads as idling and the errand layer walks off.
 	attacksMade++;
+	spellsCast++;
 	lastCombatTick = ticks;
 	return true;
 }

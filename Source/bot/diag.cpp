@@ -317,12 +317,12 @@ void TraceState(const Player &player, int monsterIndex)
 	const Point self = player.position.tile;
 	const Point foe = monsterIndex >= 0 ? Point(Monsters[monsterIndex].position.future) : Point { 0, 0 };
 	std::snprintf(line, sizeof(line),
-	    "bot: tick=%d level=%d hp=%d/%d self=(%d,%d) fut=(%d,%d) pmode=%d walk0=%d act=%d dir=%d monster=%d at (%d,%d) dist=%d steps=%d refused=%d attacks=%d hits=%d air=%d descents=%d quiet=%d order=%s at (%d,%d)",
+	    "bot: tick=%d level=%d hp=%d/%d self=(%d,%d) fut=(%d,%d) pmode=%d walk0=%d act=%d dir=%d monster=%d at (%d,%d) dist=%d steps=%d refused=%d attacks=%d hits=%d air=%d descents=%d quiet=%d order=%s at (%d,%d) casts=%d",
 	    ticks, currlevel, player._pHitPoints, player._pMaxHP, self.x, self.y, player.position.future.x, player.position.future.y,
 	    static_cast<int>(player._pmode), static_cast<int>(player.walkpath[0]), static_cast<int>(player.destAction),
 	    static_cast<int>(wanderDir), monsterIndex, foe.x, foe.y, monsterIndex >= 0 ? self.WalkingDistance(foe) : -1,
 	    stepsTaken, stepsRefused, attacksMade, swingsLanded, swingsIntoAir, descents, quietTicks,
-	    orderKind, orderAt.x, orderAt.y);
+	    orderKind, orderAt.x, orderAt.y, spellsCast);
 	Trace(line);
 }
 
