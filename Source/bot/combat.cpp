@@ -51,6 +51,7 @@ namespace devilution::bot {
 // archer holds hers from arrow distance.
 static bool MageReady(const Player &player);
 static bool MageReaches(const Player &player, const Monster &monster, Point self);
+static bool MageCanHurt(const Player &player, const Monster &monster);
 
 /** @brief Monsters still alive and hittable on this floor (the farm test). */
 int LiveMonsterCount()
@@ -366,6 +367,9 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// A spell reaches as far as an arrow for target keeping: a caster that re-picks every tick
 	// takes one step, loses the lock and restarts the cast - the archer's old disease.
 	const bool shootsFromRange = HasBow(*player) || MageReady(*player);
+	// A hero whose only weapon is the book cannot punch its way past a warded body: a monster
+	// no school gets through is a wall to walk around, not a target to close on.
+	const bool bookOnly = !HasBow(*player) && MageReady(*player);
 	const int stickyReach = errandPending ? 1 : (shootsFromRange ? RangedMaxRange : 2);
 	if (attackedMonster >= 0 && attackedMonster < static_cast<int>(MaxMonsters)) {
 		const Monster &sticky = Monsters[attackedMonster];
@@ -384,7 +388,8 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	const Monster *facingMonster = FindMonsterAtPosition(self + player->_pdir);
 	const int facingIndex = facingMonster != nullptr ? static_cast<int>(facingMonster - Monsters) : -1;
 	if (facingMonster != nullptr && facingIndex >= 0 && activeMonsterFlag[facingIndex] && !IsMonsterDead(*facingMonster) && !CanTalkToMonst(*facingMonster) && CanMeleeAttack(*player, facingMonster->position.tile)
-	    && !(IsForbiddenUnique(*facingMonster) && !MayFightForbiddenUnique(*player))) {
+	    && !(IsForbiddenUnique(*facingMonster) && !MayFightForbiddenUnique(*player))
+	    && (!bookOnly || MageCanHurt(*player, *facingMonster))) {
 		target = static_cast<int>(facingMonster - Monsters);
 	}
 	// Each strategy looks at a different radius: explorer ignores distant monsters,
@@ -483,6 +488,10 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		// A monster sharing the hero's tile cannot be attacked from here: the engine has no
 		// direction to face and the swing goes into the air. Step aside first (below).
 		if (distance == 0)
+			continue;
+		// The book is the only weapon: a body whose wards stop every school is a fight the
+		// hero can neither win (no melee) nor open, so it is skipped instead of approached.
+		if (bookOnly && !MageCanHurt(*player, monster))
 			continue;
 		if (distance < targetDistance) {
 			targetDistance = distance;
@@ -887,22 +896,28 @@ ArrowShot PlanArrowShot(const Player &player, const Monster &monster, Point self
 
 // ---- The mage layer -----------------------------------------------------------------
 // A hero who carries attack spells in memory (the episode hero config hands the Sorcerer a
-// book of them) fires them instead of arrows. The school is picked by damage per point of
-// mana, the flight to the monster is traced with the very test the arrows use, and the cast
-// is ordered through the engine's own queuedSpell -> ACTION_SPELLMON path, so the animation,
+// book of them) fires them instead of arrows. The school is picked by the damage it puts into
+// this particular target - the monster's own resistance table throws out what cannot hurt it -
+// the flight to the monster is traced with the very test the arrows use, and the cast is
+// ordered through the engine's own queuedSpell -> ACTION_SPELLMON path, so the animation,
 // the mana cost and the damage roll stay the engine's business.
 
 struct MageSchool {
 	SpellID spell;
 	MissileID missile;
-	int velocityCap; ///< @brief cap of the 16 + 2 * level missile speed, 0 for the beam
-	int range;       ///< @brief furthest tile the school opens fire from
+	DamageType element; ///< @brief what the monster's resistance table is asked about
+	int velocityCap;    ///< @brief cap of the 16 + 2 * level missile speed, 0 for the beam
+	int range;          ///< @brief furthest tile the school opens fire from
 };
 
+// Every school is scored and the strongest one is cast, so Fireball beats Firebolt and Chain
+// Lightning beats plain Lightning; a school the target is immune to never enters the score at
+// all, and a resistant one enters it at half damage - the monster's table decides, not this list.
 static constexpr MageSchool MageSchools[] = {
-	{ SpellID::Lightning, MissileID::Lightning, 0, 8 },
-	{ SpellID::Fireball, MissileID::Fireball, 34, 7 },
-	{ SpellID::Firebolt, MissileID::Firebolt, 47, 7 },
+	{ SpellID::ChainLightning, MissileID::ChainLightning, DamageType::Lightning, 0, 8 },
+	{ SpellID::Lightning, MissileID::Lightning, DamageType::Lightning, 0, 8 },
+	{ SpellID::Fireball, MissileID::Fireball, DamageType::Fire, 34, 7 },
+	{ SpellID::Firebolt, MissileID::Firebolt, DamageType::Fire, 47, 7 },
 };
 
 struct MageShot {
@@ -959,6 +974,12 @@ static MageShot PlanMageShot(const Player &player, const Monster &monster, Point
 	shot.level = player.GetSpellLevel(school.spell);
 	if (shot.level <= 0)
 		return shot;
+	// The monster's own resistance table, not a list kept in the bot: an element its body
+	// shrugs off never leaves the book. This is the fireball that used to be thrown into a
+	// fire-immune demon, and it is also what hides that demon from the target scan below
+	// (MageReaches asks the same question, so a body no school can hurt is no target at all).
+	if (monster.isImmune(school.missile, school.element))
+		return shot;
 	const Point aim = monster.position.future;
 	int dx = aim.x - self.x;
 	int dy = aim.y - self.y;
@@ -976,6 +997,11 @@ static MageShot PlanMageShot(const Player &player, const Monster &monster, Point
 		return shot;
 	const DamageRange damage = GetDamageAmt(school.spell, shot.level);
 	shot.damage = damage.min + damage.max; // twice the average roll, enough to rank the schools
+	// A resistant body takes half; the ranking must see the number the engine will apply,
+	// otherwise the book keeps choosing fire into a fire-warded monster the moment the fire
+	// rung is nominally the stronger one.
+	if (monster.isResistant(school.missile, school.element))
+		shot.damage /= 2;
 	shot.aimTile = aim;
 	shot.ticks = trace.ticks;
 	shot.canCast = true;
@@ -987,6 +1013,20 @@ static bool MageReaches(const Player &player, const Monster &monster, Point self
 {
 	for (const MageSchool &school : MageSchools) {
 		if (MageKnows(player, school.spell) && PlanMageShot(player, monster, self, school, false).canCast)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * @brief Whether any known school gets through @p monster's wards at all.
+ * @details The cheap half of MageReaches: no line trace, no mana, just the monster's own
+ *     resistance table against the book. ChooseTarget() asks it before it commits to a body.
+ */
+static bool MageCanHurt(const Player &player, const Monster &monster)
+{
+	for (const MageSchool &school : MageSchools) {
+		if (MageKnows(player, school.spell) && !monster.isImmune(school.missile, school.element))
 			return true;
 	}
 	return false;
@@ -1060,8 +1100,10 @@ static bool MageAttack(Player *player, Point self, int target)
 		const MageShot shot = PlanMageShot(*player, Monsters[target], self, school, true);
 		if (!shot.canCast)
 			continue;
-		// What kills faster per point of mana wins; a tie goes to the cheaper cast.
-		const int score = shot.damage * 64 / shot.mana;
+		// The strongest cast that fits the pool wins: the hero asked for the top spell of the
+		// book (Fireball over Firebolt, Chain Lightning over Lightning), not for the thriftiest
+		// one. Mana is the tie-break, and the unaffordable rungs already fell out in the plan.
+		const int score = shot.damage;
 		if (score > bestScore || (score == bestScore && shot.mana < best.mana)) {
 			best = shot;
 			bestScore = score;
