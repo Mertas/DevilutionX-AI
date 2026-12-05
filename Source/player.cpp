@@ -3023,10 +3023,18 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 	// TownPortal excluded: reserved for the ALGO retreat layer, not the model.
 	// Spell level: ri(d-1, d+3) capped [1,15] -- ~+2 average vs old ri(d-3, d),
 	// giving stronger spell damage earlier to complement the reduced melee scaling.
+	// Every book spell that puts damage into a body is here, not just the three the old list
+	// knew: the wave, the walls, the ring, the rain and the physical bolts are all spells the
+	// Sorcerer can learn, and a pool that never names them keeps the trainer from ever seeing
+	// them. TownPortal stays out - it is the retreat layer's spell, not the model's.
 	static constexpr SpellID kSpells[] = {
 		SpellID::Firebolt, SpellID::ChargedBolt, SpellID::FireWall,
 		SpellID::ManaShield, SpellID::StoneCurse, SpellID::Phasing,
-		SpellID::Fireball,
+		SpellID::Fireball, SpellID::LightningWall, SpellID::Lightning,
+		SpellID::ChainLightning, SpellID::FlameWave, SpellID::Inferno,
+		SpellID::Guardian, SpellID::HolyBolt, SpellID::Elemental,
+		SpellID::BloodStar, SpellID::Nova, SpellID::Immolation,
+		SpellID::RingOfFire, SpellID::Apocalypse,
 	};
 	constexpr int kNumSpells = static_cast<int>(std::size(kSpells));
 	// Draw [kMinBonusSpells, kMaxBonusSpells] distinct spells per episode.
@@ -3040,8 +3048,17 @@ void GenerateEpisodeHeroConfig(uint8_t dungeon_level, uint32_t seed)
 			if (i == 0 && (std::getenv("DEVX_BOT") != nullptr || std::getenv("DEVX_BOT_TRACE") != nullptr)) {
 				// The flat draw above can hand a caster ManaShield or Phasing on his only
 				// slot: a full pool, no weapon and nothing to cast. The bot's first pick is
-				// an attack spell; training keeps the uniform distribution.
-				static constexpr SpellID kAttackSpells[] = { SpellID::Firebolt, SpellID::Fireball };
+				// an attack spell that can be cast from the firing band - the contact rings
+				// (Nova, Immolation) are left for the bonus slots, because a book holding
+				// only a ring would leave the hero standing at range with nothing to cast;
+				// training keeps the uniform distribution.
+				static constexpr SpellID kAttackSpells[] = {
+					SpellID::Firebolt, SpellID::Fireball, SpellID::ChainLightning,
+					SpellID::FlameWave, SpellID::Guardian, SpellID::HolyBolt,
+					SpellID::Elemental, SpellID::FireWall, SpellID::LightningWall,
+					SpellID::ChargedBolt, SpellID::BloodStar, SpellID::Apocalypse,
+					SpellID::RingOfFire, SpellID::Inferno,
+				};
 				picked = kAttackSpells[ri(0, static_cast<int>(std::size(kAttackSpells)) - 1)];
 			} else {
 				picked = kSpells[ri(0, kNumSpells - 1)];

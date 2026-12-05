@@ -906,29 +906,62 @@ ArrowShot PlanArrowShot(const Player &player, const Monster &monster, Point self
 // ordered through the engine's own queuedSpell -> ACTION_SPELLMON path, so the animation,
 // the mana cost and the damage roll stay the engine's business.
 
+/**
+ * @brief How a school's damage reaches the body.
+ * @details The book is not only bolts. The wave rolls along the floor, the walls are raised on
+ *     the line, the ring burns around the caster and the rain falls on the whole square, and
+ *     each of them needs a different question asked before the cast is worth its mana.
+ */
+enum class MageShape {
+	Missile, ///< @brief a projectile flies all the way to the aim tile
+	Line,    ///< @brief nothing flies: the fire, the beam or the wave is raised along the line
+	Self,    ///< @brief centred on the caster: only the ring around him decides what burns
+	Rain,    ///< @brief falls on the square around the caster: no aim and no line
+};
+
 struct MageSchool {
 	SpellID spell;
 	MissileID missile;
 	DamageType element; ///< @brief what the monster's resistance table is asked about
 	int velocityCap;    ///< @brief cap of the 16 + 2 * level speed, 0 for the beam, negative for a fixed speed
 	int range;          ///< @brief furthest tile the school opens fire from
+	MageShape shape = MageShape::Missile; ///< @brief where the damage lands, see above
 };
 
 // Every school is scored and the strongest one is cast, so Fireball beats Firebolt and Chain
 // Lightning beats plain Lightning; a school the target is immune to never enters the score at
 // all, and a resistant one enters it at half damage - the monster's table decides, not this list.
 static constexpr MageSchool MageSchools[] = {
+	// Bolts: something flies to the body, and the whole flight has to be clear.
 	{ SpellID::ChainLightning, MissileID::ChainLightning, DamageType::Lightning, 0, 8 },
 	{ SpellID::Lightning, MissileID::Lightning, DamageType::Lightning, 0, 8 },
 	{ SpellID::Fireball, MissileID::Fireball, DamageType::Fire, 34, 7 },
 	{ SpellID::Firebolt, MissileID::Firebolt, DamageType::Fire, 47, 7 },
-	// The wall is not a flying missile: it is raised on the aim tile and burns the body that
-	// stands in it, and the trace below still answers the only question that matters here -
-	// is there a clear line to that tile. The engine grows the flames itself (AddWallControl).
-	{ SpellID::FireWall, MissileID::FireWall, DamageType::Fire, 0, 7 },
+	{ SpellID::HolyBolt, MissileID::HolyBolt, DamageType::Physical, 47, 8 },
 	// The charged bolt is a lightning missile even though it burns like fire: the engine's own
 	// missile table (misdat.tsv) types it Lightning, and its volley is what the spell is for.
 	{ SpellID::ChargedBolt, MissileID::ChargedBolt, DamageType::Lightning, -8, 7 },
+	// The elemental and the guardian summon a body of their own to fight from, so pricing
+	// a summoned ally as damage landing here now would value a hundred-mana spell like a fireball.
+	// They are not shots: the summoning spells keep out of the table and fight as bodies.
+	// The wall is not a flying missile: it is raised on the aim tile and burns the body that
+	// stands in it, and the trace is still the only question that matters here - is there a
+	// clear line to that tile. The engine grows the flames itself (AddWallControl).
+	{ SpellID::FireWall, MissileID::FireWall, DamageType::Fire, 0, 7, MageShape::Line },
+	{ SpellID::LightningWall, MissileID::LightningWall, DamageType::Lightning, 0, 7, MageShape::Line },
+	// The wave: a broad front of fire that runs along the floor away from the caster, so it is
+	// cast down the line and hits whatever is caught on it - the engine's own FlameWaveControl.
+	{ SpellID::FlameWave, MissileID::FlameWave, DamageType::Fire, -16, 8, MageShape::Line },
+	// The inferno is a short cone of fire in front of the caster: the same line, a shorter one.
+	{ SpellID::Inferno, MissileID::Inferno, DamageType::Fire, 0, 3, MageShape::Line },
+	// The ring burns where the body already stands: no flight to wait for, no line to trace.
+	// Radius 2 keeps the caster out of arm's length; the ring of fire reaches seven tiles.
+	{ SpellID::RingOfFire, MissileID::RingOfFire, DamageType::Fire, 0, 7, MageShape::Self },
+	{ SpellID::Nova, MissileID::Nova, DamageType::Lightning, 0, 2, MageShape::Self },
+	{ SpellID::Immolation, MissileID::Immolation, DamageType::Fire, 0, 2, MageShape::Self },
+	// The rain falls on the whole square around the caster and asks for no aim at all; its
+	// booms are physical, the only spell in the book the fire ward does not answer.
+	{ SpellID::Apocalypse, MissileID::ApocalypseBoom, DamageType::Physical, 0, 8, MageShape::Rain },
 };
 
 struct MageShot {
@@ -1015,9 +1048,17 @@ static MageShot PlanMageShot(const Player &player, const Monster &monster, Point
 	shot.mana = GetManaAmount(player, school.spell);
 	if (shot.mana <= 0 || (needMana && shot.mana > player._pMana))
 		return shot;
-	const MissileTrace trace = TraceMissileTiles(self, aim, school.missile, MageVelocity(school, shot.level), aim);
-	if (!trace.reached || trace.blocked)
-		return shot;
+	// Where the damage lands decides what the test is. A missile must fly the whole way, so
+	// its flight is traced; a wall, a beam, the wave or the inferno is raised along the line
+	// and only the line is asked; a ring or the rain is centred on the caster and there is no
+	// line at all - a body behind a pillar still burns in a fire that falls on it from above.
+	const bool onLine = school.shape == MageShape::Missile || school.shape == MageShape::Line;
+	MissileTrace trace {};
+	if (onLine) {
+		trace = TraceMissileTiles(self, aim, school.missile, MageVelocity(school, shot.level), aim);
+		if (!trace.reached || trace.blocked)
+			return shot;
+	}
 	const DamageRange damage = GetDamageAmt(school.spell, shot.level);
 	// One cast is one missile for every school but the charged bolt, whose volley is one cast:
 	// rank the whole volley, or a four-bolt spell looks weaker than a single fireball.
@@ -1028,7 +1069,7 @@ static MageShot PlanMageShot(const Player &player, const Monster &monster, Point
 	if (monster.isResistant(school.missile, school.element))
 		shot.damage /= 2;
 	shot.aimTile = aim;
-	shot.ticks = trace.ticks;
+	shot.ticks = onLine ? trace.ticks : 0;
 	shot.canCast = true;
 	return shot;
 }
@@ -1135,9 +1176,10 @@ static bool MageAttack(Player *player, Point self, int target)
 		const bool warded = Monsters[target].isResistant(school.missile, school.element);
 		const int bolts = MageBolts(school.spell, shot.level);
 		const int floorDamage = warded ? (roll.min / 2) * bolts : roll.min * bolts;
-		// A volley scatters around the aim tile, and a wall burns a tile the body may walk off
-		// before the flames land twice: neither promises the kill a single missile does.
-		const bool singleMissile = bolts == 1 && school.spell != SpellID::FireWall;
+		// A volley scatters around the aim tile, and a wall, a wave, a ring or the rain burns
+		// an area the body may walk off before it lands twice: none of them promises the kill
+		// a single missile does, so only a bolt flown to the tile counts as a certain one.
+		const bool singleMissile = bolts == 1 && school.shape == MageShape::Missile;
 		const int score = singleMissile && floorDamage >= hp ? 1 << 20 : shot.damage;
 		if (score > bestScore || (score == bestScore && shot.mana < best.mana)) {
 			best = shot;
