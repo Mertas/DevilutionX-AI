@@ -1094,16 +1094,22 @@ static bool MageAttack(Player *player, Point self, int target)
 		return true; // the engine is playing the cast out; re-ordering restarts its frames
 	MageShot best;
 	int bestScore = -1;
+	const int hp = Monsters[target].hitPoints;
 	for (const MageSchool &school : MageSchools) {
 		if (!MageKnows(*player, school.spell))
 			continue;
 		const MageShot shot = PlanMageShot(*player, Monsters[target], self, school, true);
 		if (!shot.canCast)
 			continue;
-		// The strongest cast that fits the pool wins: the hero asked for the top spell of the
-		// book (Fireball over Firebolt, Chain Lightning over Lightning), not for the thriftiest
-		// one. Mana is the tie-break, and the unaffordable rungs already fell out in the plan.
-		const int score = shot.damage;
+		// The strongest cast that fits the pool wins, with one exception: when even the
+		// cheapest rung is certain to kill - its lowest roll covers the life the monster
+		// has left - that cast is the best one, because it ends the fight and keeps the
+		// big spell for the next body. Mana breaks ties; the unaffordable rungs already
+		// fell out in the plan.
+		const DamageRange roll = GetDamageAmt(school.spell, shot.level);
+		const bool warded = Monsters[target].isResistant(school.missile, school.element);
+		const int floorDamage = warded ? roll.min / 2 : roll.min;
+		const int score = floorDamage >= hp ? 1 << 20 : shot.damage;
 		if (score > bestScore || (score == bestScore && shot.mana < best.mana)) {
 			best = shot;
 			bestScore = score;
