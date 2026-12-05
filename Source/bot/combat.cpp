@@ -922,6 +922,10 @@ static constexpr MageSchool MageSchools[] = {
 	{ SpellID::Lightning, MissileID::Lightning, DamageType::Lightning, 0, 8 },
 	{ SpellID::Fireball, MissileID::Fireball, DamageType::Fire, 34, 7 },
 	{ SpellID::Firebolt, MissileID::Firebolt, DamageType::Fire, 47, 7 },
+	// The wall is not a flying missile: it is raised on the aim tile and burns the body that
+	// stands in it, and the trace below still answers the only question that matters here -
+	// is there a clear line to that tile. The engine grows the flames itself (AddWallControl).
+	{ SpellID::FireWall, MissileID::FireWall, DamageType::Fire, 0, 7 },
 	// The charged bolt is a lightning missile even though it burns like fire: the engine's own
 	// missile table (misdat.tsv) types it Lightning, and its volley is what the spell is for.
 	{ SpellID::ChargedBolt, MissileID::ChargedBolt, DamageType::Lightning, -8, 7 },
@@ -964,7 +968,7 @@ static int MageVelocity(const MageSchool &school, int level)
 	if (school.velocityCap < 0)
 		return -school.velocityCap; // a fixed-speed missile (the charged bolt): the book cannot hurry it
 	if (school.velocityCap == 0)
-		return 32; // the lightning beam is no flying missile; only the line it sweeps matters
+		return 32; // no flying missile at all (the lightning beam, the fire wall): only the line it is cast along matters
 	int boost = 2 * level;
 	if (boost > school.velocityCap)
 		boost = school.velocityCap;
@@ -1131,8 +1135,10 @@ static bool MageAttack(Player *player, Point self, int target)
 		const bool warded = Monsters[target].isResistant(school.missile, school.element);
 		const int bolts = MageBolts(school.spell, shot.level);
 		const int floorDamage = warded ? (roll.min / 2) * bolts : roll.min * bolts;
-		// A volley scatters around the aim tile; only a single missile can promise the kill.
-		const int score = bolts == 1 && floorDamage >= hp ? 1 << 20 : shot.damage;
+		// A volley scatters around the aim tile, and a wall burns a tile the body may walk off
+		// before the flames land twice: neither promises the kill a single missile does.
+		const bool singleMissile = bolts == 1 && school.spell != SpellID::FireWall;
+		const int score = singleMissile && floorDamage >= hp ? 1 << 20 : shot.damage;
 		if (score > bestScore || (score == bestScore && shot.mana < best.mana)) {
 			best = shot;
 			bestScore = score;

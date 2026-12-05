@@ -1586,6 +1586,13 @@ void OnFirstTick(Player *player)
 		// on the town spawn with wantTown=1 from the frame she died on and no order was issued.
 		ResetRunState();
 		Trace(line);
+		// The book decides every spell branch below, and its contents were never in the trace:
+		// a mage with no attack spell walks a floor without a single cast and nothing says why.
+		TraceFmt("bot: book firebolt=%d fireball=%d charge=%d lightning=%d firewall=%d flash=%d shield=%d portal=%d",
+		    player->GetSpellLevel(SpellID::Firebolt), player->GetSpellLevel(SpellID::Fireball),
+		    player->GetSpellLevel(SpellID::ChargedBolt), player->GetSpellLevel(SpellID::Lightning),
+		    player->GetSpellLevel(SpellID::FireWall), player->GetSpellLevel(SpellID::Flash),
+		    player->GetSpellLevel(SpellID::ManaShield), player->GetSpellLevel(SpellID::TownPortal));
 		// Normal mode: keep a checkpoint from the very first tick. Without one a death in the
 		// first minute had nothing to load and the hero was patched up where he stood.
 		if (NormalMode()) {
