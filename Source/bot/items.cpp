@@ -435,19 +435,22 @@ void StockBelt(Player &player)
 }
 
 /**
- * @brief True when the hero drinks mana flasks: a caster, or a mage whose shield burns mana.
+ * @brief True when the hero drinks mana flasks: only the Sorcerer fights from the book.
  *
- * The archer has no spell worth a flask: a mana potion is dead weight in her pack and on
- * her belt, so it is neither picked up nor bought. A Sorcerer pays for Mana Shield out of
- * the same pool, so a shield alone is reason enough to carry them.
+ * The episode draw hands every hero a few attack spells, so "the book knows a shot" is
+ * true for the archer too - that is how her belt filled with blue flasks no branch ever
+ * drinks. The bow and the blade spend no mana: she buys none and sells every flask she
+ * still carries at Adria. A Sorcerer pays for Mana Shield out of the same pool, so a
+ * shield alone is reason enough to carry them.
  */
 bool UsesManaPotions(const Player &player)
 {
+	if (player._pClass != HeroClass::Sorcerer)
+		return false;
 	if (KnowsAttackSpell(player))
 		return true;
-	// The shield alone does not make a flask useful: it only earns its mana when the hero
-	// fights with spells, and that case is the first line. A bow never spends mana.
-	return player._pClass == HeroClass::Sorcerer && player.GetSpellLevel(SpellID::ManaShield) > 0;
+	// A mage between shots still pays for the shield out of the same pool.
+	return player.GetSpellLevel(SpellID::ManaShield) > 0;
 }
 
 /**
