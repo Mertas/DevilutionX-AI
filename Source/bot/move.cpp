@@ -7,6 +7,8 @@
 
 #include "missiles.h"
 
+#include <cstdio>
+
 #include "bot/items.h"
 
 #include "bot/strategy.h"
@@ -481,6 +483,102 @@ void TraceStairsProbe(Point stairs)
 		}
 		TraceFmt("bot: probe [%s]", row);
 	}
+}
+
+namespace {
+
+/** @brief Name what stands on a tile for the refusal report. @p buffer backs the monster case. */
+const char *TileWord(Point tile, char *buffer, size_t size)
+{
+	if (!InDungeonBounds(tile))
+		return "off the map";
+	if (!IsTileWalkable(tile))
+		return "wall";
+	if (const Monster *monster = FindMonsterAtPosition(tile)) {
+		std::snprintf(buffer, size, "monster %d", static_cast<int>(monster - Monsters));
+		return buffer;
+	}
+	int objectIndex = -1;
+	if (GetDoorIndex(tile, objectIndex))
+		return "closed door";
+	if (FindObjectAtPosition(tile) != nullptr)
+		return "object";
+	return ReachDistance(tile) >= 0 ? "free" : "free, no route";
+}
+
+/** @brief One character for the probe map: what stands there and whether the router can reach it. */
+char TileMark(Point tile, Point self)
+{
+	if (!InDungeonBounds(tile))
+		return ' ';
+	if (tile == self)
+		return '@';
+	if (!IsTileWalkable(tile))
+		return '#';
+	if (FindMonsterAtPosition(tile) != nullptr)
+		return 'M';
+	int objectIndex = -1;
+	if (GetDoorIndex(tile, objectIndex))
+		return 'D';
+	if (FindObjectAtPosition(tile) != nullptr)
+		return 'O';
+	return ReachDistance(tile) >= 0 ? '+' : '.';
+}
+
+} // namespace
+
+/**
+ * @brief Say what surrounds the hero when a step is refused: the four sides in words, then the map.
+ *
+ * The stair probe answers "why is the staircase unreachable"; this one answers the same for the
+ * hero himself, at the moment a walk stopped working. Numbers cannot: "stood on (61,64) for
+ * forty ticks" reads the same whether a wall, a barrel, a closed door or a monster body was in
+ * the way, and the four need four different answers. The compass line goes to the panel log,
+ * the 13x13 map only to the trace file (the panel filter drops "bot: probe" rows).
+ */
+void TraceAround(Point centre, const char *title)
+{
+	const Player *player = MyPlayer;
+	if (player == nullptr)
+		return;
+	const Point self = player->position.tile;
+	constexpr int Radius = 6;
+	char north[32];
+	char east[32];
+	char south[32];
+	char west[32];
+	TraceFmt("bot: %s at (%d,%d), pmode=%d walk0=%d dir=%d: N (%d,%d) %s | E (%d,%d) %s | S (%d,%d) %s | W (%d,%d) %s",
+	    title, self.x, self.y, static_cast<int>(player->_pmode), static_cast<int>(player->walkpath[0]), static_cast<int>(player->_pdir),
+	    self.x, self.y - 1, TileWord(Point { self.x, self.y - 1 }, north, sizeof(north)),
+	    self.x + 1, self.y, TileWord(Point { self.x + 1, self.y }, east, sizeof(east)),
+	    self.x, self.y + 1, TileWord(Point { self.x, self.y + 1 }, south, sizeof(south)),
+	    self.x - 1, self.y, TileWord(Point { self.x - 1, self.y }, west, sizeof(west)));
+	int walls = 0;
+	int monsters = 0;
+	int doors = 0;
+	int objects = 0;
+	int free = 0;
+	TraceFmt("bot: probe %s - legend @hero #wall Mmonster Ddoor Oobject +reachable .no-route", title);
+	for (int y = centre.y - Radius; y <= centre.y + Radius; y++) {
+		char row[2 * Radius + 1] = {};
+		for (int x = centre.x - Radius; x <= centre.x + Radius; x++) {
+			const char mark = TileMark(Point { x, y }, self);
+			row[x - (centre.x - Radius)] = mark;
+			if (mark == '#')
+				walls++;
+			else if (mark == 'M')
+				monsters++;
+			else if (mark == 'D')
+				doors++;
+			else if (mark == 'O')
+				objects++;
+			else if (mark == '+' || mark == '@')
+				free++;
+		}
+		TraceFmt("bot: probe y=%2d [%s]", y, row);
+	}
+	TraceFmt("bot: %s: in the %dx%d tiles around the hero walls=%d monsters=%d doors=%d objects=%d free=%d",
+	    title, 2 * Radius + 1, 2 * Radius + 1, walls, monsters, doors, objects, free);
 }
 
 bool StairErrand(Player &player)

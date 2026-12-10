@@ -149,7 +149,27 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 		walkStuckPosition = self;
 		walkStuckTicks = 0;
 	} else if (hadGoal && player->_pmode <= PM_WALK_SIDEWAYS && ActiveStore == TalkID::None && ticks - lastCombatTick > 10) {
-		if (++walkStuckTicks > WalkStuckLimit) {
+		++walkStuckTicks;
+		// A countdown instead of a silent gap. The stall builds for forty ticks and the log used
+		// to show none of them: a run that ended in "step refused" could not say whether the hero
+		// was pinned on the first tick or walked twenty and then stopped. Every tenth tick now
+		// names the tile, the walk code, the chase and the age of the last blow.
+		if (walkStuckTicks % 10 == 0)
+			TraceFmt("bot: standing on (%d,%d) for %d/%d ticks: pmode=%d walk0=%d dir=%d chase=%d attacked=%d lastCombat=%d ago, order=%s at (%d,%d) why=%s",
+			    self.x, self.y, walkStuckTicks, WalkStuckLimit, static_cast<int>(player->_pmode),
+			    static_cast<int>(player->walkpath[0]), static_cast<int>(player->_pdir), chaseTarget, attackedMonster,
+			    ticks - lastCombatTick, orderKind, orderAt.x, orderAt.y, lastOrderWhy);
+		if (walkStuckTicks > WalkStuckLimit) {
+			// Before anything is reset: the report has to show the state that was refused, not
+			// the cleaned-up one. "Step refused" on its own reads the same whether a wall, a
+			// monster body or a shut door was in the way.
+			TraceFmt("bot: step refused after %d ticks on (%d,%d): dropping the errand, writing the tile ahead off for 900 ticks and walking around",
+			    walkStuckTicks, self.x, self.y);
+			TraceAround(self, "refusal");
+			// The reason the next orders carry: every line after this one should say why the
+			// hero is walking around instead of towards a goal. "why=start" here read as if the
+			// bot had no reason at all.
+			lastOrderWhy = "step refused";
 			walkStuckTicks = 0;
 			player->Stop();
 			std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
@@ -176,7 +196,6 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 			BeginWallFollow();
 			circlingPosition = self;
 			circlingUntilTick = ticks + 300;
-			Trace("bot: the step is refused, dropping the errand and walking around");
 		}
 	} else {
 		walkStuckTicks = 0;

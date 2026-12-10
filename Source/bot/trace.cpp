@@ -51,15 +51,19 @@ void Trace(const char *message)
 
 void TraceFmt(const char *format, ...)
 {
-	static const char *path = std::getenv("DEVX_BOT_TRACE");
-	if (path == nullptr)
-		return;
 	char line[1024];
 	va_list args;
 	va_start(args, format);
 	std::vsnprintf(line, sizeof(line), format, args);
 	va_end(args);
+	// The panel log gets every formatted line, file or no file. The early return that used to
+	// stand here meant that without DEVX_BOT_TRACE the panel saw only the plain Trace() calls:
+	// forty lines of "saved" and "dmg=" for a whole run, and not one of the perception, work,
+	// order or arrow-verdict lines that explain it. Diagnosing from such a copy was guesswork.
 	RecordEvent(line);
+	static const char *path = std::getenv("DEVX_BOT_TRACE");
+	if (path == nullptr)
+		return;
 	if (FILE *file = std::fopen(path, "a")) {
 		std::fprintf(file, "%s\n", line);
 		std::fclose(file);

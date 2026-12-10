@@ -567,6 +567,16 @@ void Tick()
 	// Traced before the wipe: after it every heartbeat read "order=idle at (-1,-1)" even while the
 	// hero was walking somewhere, and that line is what made the bot look planless in the log.
 	TraceHeartbeat(*player);
+	// The tick line belongs here, above the wipe and above every branch that returns early.
+	// It used to sit far below, past the stairs errand, the shops, the unstick window and the
+	// errand hold, so a run that spent its life in those branches printed three tick lines in
+	// two thousand ticks - and the three it printed were the ones that read "order=idle".
+	// The guard: a branch that returns before ticks++ would reprint the same tick every pass.
+	static int lastStateTick = -1;
+	if (ticks % 100 == 0 && ticks != lastStateTick) {
+		lastStateTick = ticks;
+		TraceState(*player, attackedMonster);
+	}
 	orderKind = "idle";
 	orderAt = { -1, -1 };
 	// Periodic perception and plan dumps. They are the "what does it see / what does it
@@ -715,8 +725,9 @@ void Tick()
 		if (!IsBusy(*player) && !WallFollowStep(*player) && !StepAway(*player, circlingPosition))
 			WanderStep(*player);
 		// The steps above move the hero sideways, not towards any target the panel could print,
-		// so the order names the job instead: a line has to say what the hero is doing.
-		NoteOrder("unstick");
+		// so the order names the tile the crawl is escaping: "unstick at (61,64)" says where the
+		// trap was, while a bare "unstick" left the panel showing at=(-1,-1).
+		NoteOrder("unstick", circlingPosition.x >= 0 ? circlingPosition : self);
 		return;
 	}
 
@@ -1001,8 +1012,6 @@ void Tick()
 	// for "the walk we are already making" by the interrupt test above.
 	if (attackedMonster >= 0 && (IsMonsterDead(Monsters[attackedMonster]) || !activeMonsterFlag[attackedMonster]))
 		attackedMonster = -1;
-	if (ticks % 100 == 0)
-		TraceState(*player, attackedMonster);
 
 	// Learning epoch boundary: score the strategy just used and switch if another looks better.
 	if (!IsBusy(*player) && ticks - epochStartTick >= EpochTicks)

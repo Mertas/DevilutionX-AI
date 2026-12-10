@@ -138,7 +138,14 @@ void TraceHeartbeat(const Player &player)
 		    player._pIMinDam, player._pIMaxDam, static_cast<int>(player._pClass),
 		    static_cast<int>(lh._itype), lh._iMinDam, lh._iMaxDam, lh._iPLDam, lh._iStatFlag ? 1 : 0,
 		    static_cast<int>(rh._itype), rh._iMinDam, rh._iMaxDam, rh._iPLDam, rh._iStatFlag ? 1 : 0);
-		Trace(gear);
+		// Only a change is news. This used to print on every heartbeat and took a third of the
+		// panel log with the same line over and over, pushing out the orders and verdicts that
+		// the copy is opened for.
+		static char lastGear[256] = "";
+		if (std::strcmp(lastGear, gear) != 0) {
+			std::snprintf(lastGear, sizeof(lastGear), "%s", gear);
+			Trace(gear);
+		}
 	}
 }
 
@@ -317,12 +324,13 @@ void TraceState(const Player &player, int monsterIndex)
 	const Point self = player.position.tile;
 	const Point foe = monsterIndex >= 0 ? Point(Monsters[monsterIndex].position.future) : Point { 0, 0 };
 	std::snprintf(line, sizeof(line),
-	    "bot: tick=%d level=%d hp=%d/%d self=(%d,%d) fut=(%d,%d) pmode=%d walk0=%d act=%d dir=%d monster=%d at (%d,%d) dist=%d steps=%d refused=%d attacks=%d hits=%d air=%d descents=%d quiet=%d order=%s at (%d,%d) casts=%d",
+	    "bot: tick=%d level=%d hp=%d/%d self=(%d,%d) fut=(%d,%d) pmode=%d walk0=%d act=%d dir=%d monster=%d at (%d,%d) dist=%d steps=%d refused=%d attacks=%d hits=%d air=%d descents=%d quiet=%d order=%s at (%d,%d) casts=%d chase=%d lastCombat=%d ago",
 	    ticks, currlevel, player._pHitPoints, player._pMaxHP, self.x, self.y, player.position.future.x, player.position.future.y,
 	    static_cast<int>(player._pmode), static_cast<int>(player.walkpath[0]), static_cast<int>(player.destAction),
 	    static_cast<int>(wanderDir), monsterIndex, foe.x, foe.y, monsterIndex >= 0 ? self.WalkingDistance(foe) : -1,
 	    stepsTaken, stepsRefused, attacksMade, swingsLanded, swingsIntoAir, descents, quietTicks,
-	    orderKind, orderAt.x, orderAt.y, spellsCast);
+	    orderKind, orderAt.x, orderAt.y, spellsCast, chaseTarget,
+	    lastCombatTick >= 0 ? ticks - lastCombatTick : -1);
 	Trace(line);
 }
 

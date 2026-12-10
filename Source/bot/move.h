@@ -47,6 +47,13 @@ bool StairErrand(Player &player);
 /** @brief Trace a 19x19 picture of the tiles around the stairs, marking what refuses the router. */
 void TraceStairsProbe(Point stairs);
 
+/**
+ * @brief Report what surrounds the hero when a walk stops working: the four sides, then a 13x13 map.
+ *
+ * The compass line reaches the panel log; the map rows are trace-file only.
+ */
+void TraceAround(Point centre, const char *title);
+
 void ForceDescend(Player &player);
 
 /** @brief Order the walk down to the next dungeon level. */
