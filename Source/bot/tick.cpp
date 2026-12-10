@@ -564,9 +564,11 @@ void Tick()
 	// sweep must yield to all of them, not only to the explorer's own errand.
 	if (std::strcmp(orderKind, "door") == 0)
 		lastDoorOrderTick = ticks;
+	// Traced before the wipe: after it every heartbeat read "order=idle at (-1,-1)" even while the
+	// hero was walking somewhere, and that line is what made the bot look planless in the log.
+	TraceHeartbeat(*player);
 	orderKind = "idle";
 	orderAt = { -1, -1 };
-	TraceHeartbeat(*player);
 	// Periodic perception and plan dumps. They are the "what does it see / what does it
 	// think" lines that make a stuck run diagnosable afterwards.
 	if (ticks % 100 == 0)

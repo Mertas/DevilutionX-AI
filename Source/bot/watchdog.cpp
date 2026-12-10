@@ -817,6 +817,10 @@ void UpdateShotVerdict()
 		// The arrow found it. Until now a hit was silent - it just cleared the sample - so the
 		// trace could prove every miss and none of the hits, and a run with 68 arrows and no
 		// lines looked identical to a run with 68 arrows that all flew true.
+		// "hits" in the tick line is a bow hero's hits too: arrows only bumped attacksMade, so
+		// every archer run read attacks=848 hits=0 and looked like it never touched anything
+		// while it was clearing the floor.
+		swingsLanded++;
 		TraceFmt("bot: arrow hit monster %d for %d hp (%d left), %d missed in a row before it",
 		    id, (shotHitsBefore - shot.hitPoints) >> 6, shot.hitPoints >> 6, airShotCount);
 		airShotTarget = -1;
