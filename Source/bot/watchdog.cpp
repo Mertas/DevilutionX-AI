@@ -138,12 +138,17 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 	// doorway). The engine keeps replaying the walk animation, the stale route stays in the
 	// walkpath and the chase branch below returns early ("already chasing that monster"), so
 	// nothing ever re-plans. Attacking or casting on the spot is excluded: standing still
-	// mid-swing is normal, and so is waiting for a store window.
+	// mid-swing is normal, and so is waiting for a store window - and so is a bowman between
+	// two draws. The mode test alone could not see that one: the draw leaves PM_RATTACK on
+	// every release and the hero stands at PM_STAND for the ticks in between, so a hero in a
+	// firefight counted as a hero whose step was refused, and the window that follows it walked
+	// him off the fight. Ten ticks of untouched combat is the line: a real refusal has no blows
+	// in it.
 	const bool hadGoal = chaseTarget >= 0 || player->walkpath[0] != WALK_NONE;
 	if (self != walkStuckPosition) {
 		walkStuckPosition = self;
 		walkStuckTicks = 0;
-	} else if (hadGoal && player->_pmode <= PM_WALK_SIDEWAYS && ActiveStore == TalkID::None) {
+	} else if (hadGoal && player->_pmode <= PM_WALK_SIDEWAYS && ActiveStore == TalkID::None && ticks - lastCombatTick > 10) {
 		if (++walkStuckTicks > WalkStuckLimit) {
 			walkStuckTicks = 0;
 			player->Stop();
@@ -162,8 +167,12 @@ void UpdateMovementWatchdogs(Player *player, Point self)
 			pickupTarget = -1;
 			exploreGoal = { -1, -1 };
 			const Point ahead = self + player->_pdir;
+			// Timed, like every other write-off in this file. Permanent was a trap: the facing
+			// tile is only a guess at the refused step (the walkpath is already wiped above), and
+			// a few unlucky guesses around a doorway closed the only route to the rest of the
+			// floor for the whole run - the bot then read its own map as "no way there".
 			if (InDungeonBounds(ahead))
-				MarkBlocked(ahead);
+				MarkBlockedFor(ahead, 900);
 			BeginWallFollow();
 			circlingPosition = self;
 			circlingUntilTick = ticks + 300;

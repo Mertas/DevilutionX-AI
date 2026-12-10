@@ -693,6 +693,25 @@ void Tick()
 	// A looping bot has to leave the spot before it can think straight: every errand would
 	// just walk it back to the same two tiles. Follow the wall out of the trap.
 	if (ticks < circlingUntilTick) {
+		// The wall-follow exists to break a loop, not to bare the back to the pack. This branch
+		// returns before any combat, so a monster that walks up during the window used to get
+		// every one of those ticks for free - the hero scrapes along a wall while the pack eats
+		// him. Fight first, then keep unsticking: a shot from where she stands costs no step,
+		// and a body already in reach is the most urgent errand on the floor.
+		int circleDistance = 1;
+		int circleTarget = ChooseTarget(player, self, false, false, circleDistance);
+		if (circleTarget < 0 || circleDistance > DefenseRadius) {
+			int circleShot = 0;
+			const int shot = ShootableMonster(*player, self, RangedMaxRange, circleShot);
+			if (shot >= 0) {
+				circleTarget = shot;
+				circleDistance = circleShot;
+			}
+		}
+		if (circleTarget >= 0 && AttackOrApproach(player, self, circleTarget, circleDistance)) {
+			NoteOrder("shoot", Monsters[circleTarget].position.tile);
+			return;
+		}
 		if (!IsBusy(*player) && !WallFollowStep(*player) && !StepAway(*player, circlingPosition))
 			WanderStep(*player);
 		// The steps above move the hero sideways, not towards any target the panel could print,
