@@ -202,6 +202,11 @@ bool IsMonsterDead(const Monster &monster)
 	return monster.mode == MonsterMode::Death;
 }
 
+namespace {
+bool WalkStepAllowed(Point from, Point to);
+bool ReachStepOpen(const Player &player, Point from, Point to);
+} // namespace
+
 /** @brief True when the hero can walk from where she stands to @p target.
  *
  * Reads like the frontier search: the same walk rules, the same blocked book, so a sleeper
@@ -228,16 +233,14 @@ bool WalkReachable(const Player &player, Point target)
 			if (!InDungeonBounds(next) || seen[index(next)] == stamp)
 				continue;
 			// The goal tile itself is usually occupied (the monster stands on it), so it can
-			// never pass PosOkPlayer: reaching it still means the hero can bite.
+			// never be walked onto: reaching it still means the hero can bite.
 			if (next == target)
 				return true;
-			// A shut door can be opened and a barrel can be smashed, so neither seals the
-			// ground behind it.
-			int doorIndex = -1;
-			const bool door = GetDoorIndex(next, doorIndex);
-			if (!door && !IsBarrelBlocker(next) && !PosOkPlayer(player, next))
-				continue;
-			if (!devilution::CanStep(tile, next))
+			// The same walk a route takes: a shut door is opened, a barrel smashed, and a
+			// living monster is a fight rather than a wall (ReachStepOpen). PosOkPlayer() here
+			// made a pack in a passage seal the ground behind it, so every monster past the
+			// pack read as "no chase" and the floor as empty.
+			if (!ReachStepOpen(player, tile, next) || !devilution::CanStep(tile, next))
 				continue;
 			// Standing next to the goal is enough: a monster is attacked from an adjacent
 			// tile, a chest is opened from one.
@@ -250,10 +253,6 @@ bool WalkReachable(const Player &player, Point target)
 	}
 	return false;
 }
-
-namespace {
-bool WalkStepAllowed(Point from, Point to);
-} // namespace
 
 /** @brief Start one step in @p dir: the engine animates it from player.walkpath. */
 void BeginStep(Player &player, Direction dir, Point goal)
@@ -1642,7 +1641,17 @@ bool ReachStepOpen(const Player &player, Point from, Point to)
 		return true;                // one action away, not a wall
 	if (IsBarrelBlocker(to))
 		return true;                // smashed on the way
-	return PosOkPlayer(player, to);
+	if (IsUnwantedStair(to))
+		return false;               // stepping on it would change the floor
+	// A living monster is a fight, not a wall. PosOkPlayer() refuses every tile a monster
+	// stands on, and a pack in a passage turned that into a cut floor: thirteen monsters
+	// alive behind the pack read as "none of them reachable", the Clear pass dropped to the
+	// loot pass, and the hero went off to explore the rest of the floor while the way down
+	// stayed shut. The hero can walk at a monster and swing - PathTo() has the same
+	// fighting-through rule (RouteStepCost, fightThrough) since the "no route ... exhausted
+	// after 547 tiles" trace.
+	(void)player;
+	return IsTileWalkable(to);
 }
 
 Point reachFrom { -1, -1 };

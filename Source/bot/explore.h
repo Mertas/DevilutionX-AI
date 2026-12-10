@@ -62,6 +62,8 @@ constexpr int ExploreGoalTriesLimit = 3;
 constexpr int ExploreGoalTicks = 600;   // ticks one frontier may hold the crawl
 /** @brief Direction of the current wander step. */
 extern Direction wanderDir;
+/** @brief Tile the last WanderStep() walked to, (-1,-1) when it merely re-issued an errand. */
+extern Point wanderTarget;
 
 /** @brief Pick the next exploration step: one frontier at a time, held until reached. */
 bool DoorErrandPending();

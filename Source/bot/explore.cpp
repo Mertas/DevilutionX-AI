@@ -323,6 +323,7 @@ Direction wallHeading = Direction::NoDirection;
 int wallFollowUntil = 0;
 int wallTrailCount = 0;
 std::array<uint8_t, MAXDUNX * MAXDUNY> wallTrail {};
+Point wanderTarget { -1, -1 };
 
 /**
  * @brief One step of a hand-on-the-wall maze crawl (the classic left-hand rule).
@@ -363,14 +364,17 @@ bool WallFollowStep(Player &player)
 		// A shut door on the crawl's path is opened, not walked around: the wall-following
 		// fallback used to slide past the door and keep hugging the wall in the same room.
 		int doorIndex = -1;
-		if (GetDoorIndex(next, doorIndex) && doorIndex >= 0 && OperateDoor(player, next, doorIndex))
+		if (GetDoorIndex(next, doorIndex) && doorIndex >= 0 && OperateDoor(player, next, doorIndex)) {
+			wanderTarget = next;
 			return true;
+		}
 		const size_t spot = static_cast<size_t>(next.x + next.y * MAXDUNX);
 		if (wallTrail[spot] != 0)
 			continue;                   // this run has already been there
 		wallTrail[spot] = 1;
 		wallTrailCount++;
 		wallHeading = dir;
+		wanderTarget = next;
 		BeginStep(player, dir);
 		return true;
 	}
@@ -382,6 +386,7 @@ bool WallFollowStep(Player &player)
 		if (!CanStep(player, dir))
 			continue;
 		wallHeading = dir;
+		wanderTarget = from + dir;
 		BeginStep(player, dir);
 		return true;
 	}
@@ -414,11 +419,15 @@ bool DoorErrandPending()
 bool WanderStep(Player &player)
 {
 	const Point from = player.position.tile;
+	// The tile this step walks to, so the order can name it: a panel line has to say where the
+	// hero is going, not "exploring the rest of the floor".
+	wanderTarget = { -1, -1 };
 	if (leveltype == DTYPE_TOWN) {
 		// Dungeon exploration has no meaning in town: no monster, no door, and the "frontier"
 		// can be a tile inside the cow pen the hero walks into for ever. Town movement belongs
-		// to the errand code; this crawl just declines to move.
-		return true;
+		// to the errand code, so this crawl reports no order at all: a step that moves nobody
+		// is not something the panel should be able to call "walking to ...".
+		return false;
 	}
 
 	// Drop a goal that is already behind us or has held the crawl too long.
@@ -463,14 +472,17 @@ bool WanderStep(Player &player)
 	}
 	if (haveDoor && from.WalkingDistance(door) <= 1) {
 		int doorIndex = -1;
-		if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex))
+		if (GetDoorIndex(door, doorIndex) && OperateDoor(player, door, doorIndex)) {
+			wanderTarget = door;
 			return true;
+		}
 	} else if (haveDoor && (PathTo(player, standOn, false) || PathTo(player, standOn, true))) {
 		// The second try ignores the blocked map: the tiles around a door are the ones the watchdogs
 		// write off most often (a refused step, a corner), and once they are marked the route to the
 		// door fails while the way is open. A* still rejects real walls.
 		pendingDoorErrand = door;
 		pendingDoorUntil = ticks + 300;
+		wanderTarget = standOn;
 		// The same errand is re-issued every few ticks while the hero walks; tracing each retry
 		// buried the real orders under hundreds of identical lines.
 		static Point tracedDoorErrand { -1, -1 };
@@ -496,6 +508,7 @@ bool WanderStep(Player &player)
 	if (exploreGoal.x >= 0) {
 		if (PathTo(player, exploreGoal, true)) {
 			wanderDir = Direction::NoDirection;
+			wanderTarget = exploreGoal;
 			return true;
 		}
 		if (++exploreGoalTries >= ExploreGoalTriesLimit) {
@@ -518,6 +531,7 @@ bool WanderStep(Player &player)
 		exploreGoalTries = 0;
 		if (PathTo(player, target, true)) {
 			wanderDir = Direction::NoDirection;
+			wanderTarget = target;
 			return true;
 		}
 		if (room >= 0) {

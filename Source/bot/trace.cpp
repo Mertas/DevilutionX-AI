@@ -108,34 +108,53 @@ struct StatusPhrase {
 StatusPhrase PhraseFor(std::string_view kind)
 {
 	if (kind == "attack")
-		return { "attacking", "attacking a monster" };
+		return { "attacking", "a monster" };
 	if (kind == "chase" || kind == "chase-same" || kind == "chase-raw")
-		return { "chasing", "chasing a monster" };
+		return { "chasing", "a monster" };
 	if (kind == "pickup")
-		return { "picking up", "picking up loot" };
+		return { "picking up", "loot" };
 	if (kind == "object")
-		return { "opening", "opening a container" };
+		return { "opening", "a container" };
 	if (kind == "door")
-		return { "opening", "opening a door" };
+		return { "opening", "a door" };
 	if (kind == "stairs")
-		return wantTown ? StatusPhrase { "walking to", "walking back to town" } : StatusPhrase { "walking to", "walking to the stairs down" };
+		return wantTown ? StatusPhrase { "walking to", "town" } : StatusPhrase { "walking to", "the stairs down" };
 	if (kind == "quest")
-		return { "walking to", "walking to the quest" };
+		return { "walking to", "the quest" };
 	if (kind == "talk")
-		return { "talking to", "talking to someone" };
+		return { "talking to", "someone" };
+	if (kind == "portal")
+		return { "walking to", "the portal" };
 	if (kind == "sector")
-		return { "walking to", "the next unexplored area" };
+		return { "walking to", "an unexplored tile" };
 	if (kind == "wander")
-		return { "walking to", "exploring the rest of the floor" };
+		return { "walking to", "the next spot on this floor" };
+	if (kind == "shoot" || kind == "shoot-step")
+		return { "casting at", "a monster" };
+	if (kind == "kite")
+		return { "falling back to", "open ground" };
+	if (kind == "hold-range")
+		return { "holding ground at", "range" };
 	if (kind == "potion")
-		return { "drinking", "drinking a potion" };
+		return { "drinking", "a potion" };
+	if (kind == "mana-flask")
+		return { "drinking", "a mana potion" };
+	if (kind == "elixir")
+		return { "drinking", "an elixir" };
+	if (kind == "mana-shield")
+		return { "recasting", "the mana shield" };
 	if (kind == "heal-scroll")
-		return { "reading", "reading a healing scroll" };
+		return { "reading", "a healing scroll" };
 	if (kind == "read")
-		return { "reading", "reading a book" };
+		return { "reading", "a book" };
 	if (kind == "flee")
-		return { "retreating from", "retreating" };
-	return { "walking to", "exploring the rest of the floor" };
+		return { "retreating from", "a monster" };
+	if (kind == "order")
+		return { "following", "the order" };
+	if (kind == "unstick")
+		return { "getting out of", "a corner" };
+	// Every kind the bot issues has a phrase above; this line only keeps a future one readable.
+	return { "working on", "the current order" };
 }
 
 char statusLive[160] = "";
@@ -174,16 +193,21 @@ void UpdateStatusText()
 	// line with a generic "walking": the previous sentence already says where and why.
 	const std::string_view kind = orderKind != nullptr ? std::string_view(orderKind) : std::string_view {};
 	const bool idle = kind.empty() || kind == "idle";
-	if (idle && orderDetail[0] == '\0') {
+	if (idle) {
 		if (statusLive[0] == '\0')
-			std::snprintf(statusLive, sizeof(statusLive), "bot: exploring the rest of the floor");
+			std::snprintf(statusLive, sizeof(statusLive), "bot: starting up");
+		orderDetail[0] = '\0';
 		return;
 	}
 	const StatusPhrase phrase = PhraseFor(kind);
 	if (orderDetail[0] != '\0') {
 		std::snprintf(statusLive, sizeof(statusLive), "bot: %s %s", phrase.verb, orderDetail);
+	} else if (orderAt.x >= 0) {
+		// An order that carries a tile names it. "walking to (36,53)" can be checked against the
+		// trace; the vague sentence it replaces ("exploring the rest of the floor") could not.
+		std::snprintf(statusLive, sizeof(statusLive), "bot: %s (%d,%d)", phrase.verb, orderAt.x, orderAt.y);
 	} else {
-		std::snprintf(statusLive, sizeof(statusLive), "bot: %s", phrase.fallback);
+		std::snprintf(statusLive, sizeof(statusLive), "bot: %s %s", phrase.verb, phrase.fallback);
 	}
 	orderDetail[0] = '\0';
 }

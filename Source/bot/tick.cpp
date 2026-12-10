@@ -646,6 +646,12 @@ void Tick()
 			}
 			return;
 		}
+		// A reason must not outlive the plan it explains: with no portal on the floor the branch
+		// above is dead, yet the panel kept reading "why=arena portal" while the hero wandered
+		// somewhere else entirely - the exact kind of stale text this diagnostics field exists
+		// to prevent. A closed portal is not a plan, so the reason goes back to the plain one.
+		if (std::strcmp(lastOrderWhy, "arena portal") == 0 && arenaPortal.x < 0)
+			lastOrderWhy = "clearing the hall";
 	}
 	// Get off the stair tile immediately: standing on it re-arms the level trigger,
 	// so the engine ping-pongs the player between two floors.
@@ -687,6 +693,9 @@ void Tick()
 	if (ticks < circlingUntilTick) {
 		if (!IsBusy(*player) && !WallFollowStep(*player) && !StepAway(*player, circlingPosition))
 			WanderStep(*player);
+		// The steps above move the hero sideways, not towards any target the panel could print,
+		// so the order names the job instead: a line has to say what the hero is doing.
+		NoteOrder("unstick");
 		return;
 	}
 
@@ -1558,8 +1567,10 @@ void Tick()
 	// cut a small zigzag along the wall and took only what the walk happened to cross.
 	const bool lootOwnsMove = floorPhase == FloorPhase::Loot && LootWorkLeft(*player);
 	if (!engaged && !lootOwnsMove && !UniqueLootNear(*player, 15) && (currentArm == 1 || ticks % 3 == 0)) {
-		NoteOrder("wander");
-		WanderStep(*player);
+		// The order names the tile the step walks to: "walking to (36,53)" is a claim the trace
+		// can be checked against, and it replaces the vague "exploring the rest of the floor".
+		if (WanderStep(*player))
+			NoteOrder("wander", wanderTarget);
 	}
 }
 
