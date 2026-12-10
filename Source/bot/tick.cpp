@@ -769,8 +769,9 @@ void Tick()
 		    || FindLootableObject(*player, RushLocalRadius, objectAt, standOn) || FindBarrelToSmash(*player, RushLocalRadius, lootAt);
 	}
 	// A pending walk to the stairs is serviced before any clearing logic: otherwise the
-	// order would sit unnoticed while the bot keeps fighting or saving.
-	if (wantTown)
+	// order would sit unnoticed while the bot keeps fighting or saving. One line a second
+	// while the trip is pending: it used to print every tick, which alone filled the panel.
+	if (wantTown && ticks % 60 == 0)
 		TraceFmt("bot: pipeline at the stair errand tick=%d (destAction=%d pmode=%d busy=%d hp=%d)", ticks,
 		    static_cast<int>(player->destAction), static_cast<int>(player->_pmode), IsBusy(*player) ? 1 : 0, player->_pHitPoints >> 6);
 	if (!rushLocalWork && StairErrand(*player)) {

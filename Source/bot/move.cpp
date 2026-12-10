@@ -84,8 +84,11 @@ bool FinishStep(Player &player)
 	// jumped a whole tile with no walk frames drawn. That is the "the bot teleports by tiles"
 	// report, once for every interrupted step. Parking the bot for the remaining frames costs a
 	// few ticks and moves the sprite the way the game itself does.
+	// A walk that works is not news: once the panel received every TraceFmt line, this
+	// message fired every second of every walk and pushed the decisions out of the buffer.
+	// Ten seconds is often enough to see a step that hangs; the watchdog names a real stall.
 	static int lastLog = -1000;
-	if (ticks - lastLog > 20) {
+	if (ticks - lastLog > 200) {
 		lastLog = ticks;
 		TraceFmt("bot: step in flight (pmode=%d frame=%d/%d), waiting for it to land",
 		    static_cast<int>(player._pmode), static_cast<int>(player.AnimInfo.currentFrame),
