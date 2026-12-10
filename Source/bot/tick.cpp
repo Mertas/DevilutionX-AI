@@ -208,18 +208,18 @@ static int ReachableLiveMonsters()
 	return count;
 }
 
-// A floor is a loot job once fewer than this many monsters are left and none is in sight.
-static const int FewMonstersLeft = 10;
-static const int FewHuntRange = 18;
+// A floor is a loot job once fewer than FewMonstersLeft monsters are left and none of them can
+// be walked to at all.
 static const int FewHuntStallTicks = 900;
 
 /**
- * @brief Few monsters left and not one of them within a short walk.
+ * @brief Few monsters left and not one of them can be walked to.
  *
- * The request: a floor with fewer than ten monsters left and no way to find them is a floor to
- * loot, not to pace until the clear limit runs out. A straggler the router can bring the hero to
- * in a short errand is still a job, so the test asks about the nearest one - behind a wall, in a
- * room the search has not opened, or simply across the map, it is out of sight.
+ * A floor with fewer than ten monsters left is a floor to loot only when the router cannot bring
+ * the hero to any of them - a pocket behind a wall, a tile it refuses. A straggler twenty, forty,
+ * sixty tiles off is still a job: the hero walks there and kills it. The old test asked for a
+ * short errand (eighteen tiles) and gave up on anything further, which is how the hero ended a
+ * hall run wandering the loot with one body at (72,72) and the portal shut.
  */
 static bool StragglersOutOfSight()
 {
@@ -242,7 +242,8 @@ static bool StragglersOutOfSight()
 	}
 	if (alive == 0 || alive > FewMonstersLeft)
 		return false;
-	return nearest < 0 || nearest > FewHuntRange;
+	// Far is not gone: only a floor where no straggler can be walked to is a floor to loot.
+	return nearest < 0;
 }
 
 /**
@@ -276,16 +277,28 @@ static void UpdateFloorPhase()
 		SetFloorPhase(FloorPhase::Clear, "monsters came out");
 		return;
 	}
+	// Arena: the hall has no stairs until the last corpse (Descend() refuses them), so a pass
+	// advance there is a self-deadlock - the loot sweep cuts its targets at the defence radius
+	// and never touches the twelve monsters asleep across the hall, while the kill pass is the
+	// only thing that opens the way out. The recall above is one-shot and was spent on the way
+	// in, long before the clear cap expired; the hall needs the rule itself.
+	if (gbArenaMode && currlevel > 0 && ReachableLiveMonsters() > 0) {
+		if (floorPhase != FloorPhase::Clear)
+			SetFloorPhase(FloorPhase::Clear, "arena kill list");
+		return;
+	}
 	Point ignored {};
 	switch (floorPhase) {
 	case FloorPhase::Clear:
 		// The count is the engine's: LiveLevelMonsterCount() only sees monsters standing on the
 		// loaded map, while a raw pass over activeMonsterFlag also sees the floor the hero came
 		// from - a live floor read "13 alive" with one imp left on it, and the hero paced an
-		// empty level until the clear limit ran out. Ten monsters or fewer is a floor to loot,
-		// not one to search: they are still fought inside the defence radius on the way, the
-		// rest waits for the next visit.
-		if (currlevel > 0 && LiveLevelMonsterCount() <= FewMonstersLeft && !LiveLevelUniqueMonsterAlive()) {
+		// empty level until the clear limit ran out. Ten monsters or fewer used to be a floor to
+		// loot the moment the count dropped, which is what left the hero picking chests with one
+		// body alive forty tiles off and the hall portal shut. Only stragglers nobody can walk
+		// to are left for the next visit; the rest are hunted to the last corpse.
+		if (currlevel > 0 && LiveLevelMonsterCount() <= FewMonstersLeft && !LiveLevelUniqueMonsterAlive()
+		    && StragglersOutOfSight()) {
 			SetFloorPhase(FloorPhase::Loot, "few left");
 			break;
 		}
@@ -1471,7 +1484,8 @@ void Tick()
 	// every tick until the hero arrived, so SweepSectorDone() answered for the old patch, the
 	// sweep kept dispatching, and the wander rewrote the walkpath between two dispatches. The
 	// hero paced on one tile while "act sector" and "act wander" alternated - the spiral.
-	static Point sweepDest { -1, -1 };
+	// It lives beside exploreGoal (explore.h): a hero rooted on the way to a patch has to be
+	// able to retire that patch from the watchdog, or every re-plan walks back into the corner.
 	// A monster the hero can reach inside this radius owns the movement: dispatching a walk to the
 	// next patch on the same tick cancelled the chase route, the chase re-issued on the next tick,
 	// and the hero ran between two plans without reaching either ("act chase" / "act sector" in a

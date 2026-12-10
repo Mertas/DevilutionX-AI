@@ -600,11 +600,31 @@ void BreakStuckAnimations(Player *player, Point self)
 		char line[96];
 		std::snprintf(line, sizeof(line), "bot: rooted at (%d,%d) for %d ticks, breaking free", self.x, self.y, ticks - stillSinceTick);
 		Trace(line);
+		// The route's first step is the clue: the router keeps handing back a step the engine
+		// will not take (a diagonal squeezing between two solid corners, a tile something parks
+		// on), so every re-plan died on this one tile. Jot that step down as blocked for a while
+		// - the A* then walks around it - and drop the patch the hero was walking to, or the plan
+		// that follows leads straight back into the same corner.
+		const Direction firstStep = DirectionForWalkCode(player->walkpath[0]);
 		player->Stop();
 		std::fill_n(player->walkpath, MaxPathLength, WALK_NONE);
 		stairOrderTick = ticks;
 		stillSinceTick = ticks;
-		if (!StepAway(*player, self)) {
+		if (sweepDest.x >= 0)
+			sweepDest = { -1, -1 };
+		bool freed = false;
+		if (firstStep != Direction::NoDirection) {
+			const Point refused = self + firstStep;
+			MarkBlockedFor(refused, 900);
+			TraceFmt("bot: the walk to (%d,%d) never started, marked it blocked and turned away from it", refused.x, refused.y);
+			// Step away from the refused step. The old call, StepAway(*player, self), measured
+			// every neighbour against the hero's own tile (distance zero), so no neighbour was
+			// ever further away and it declined every time - the wander below did the moving.
+			freed = StepAway(*player, refused);
+		}
+		if (!freed && player->_pdir != Direction::NoDirection)
+			freed = StepAway(*player, self + player->_pdir);
+		if (!freed) {
 			// Boxed in: the neighbours are monsters the bot has written off, so shoving past
 			// them fails and it stands there for ever. Fight whatever is in reach instead.
 			monsterIgnoreUntil.fill(0);

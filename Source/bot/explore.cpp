@@ -389,6 +389,7 @@ bool WallFollowStep(Player &player)
 }
 
 Point exploreGoal {-1, -1};
+Point sweepDest { -1, -1 };
 int exploreGoalTries = 0;
 int exploreGoalSince = 0;
 Direction wanderDir = Direction::NoDirection;

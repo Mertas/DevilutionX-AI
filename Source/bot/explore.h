@@ -50,6 +50,8 @@ extern std::array<uint8_t, MAXDUNX * MAXDUNY> wallTrail;
 
 /** @brief Frontier the crawl is walking to right now. */
 extern Point exploreGoal;
+/** @brief Patch of floor the sector sweep is walking to right now. The tick sets it, the watchdogs drop it. */
+extern Point sweepDest;
 /** @brief How many goals have been tried from here. */
 extern int exploreGoalTries;
 /** @brief Tick the current goal was taken at. */

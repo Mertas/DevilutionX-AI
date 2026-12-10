@@ -337,6 +337,15 @@ extern int sweptSince;
 
 constexpr int AttackRadius = 40;
 
+/**
+ * @brief Monsters left on the floor at which the clear pass turns into a hunt to the last body.
+ *
+ * A floor this empty used to be handed straight to the loot pass: the hero walked off to the
+ * chests with a straggler still breathing, and the arena hall never opened because its portal
+ * waits for the last corpse. The last few are a job while the router can still reach them.
+ */
+constexpr int FewMonstersLeft = 10;
+
 constexpr int AttackLoopTicks = 240;
 
 extern int loopSince;
