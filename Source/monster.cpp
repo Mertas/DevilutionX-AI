@@ -5066,7 +5066,7 @@ bool ArenaSpawnGolemCompanion()
 	if (golem == nullptr)
 		return false;
 	// The golem spell's own numbers, with the hero's level standing in for its level.
-	const int lvl = std::max(1, player.getCharacterLevel());
+	const int lvl = std::max(1, static_cast<int>(player.getCharacterLevel()));
 	golem->maxHitPoints = 2 * (320 * lvl + player._pMaxMana / 3);
 	golem->hitPoints = golem->maxHitPoints;
 	golem->armorClass = 25;

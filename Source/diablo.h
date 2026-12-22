@@ -22,6 +22,9 @@
 
 namespace devilution {
 
+struct Player;
+struct Monster;
+
 constexpr uint32_t GameIdDiabloFull = LoadBE32("DRTL");
 constexpr uint32_t GameIdDiabloSpawn = LoadBE32("DSHR");
 constexpr uint32_t GameIdHellfireFull = LoadBE32("HRTL");
@@ -164,7 +167,7 @@ enum ArenaBoost : int {
 
 int ArenaBoostCountOf(int boost);
 void ArenaResetBoosts();
-void ArenaLoadBoosts(const std::byte *data, int count);
+void ArenaLoadBoosts(const std::byte *data, int count, int cheatUsed);
 std::string ArenaBoonsSummary();
 
 // Arena: the boon draft (three cards after every descent). While it is open the world
