@@ -1,7 +1,7 @@
 name	cursorGraphic	uniqueBaseItem	minLevel	value	power0	power0.value1	power0.value2	power1	power1.value1	power1.value2	power2	power2.value1	power2.value2	power3	power3.value1	power3.value2	power4	power4.value1	power4.value2	power5	power5.value1	power5.value2
 The Butcher's Cleaver		CLEAVER	1	3650	STR	10	10	SETDAM	4	24	SETDUR	10	10									
 The Undead Crown	HELM_OF_SPIRITS	SKCROWN	1	16650	RNDSTEALLIFE			SETAC	8	8												
-Empyrean Band		INFRARING	1	8000	ATTRIBS	75	75	SPLLVLADD	33		MANA	500	500	LIFE	500	500	DAMP	500		ACP	500	
+Empyrean Band		INFRARING	1	8000	ATTRIBS	2	2	LIGHT	2	2	FASTRECOVER	1	1	ABSHALFTRAP								
 Optic Amulet		OPTAMULET	1	9750	LIGHT	2	2	LIGHTRES	20	20	GETHIT	1	1	MAG	5	5						
 Ring of Truth		TRING	1	9100	ATTRIBS	50	50	ACP	100	100	ALLRES	50	50	FIREBALL	200	200	SPLLVLADD	33	33	TOHIT	500	
 Harlequin Crest		HARCREST	1	4000	AC_CURSE	3	3	GETHIT	1	1	ATTRIBS	2	2	LIFE	7	7	MANA	7	7			
