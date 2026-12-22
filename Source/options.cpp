@@ -876,7 +876,20 @@ GameplayOptions::GameplayOptions()
     : OptionCategoryBase("Game", N_("Gameplay"), N_("Gameplay Settings"))
     , tickRate("Speed", OptionEntryFlags::Invisible, "Speed", "Gameplay ticks per second.", 20)
     , runInTown("Run in Town", OptionEntryFlags::CantChangeInMultiPlayer, N_("Run in Town"), N_("Enable jogging/fast walking in town for Diablo and Hellfire. This option was introduced in the expansion."), false)
-    , botAuto("Bot Auto", OptionEntryFlags::None, N_("Auto-play (bot)"), N_("The bot plays the hero in this game. Turn it off to take manual control, turn it back on to hand the hero to the bot again."), true)
+    , botAuto("Bot Auto", OptionEntryFlags::None, N_("Auto-play (bot)"), N_("The bot plays the hero in this game. Turn it off to take manual control, turn it back on to hand the hero to the bot again. Also in the in-game ESC menu under Options -> Bot Settings."), true)
+    , botHealPercent("Bot Heal Percent", OptionEntryFlags::None, N_("Bot: drink healing potion at %"), N_("Bot: in the field the bot drinks a healing potion when HP drops below this percent of maximum. Emergency sips at low HP still happen. Can be changed from the ESC menu while the game is running."), 60, { 20, 30, 40, 50, 60, 70, 80 })
+    , botManaPercent("Bot Mana Percent", OptionEntryFlags::None, N_("Bot: drink mana flask at %"), N_("Bot: a dry caster drinks a mana flask when mana drops below this percent of maximum instead of standing idle. Can be changed from the ESC menu while the game is running."), 25, { 5, 15, 25, 35, 45, 55 })
+    , botPotionStock("Bot Potion Stock", OptionEntryFlags::None, N_("Bot: healing potion stock"), N_("Bot: healing potions (belt and pack together) the town visit stocks up to. 0 means the bot stops buying healing potions. Can be changed from the ESC menu while the game is running."), 15, { 0, 5, 10, 15, 20, 25, 30 })
+    , botManaStock("Bot Mana Stock", OptionEntryFlags::None, N_("Bot: mana flask stock"), N_("Bot: mana flasks a caster keeps in the pack and on the belt."), 10, { 0, 5, 10, 15, 20 })
+    , botTargetLevel("Bot Target Level", OptionEntryFlags::None, N_("Bot: target dungeon level"), N_("Bot: deepest dungeon level of the run. At this level the bot stops descending, finishes, and idles in town. DEVX_BOT_GOAL seeds this value at startup when set. Can be changed from the ESC menu while the game is running."), 16, { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 })
+    , botAttackRadius("Bot Attack Radius", OptionEntryFlags::None, N_("Bot: combat chase range"), N_("Bot: how many tiles away a monster still counts as a target during a floor sweep. Lower values keep the bot on loot and doors instead of crossing the floor after every monster. Can be changed from the ESC menu while the game is running."), 40, { 10, 20, 30, 40, 60, 90 })
+    , botGoldReserve("Bot Gold Reserve", OptionEntryFlags::None, N_("Bot: gold reserve"), N_("Bot: gold kept in the purse so a shopping trip cannot leave the hero broke. Cain's identification fee is budgeted on top of this."), 250, { 0, 250, 500, 1000, 2500, 5000, 10000 })
+    , botUpgradeMargin("Bot Upgrade Margin", OptionEntryFlags::None, N_("Bot: upgrade margin"), N_("Bot: gear-score gain a dropped or shop piece must show over the worn piece before the bot wears or buys it. Higher keeps more gold for potions."), 15, { 0, 15, 30, 60, 120 })
+    , botLootMinValue("Bot Loot Min Value", OptionEntryFlags::None, N_("Bot: minimum junk value"), N_("Bot: gold value a junk drop must reach before the bot picks it up when the pack is nearly full. Real upgrades, quest items and gold are picked up regardless."), 100, { 0, 50, 100, 250, 500, 1000 })
+    , botPickupLoot("Bot Pickup Loot", OptionEntryFlags::None, N_("Bot: pick up loot"), N_("Bot: walk to and pick up loot piles. Off leaves loot lying (quest items are still taken) and finishes floors faster. Can be changed from the ESC menu while the game is running."), true)
+    , botOpenContainers("Bot Open Containers", OptionEntryFlags::None, N_("Bot: open containers"), N_("Bot: open chests, sarcophagi and bookcases and smash barrels. Off skips that furniture; quest levers and books are still used. Can be changed from the ESC menu while the game is running."), true)
+    , botBuyUpgrades("Bot Buy Upgrades", OptionEntryFlags::None, N_("Bot: buy upgrades"), N_("Bot: buy gear upgrades at Griswold. Off buys only when unarmed or an equipment slot is empty, and keeps the gold for potions and repairs. Can be changed from the ESC menu while the game is running."), true)
+    , botUseStash("Bot Use Stash", OptionEntryFlags::None, N_("Bot: use stash"), N_("Bot: bank uniques and excess gold in the shared stash in town and withdraw shopping money from it. Off keeps everything in the purse and pack."), true)
     , grabInput("Grab Input", OptionEntryFlags::None, N_("Grab Input"), N_("When enabled mouse is locked to the game window."), false)
     , pauseOnFocusLoss("Pause Game When Window Loses Focus", OptionEntryFlags::None, N_("Pause Game When Window Loses Focus"), N_("When enabled, the game will pause when focus is lost."), true)
     , theoQuest("Theo Quest", OptionEntryFlags::CantChangeInGame | OptionEntryFlags::OnlyHellfire, N_("Theo Quest"), N_("Enable Little Girl quest."), false)
@@ -965,6 +978,19 @@ std::vector<OptionEntryBase *> GameplayOptions::GetEntries()
 		&cowQuest,
 		&runInTown,
 		&botAuto,
+		&botHealPercent,
+		&botManaPercent,
+		&botPotionStock,
+		&botManaStock,
+		&botTargetLevel,
+		&botAttackRadius,
+		&botGoldReserve,
+		&botUpgradeMargin,
+		&botLootMinValue,
+		&botPickupLoot,
+		&botOpenContainers,
+		&botBuyUpgrades,
+		&botUseStash,
 		&quickCast,
 		&testBard,
 		&testBarbarian,

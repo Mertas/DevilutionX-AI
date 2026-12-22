@@ -572,6 +572,32 @@ struct GameplayOptions : OptionCategoryBase {
 	OptionEntryBoolean runInTown;
 	/** @brief Let the bot play the hero (ESC menu switch between auto and manual control). */
 	OptionEntryBoolean botAuto;
+	/** @brief HP percent at which the bot drinks a healing potion in the field (live, see bot/settings). */
+	OptionEntryInt<int> botHealPercent;
+	/** @brief Mana percent at which the bot drinks a mana flask instead of standing dry (live). */
+	OptionEntryInt<int> botManaPercent;
+	/** @brief Healing potions (belt + pack) the town visit stocks up to (live). */
+	OptionEntryInt<int> botPotionStock;
+	/** @brief Mana flasks a caster keeps in the pack and on the belt (live). */
+	OptionEntryInt<int> botManaStock;
+	/** @brief Deepest dungeon level the bot aims for; at it the bot stops descending (live). */
+	OptionEntryInt<int> botTargetLevel;
+	/** @brief Tiles away the bot still hunts a monster during a floor sweep (live). */
+	OptionEntryInt<int> botAttackRadius;
+	/** @brief Gold the purse keeps back so shopping cannot leave the bot broke (live). */
+	OptionEntryInt<int> botGoldReserve;
+	/** @brief Gear-score gain a piece must show before the bot wears or buys it as an upgrade (live). */
+	OptionEntryInt<int> botUpgradeMargin;
+	/** @brief Gold value a junk drop must beat before the bot picks it up with a full pack (live). */
+	OptionEntryInt<int> botLootMinValue;
+	/** @brief Bot picks up loot (quest items are always taken) (live). */
+	OptionEntryBoolean botPickupLoot;
+	/** @brief Bot opens chests/containers and smashes barrels (quest levers and books still used) (live). */
+	OptionEntryBoolean botOpenContainers;
+	/** @brief Bot buys gear upgrades in town (off: only when unarmed or a slot is empty) (live). */
+	OptionEntryBoolean botBuyUpgrades;
+	/** @brief Bot banks uniques/excess gold in the shared stash and withdraws shopping money (live). */
+	OptionEntryBoolean botUseStash;
 	/** @brief Do not let the mouse leave the application window. */
 	OptionEntryBoolean grabInput;
 	/** @brief Pause the game when focus is lost. */

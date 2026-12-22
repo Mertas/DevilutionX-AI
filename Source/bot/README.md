@@ -12,6 +12,7 @@ the split.
 | `bot/trace` | `IsEnabled`, `Trace`, `TraceFmt`, `NoteOrder` |
 | `bot/state` | the shared state: clocks, flags, counters, the constants that size the arrays |
 | `bot/strategy` | strategy memory (`armStats`, `LoadMemory`, `SaveMemory`, `ChooseArm`, epochs) |
+| `bot/settings` | fine-grained tunables as live Gameplay options (`BotHealPercent()`, `BotTargetLevel()`, ...); read per decision so ESC *Bot Settings* changes apply mid-run; pure clamp/snap/sanitize helpers unit-tested in `test/bot_settings_test.cpp` |
 | `bot/loot` | prices, pack queries, gear scoring, sell rules, `FindJunk`, `FindSupply`, `IsUnarmed` |
 | `bot/items` | wearing, the belt, healing, scrolls, stat points, `DropSurplusPotions` |
 | `bot/monsters` | the ignore/unhittable tables and their accessors |

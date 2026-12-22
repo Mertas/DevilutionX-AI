@@ -39,6 +39,7 @@ set(tests
   writehero_test
 )
 set(standalone_tests
+  bot_settings_test
   codec_test
   crawl_test
   file_util_test

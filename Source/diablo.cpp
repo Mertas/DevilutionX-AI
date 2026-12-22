@@ -3680,9 +3680,11 @@ int DiabloMain(int argc, char **argv)
 		// keeps its own save file, so no dungeon level is forced here.
 		if (!bot::IsNormalMode()) {
 			int botLevel = atoi(botMode);
-			if (botLevel <= 0)
+			// Out-of-range values (DEVX_BOT=999) used to truncate into uint8_t below:
+			// the episode level became 999 % 256 instead of a sane dungeon level.
+			if (botLevel < 1 || botLevel > 24)
 				botLevel = *GetOptions().Gameplay.gameLevel;
-			if (botLevel <= 0)
+			if (botLevel < 1 || botLevel > 24)
 				botLevel = 1;
 			gEpisodeDungeonLevel = static_cast<uint8_t>(botLevel);
 			printf(">> bot mode: starting single player at dungeon level %d\n", botLevel);

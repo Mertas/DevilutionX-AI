@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "bot/log.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 
 #include <cstdarg>
@@ -27,6 +28,9 @@ bool IsEnabled()
 void StartRuntimeBot()
 {
 	runtimeBotStopped = false;
+	// The panel's Start is an explicit "play, bot": a stale Auto-play=off in the ini
+	// must not silently veto it (Tick would trace "started" and never issue an order).
+	ApplyBotAutoOnStart();
 	if (runtimeBotActive)
 		return;
 	runtimeBotActive = true;
@@ -37,16 +41,44 @@ void StartRuntimeBot()
 	Trace("bot: started from the in-game panel");
 }
 
+namespace {
+
+/**
+ * @brief The trace file, opened once for the whole run.
+ *
+ * Opening and closing it per line (the old Trace/TraceFmt) made a traced run pay a
+ * path lookup and a close flush for every order line -- thousands per minute. The
+ * handle stays open and each line is flushed, so a crash still keeps everything
+ * written up to the last line, exactly like the per-line open did.
+ */
+FILE *TraceFile()
+{
+	static FILE *file = []() -> FILE * {
+		const char *path = std::getenv("DEVX_BOT_TRACE");
+		if (path == nullptr)
+			return nullptr;
+		FILE *opened = std::fopen(path, "a");
+		if (opened == nullptr)
+			std::fprintf(stderr, "bot: cannot open trace file %s\n", path);
+		return opened;
+	}();
+	return file;
+}
+
+void WriteTraceLine(const char *line)
+{
+	if (FILE *file = TraceFile(); file != nullptr) {
+		std::fprintf(file, "%s\n", line);
+		std::fflush(file);
+	}
+}
+
+} // namespace
+
 void Trace(const char *message)
 {
 	RecordEvent(message);
-	static const char *path = std::getenv("DEVX_BOT_TRACE");
-	if (path == nullptr)
-		return;
-	if (FILE *file = std::fopen(path, "a")) {
-		std::fprintf(file, "%s\n", message);
-		std::fclose(file);
-	}
+	WriteTraceLine(message);
 }
 
 void TraceFmt(const char *format, ...)
@@ -61,13 +93,7 @@ void TraceFmt(const char *format, ...)
 	// forty lines of "saved" and "dmg=" for a whole run, and not one of the perception, work,
 	// order or arrow-verdict lines that explain it. Diagnosing from such a copy was guesswork.
 	RecordEvent(line);
-	static const char *path = std::getenv("DEVX_BOT_TRACE");
-	if (path == nullptr)
-		return;
-	if (FILE *file = std::fopen(path, "a")) {
-		std::fprintf(file, "%s\n", line);
-		std::fclose(file);
-	}
+	WriteTraceLine(line);
 }
 
 /**

@@ -19,7 +19,7 @@ bot-memory.txt
 
 # Local scratch / backups
 scratch/
-*.bak-*
+*.bak*
 
 # Unique editor toolchain
 tools/unique-editor/node_modules/

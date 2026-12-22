@@ -177,7 +177,8 @@ set(libdevilutionx_SRCS
   bot/stash.cpp
   bot/pickup.cpp
   bot/state.cpp
-  bot/strategy.cpp)
+  bot/strategy.cpp
+  bot/settings.cpp)
 
 # These files are responsible for most of the runtime in Debug mode.
 # Apply some optimizations to them even in Debug mode to get reasonable performance.

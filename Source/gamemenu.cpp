@@ -15,6 +15,7 @@
 #include "headless_mode.hpp"
 #include "loadsave.h"
 #include "multi.h"
+#include "bot/settings.h"
 #include "options.h"
 #include "pfile.h"
 #include "qol/floatingnumbers.h"
@@ -40,6 +41,18 @@ void GamemenuMusicVolume(bool bActivate);
 void GamemenuSoundVolume(bool bActivate);
 void GamemenuGamma(bool bActivate);
 void GamemenuSpeed(bool bActivate);
+void GamemenuBotSettings(bool bActivate);
+void GamemenuBotPrevious(bool bActivate);
+void GamemenuGetBotSettings();
+void GamemenuBotAutoPlay(bool bActivate);
+void GamemenuBotHeal(bool bActivate);
+void GamemenuBotMana(bool bActivate);
+void GamemenuBotPotionStock(bool bActivate);
+void GamemenuBotTargetLevel(bool bActivate);
+void GamemenuBotCombatRange(bool bActivate);
+void GamemenuBotPickupLoot(bool bActivate);
+void GamemenuBotOpenContainers(bool bActivate);
+void GamemenuBotBuyUpgrades(bool bActivate);
 
 /** Contains the game menu items of the single player menu. */
 TMenuItem sgSingleMenu[] = {
@@ -71,8 +84,46 @@ TMenuItem sgOptionsMenu[] = {
 	{ GMENU_ENABLED | GMENU_SLIDER, nullptr,             &GamemenuSoundVolume  },
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Gamma"),         &GamemenuGamma        },
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Speed"),         &GamemenuSpeed        },
+	{ GMENU_ENABLED               , N_("Bot Settings"),  &GamemenuBotSettings  },
 	{ GMENU_ENABLED               , N_("Previous Menu"), &GamemenuPrevious     },
 	{ GMENU_ENABLED               , nullptr,             nullptr               },
+	// clang-format on
+};
+
+/** @brief Indexes into sgBotMenu. */
+enum BotMenuItem : int {
+	BotMenuAutoPlay = 0,
+	BotMenuHeal,
+	BotMenuMana,
+	BotMenuPotionStock,
+	BotMenuTargetLevel,
+	BotMenuCombatRange,
+	BotMenuPickupLoot,
+	BotMenuOpenContainers,
+	BotMenuBuyUpgrades,
+	BotMenuPrevious,
+};
+
+/**
+ * Contains the bot settings reachable from the ESC menu of a running game
+ * (Options -> Bot Settings). The visible core subset lives here so it can be
+ * retuned mid-run; the full list is Settings -> Gameplay in the main menu.
+ * Every entry writes the same Gameplay option the bot reads per tick, so a
+ * change applies from the next decision, with no restart and no reload.
+ */
+TMenuItem sgBotMenu[] = {
+	// clang-format off
+	{ GMENU_ENABLED               , N_("Auto-play (bot): On"),  &GamemenuBotAutoPlay     },
+	{ GMENU_ENABLED | GMENU_SLIDER, N_("Bot heal %"),           &GamemenuBotHeal         },
+	{ GMENU_ENABLED | GMENU_SLIDER, N_("Bot mana %"),           &GamemenuBotMana         },
+	{ GMENU_ENABLED | GMENU_SLIDER, N_("Potion stock"),         &GamemenuBotPotionStock  },
+	{ GMENU_ENABLED | GMENU_SLIDER, N_("Target level"),         &GamemenuBotTargetLevel  },
+	{ GMENU_ENABLED | GMENU_SLIDER, N_("Combat range"),         &GamemenuBotCombatRange  },
+	{ GMENU_ENABLED               , N_("Pick up loot: On"),     &GamemenuBotPickupLoot   },
+	{ GMENU_ENABLED               , N_("Open containers: On"),  &GamemenuBotOpenContainers    },
+	{ GMENU_ENABLED               , N_("Buy upgrades: On"),     &GamemenuBotBuyUpgrades  },
+	{ GMENU_ENABLED               , N_("Previous Menu"),        &GamemenuBotPrevious     },
+	{ GMENU_ENABLED               , nullptr,                    nullptr                  }
 	// clang-format on
 };
 /** Specifies the menu names for music enabled and disabled. */
@@ -187,6 +238,133 @@ void GamemenuGetSpeed()
 int GamemenuSliderGamma()
 {
 	return gmenu_slider_get(&sgOptionsMenu[2], 30, 100);
+}
+
+/** @brief Allowed slider stops, mirroring the Gameplay option entry lists in options.cpp. */
+constexpr int BotHealEntries[] = { 20, 30, 40, 50, 60, 70, 80 };
+constexpr int BotManaEntries[] = { 5, 15, 25, 35, 45, 55 };
+constexpr int BotPotionStockEntries[] = { 0, 5, 10, 15, 20, 25, 30 };
+constexpr int BotTargetLevelEntries[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+constexpr int BotCombatRangeEntries[] = { 10, 20, 30, 40, 60, 90 };
+
+/** @brief Snap a bot slider's raw position to the option's allowed stops and store it. */
+template <typename Entry>
+void GamemenuBotSliderChanged(TMenuItem *item, int min, int max, Entry &option, std::span<const int> entries)
+{
+	option.SetValue(bot::SnapBotInt(gmenu_slider_get(item, min, max), entries));
+	gmenu_slider_set(item, min, max, *option);
+}
+
+void GamemenuBotSettings(bool /*bActivate*/)
+{
+	GamemenuGetBotSettings();
+	gmenu_set_items(sgBotMenu, nullptr);
+}
+
+void GamemenuBotPrevious(bool /*bActivate*/)
+{
+	GamemenuOptions(false);
+}
+
+/** @brief Refresh labels and slider positions from the live Gameplay bot options. */
+void GamemenuGetBotSettings()
+{
+	GameplayOptions &gameplay = GetOptions().Gameplay;
+	sgBotMenu[BotMenuAutoPlay].pszStr = *gameplay.botAuto ? _("Auto-play (bot): On").data() : _("Auto-play (bot): Off").data();
+	sgBotMenu[BotMenuPickupLoot].pszStr = *gameplay.botPickupLoot ? _("Pick up loot: On").data() : _("Pick up loot: Off").data();
+	sgBotMenu[BotMenuOpenContainers].pszStr = *gameplay.botOpenContainers ? _("Open containers: On").data() : _("Open containers: Off").data();
+	sgBotMenu[BotMenuBuyUpgrades].pszStr = *gameplay.botBuyUpgrades ? _("Buy upgrades: On").data() : _("Buy upgrades: Off").data();
+	gmenu_slider_steps(&sgBotMenu[BotMenuHeal], 60);
+	gmenu_slider_set(&sgBotMenu[BotMenuHeal], 20, 80, bot::ClampBotRange(*gameplay.botHealPercent, 20, 80, 60));
+	gmenu_slider_steps(&sgBotMenu[BotMenuMana], 50);
+	gmenu_slider_set(&sgBotMenu[BotMenuMana], 5, 55, bot::ClampBotRange(*gameplay.botManaPercent, 5, 55, 25));
+	gmenu_slider_steps(&sgBotMenu[BotMenuPotionStock], 30);
+	gmenu_slider_set(&sgBotMenu[BotMenuPotionStock], 0, 30, bot::ClampBotRange(*gameplay.botPotionStock, 0, 30, 15));
+	gmenu_slider_steps(&sgBotMenu[BotMenuTargetLevel], 15);
+	gmenu_slider_set(&sgBotMenu[BotMenuTargetLevel], 1, 16, bot::ClampBotRange(*gameplay.botTargetLevel, 1, 16, 16));
+	gmenu_slider_steps(&sgBotMenu[BotMenuCombatRange], 80);
+	gmenu_slider_set(&sgBotMenu[BotMenuCombatRange], 10, 90, bot::ClampBotRange(*gameplay.botAttackRadius, 10, 90, 40));
+}
+
+void GamemenuBotAutoPlay(bool bActivate)
+{
+	if (bActivate) {
+		OptionEntryBoolean &option = GetOptions().Gameplay.botAuto;
+		option.SetValue(!*option);
+		GamemenuGetBotSettings();
+	}
+}
+
+void GamemenuBotHeal(bool bActivate)
+{
+	TMenuItem *item = &sgBotMenu[BotMenuHeal];
+	if (!bActivate)
+		GamemenuBotSliderChanged(item, 20, 80, GetOptions().Gameplay.botHealPercent, BotHealEntries);
+	else
+		gmenu_slider_set(item, 20, 80, bot::ClampBotRange(*GetOptions().Gameplay.botHealPercent, 20, 80, 60));
+}
+
+void GamemenuBotMana(bool bActivate)
+{
+	TMenuItem *item = &sgBotMenu[BotMenuMana];
+	if (!bActivate)
+		GamemenuBotSliderChanged(item, 5, 55, GetOptions().Gameplay.botManaPercent, BotManaEntries);
+	else
+		gmenu_slider_set(item, 5, 55, bot::ClampBotRange(*GetOptions().Gameplay.botManaPercent, 5, 55, 25));
+}
+
+void GamemenuBotPotionStock(bool bActivate)
+{
+	TMenuItem *item = &sgBotMenu[BotMenuPotionStock];
+	if (!bActivate)
+		GamemenuBotSliderChanged(item, 0, 30, GetOptions().Gameplay.botPotionStock, BotPotionStockEntries);
+	else
+		gmenu_slider_set(item, 0, 30, bot::ClampBotRange(*GetOptions().Gameplay.botPotionStock, 0, 30, 15));
+}
+
+void GamemenuBotTargetLevel(bool bActivate)
+{
+	TMenuItem *item = &sgBotMenu[BotMenuTargetLevel];
+	if (!bActivate)
+		GamemenuBotSliderChanged(item, 1, 16, GetOptions().Gameplay.botTargetLevel, BotTargetLevelEntries);
+	else
+		gmenu_slider_set(item, 1, 16, bot::ClampBotRange(*GetOptions().Gameplay.botTargetLevel, 1, 16, 16));
+}
+
+void GamemenuBotCombatRange(bool bActivate)
+{
+	TMenuItem *item = &sgBotMenu[BotMenuCombatRange];
+	if (!bActivate)
+		GamemenuBotSliderChanged(item, 10, 90, GetOptions().Gameplay.botAttackRadius, BotCombatRangeEntries);
+	else
+		gmenu_slider_set(item, 10, 90, bot::ClampBotRange(*GetOptions().Gameplay.botAttackRadius, 10, 90, 40));
+}
+
+void GamemenuBotPickupLoot(bool bActivate)
+{
+	if (bActivate) {
+		OptionEntryBoolean &option = GetOptions().Gameplay.botPickupLoot;
+		option.SetValue(!*option);
+		GamemenuGetBotSettings();
+	}
+}
+
+void GamemenuBotOpenContainers(bool bActivate)
+{
+	if (bActivate) {
+		OptionEntryBoolean &option = GetOptions().Gameplay.botOpenContainers;
+		option.SetValue(!*option);
+		GamemenuGetBotSettings();
+	}
+}
+
+void GamemenuBotBuyUpgrades(bool bActivate)
+{
+	if (bActivate) {
+		OptionEntryBoolean &option = GetOptions().Gameplay.botBuyUpgrades;
+		option.SetValue(!*option);
+		GamemenuGetBotSettings();
+	}
 }
 
 void GamemenuOptions(bool /*bActivate*/)

@@ -9,8 +9,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
+#include <string>
 
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "diablo.h"
@@ -64,9 +67,16 @@ void LoadMemory()
 			continue;
 		if (level < 1 || level > MaxDungeonLevel || arm < 0 || arm >= ArmCount)
 			continue;
-		armStats[level][arm].value = value;
-		armStats[level][arm].pulls = pulls;
-		loaded++;
+		// The file is hand-editable between runs: a negative pull count or a nan/inf
+		// reward in it used to poison the table (ScoreEpoch divides by the pull
+		// counter), so every line is sanitized before it lands (bot/settings.h).
+		double cleanValue = 0;
+		int cleanPulls = 0;
+		const bool usable = SanitizeArmStat(value, pulls, cleanValue, cleanPulls);
+		armStats[level][arm].value = cleanValue;
+		armStats[level][arm].pulls = cleanPulls;
+		if (usable)
+			loaded++;
 	}
 	std::fclose(file);
 	char line[192];
@@ -77,7 +87,12 @@ void LoadMemory()
 /** @brief Write the strategy weights out so the next run starts from them. */
 void SaveMemory()
 {
-	FILE *file = std::fopen(MemoryPath(), "w");
+	// Checkpointed on every descent, so a crash mid-write must not truncate the only
+	// copy of the learned weights: write a sibling temp file and rename it over the
+	// target (on Windows remove-then-rename when the first rename refuses).
+	const std::string path = MemoryPath();
+	const std::string tmpPath = path + ".tmp";
+	FILE *file = std::fopen(tmpPath.c_str(), "w");
 	if (file == nullptr)
 		return;
 	std::fprintf(file, "# learned weights: level arm meanReward pulls\n");
@@ -90,6 +105,10 @@ void SaveMemory()
 		}
 	}
 	std::fclose(file);
+	if (std::rename(tmpPath.c_str(), path.c_str()) != 0) {
+		std::remove(path.c_str());
+		std::rename(tmpPath.c_str(), path.c_str());
+	}
 }
 
 /** @brief Deterministic little generator: exploration must not need SDL or time. */

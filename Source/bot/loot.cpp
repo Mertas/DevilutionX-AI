@@ -10,6 +10,7 @@
 
 #include "bot/items.h"
 
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 
@@ -344,7 +345,7 @@ bool IsJunk(const Player &player, const Item &item)
 		return true;                        // there is no slot it could even go into
 	// A piece that beats what is worn is worn, not sold. Everything else goes to the smith: the pack
 	// must end the visit empty of loot, so "is this spare worth a cell" is not a question any more.
-	if (item.isEquipment() && item._iStatFlag && GearScore(player, item) > WornScoreFor(player, item) + UpgradeMargin)
+	if (item.isEquipment() && item._iStatFlag && GearScore(player, item) > WornScoreFor(player, item) + BotUpgradeMargin())
 		return false;
 	return true;
 }
@@ -376,7 +377,7 @@ bool IsMiscJunk(const Player &player, const Item &item)
 		// Only a real surplus is sold, and the pack keeps a small reserve besides.
 		if (!UsesHealthPotions(player))
 			return true; // a shielded mage has no use for healing flasks
-		return PackPotionCount(player) > 3 && CountHealingPotions(player) > PotionStockGoal;
+		return PackPotionCount(player) > 3 && CountHealingPotions(player) > BotPotionStock();
 	}
 	// Rejuvenation flasks are gold, not belt stock: the hero asked for them to be sold, and
 	// Adria buys them whether they sit in the pack or on the belt.
@@ -468,6 +469,10 @@ bool WantsLootItem(const Player &player, const Item &item)
 {
 	if (item.isEmpty())
 		return false;
+	// "Bot: pick up loot" off: piles stay on the floor. Quest items are the one exception
+	// (the quest check below) -- a run that cannot deliver its quest piece helps nobody.
+	if (!BotPickupLoot() && item._iClass != ICLASS_QUEST)
+		return false;
 	if (item.isGold())
 		return true;
 	if (item._iClass == ICLASS_QUEST) {
@@ -533,7 +538,7 @@ bool WantsLootItem(const Player &player, const Item &item)
 	if (item.isEquipment() && named && GearScore(player, item) > WornScoreFor(player, item))
 		return true;                        // a real upgrade, whatever its price tag says
 	if (IsJunk(player, item))
-		return item._iIvalue >= 100;        // cheap junk only clogs the pack on a deep dive
+		return item._iIvalue >= BotLootMinValue(); // cheap junk only clogs the pack on a deep dive
 	const int worn = WornValueFor(player, item);
 	return worn >= 0 && item._iIvalue > worn;
 }
@@ -647,7 +652,7 @@ bool BetterThanWorn(const Player &player, const Item &candidate)
 	const int wornScore = WornScoreFor(player, candidate);
 	if (wornScore <= 0)
 		return true;                // nothing worn there: any usable piece is an improvement
-	return GearScore(player, candidate) > wornScore + UpgradeMargin;
+	return GearScore(player, candidate) > wornScore + BotUpgradeMargin();
 }
 
 /**
@@ -699,7 +704,7 @@ bool HasUpgrade(const Player &player)
 	// cover right now is still worth the trip, because the town loop fills the purse from the
 	// stash before it walks to the smith. A weapon is not a luxury - an unarmed hero cannot
 	// fight - so the reserve does not apply to replacing one.
-	const int reserve = IsUnarmed(player) ? 0 : GoldReserve;
+	const int reserve = IsUnarmed(player) ? 0 : BotGoldReserve();
 	const int budget = player._pGold + static_cast<int>(Stash.gold);
 	return budget >= price + reserve;
 }
