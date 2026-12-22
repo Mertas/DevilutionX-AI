@@ -1,5 +1,7 @@
 #include "bot/settings.h"
 
+
+
 #include <gtest/gtest.h>
 
 #include <limits>
@@ -93,4 +95,13 @@ TEST(BotSettingsTest, ParseBotEnvIntClampsAndFallsBack)
 }
 
 } // namespace
+TEST(BotSettingsTest, BotMaxLevelFollowsTheGame)
+{
+	// The depth cap is the game's own: Hellfire runs to the Crypt floor 24 (Cornerstone,
+	// Na-Krul); plain Diablo ends at 16 and a deeper target would generate floors that
+	// do not exist.
+	EXPECT_EQ(BotMaxLevelFor(true), 24);
+	EXPECT_EQ(BotMaxLevelFor(false), 16);
+}
+
 } // namespace devilution::bot

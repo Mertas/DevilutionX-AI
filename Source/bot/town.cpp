@@ -126,10 +126,34 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 /** @brief A quest item a towner asks for: what it is, who wants it, and the words of his line. */
 struct QuestDelivery {
 	_item_indexes item;
-	int towner;
+	int towner;        ///< -1 for the rune bomb: the farmer variant picks it per game
 	TalkID store;
 	const char *keyword;
 	const char *name;
+	quest_id quest;    ///< the quest the talk moves (success test for the in-place talks)
+	bool consumes;     ///< the towner takes the piece (success = piece gone from hand)
+};
+
+/** @brief The town deliveries: what is handed over, to whom, in which order. */
+constexpr QuestDelivery QuestDeliveries[] = {
+	{ IDI_BANNER, TOWN_TAVERN, TalkID::Tavern, "sign", "Ogden's sign", Q_LTBANNER, true },
+	{ IDI_ROCK, TOWN_SMITH, TalkID::Smith, "anvil", "the magic rock", Q_ROCK, true },
+	{ IDI_ANVIL, TOWN_SMITH, TalkID::Smith, "anvil", "the Anvil of Fury", Q_ANVIL, true },
+	{ IDI_MUSHROOM, TOWN_WITCH, TalkID::Witch, "mushroom", "the black mushroom", Q_MUSHROOM, true },
+	{ IDI_FUNGALTM, TOWN_WITCH, TalkID::Witch, "tome", "the fungal tome", Q_MUSHROOM, true },
+	// The brain goes to Pepin, not Adria: she only talks about it, he consumes it and makes
+	// the grey elixir out of it (TalkToHealer). The elixir talk at the witch then cures the
+	// quest without anything changing hands.
+	{ IDI_BRAIN, TOWN_HEALER, TalkID::Healer, "brain", "the demon brain", Q_MUSHROOM, true },
+	{ IDI_SPECELIX, TOWN_WITCH, TalkID::Witch, "elixir", "the grey elixir", Q_MUSHROOM, false },
+	{ IDI_LAZSTAFF, TOWN_STORY, TalkID::Storyteller, "staff", "Lazarus's staff", Q_BETRAYER, true },
+	{ IDI_MAPOFDOOM, TOWN_BMAID, TalkID::Barmaid, "map", "the map of doom", Q_GRAVE, false },
+	{ IDI_RUNEBOMB, -1, TalkID::None, "rune", "the rune bomb", Q_FARMER, false },
+	{ IDI_THEODORE, TOWN_GIRL, TalkID::None, "theodore", "Theodore", Q_GIRL, true },
+	// The grey suit is a decoy (the cow farmer takes it and says nothing); the brown one is
+	// the real trade (the Bovine Plate comes back). Both are consumed by the talk itself.
+	{ IDI_GREYSUIT, TOWN_COWFARM, TalkID::None, "suit", "the grey suit", Q_JERSEY, true },
+	{ IDI_BROWNSUIT, TOWN_COWFARM, TalkID::None, "suit", "the brown suit", Q_JERSEY, true },
 };
 
 /** @brief Pack slot of a quest item, or -1 when the hero does not carry it. */
@@ -178,15 +202,51 @@ bool ReadBook(Player &player)
 	return false;
 }
 
-/** @brief Every decision that happens in town: errands, healing, the visit clock, the way down. */
-constexpr QuestDelivery QuestDeliveries[] = {
-	{ IDI_BANNER, TOWN_TAVERN, TalkID::Tavern, "sign", "Ogden's sign" },
-	{ IDI_ROCK, TOWN_SMITH, TalkID::Smith, "anvil", "the magic rock" },
-	{ IDI_ANVIL, TOWN_SMITH, TalkID::Smith, "anvil", "the Anvil of Fury" },
-	{ IDI_MUSHROOM, TOWN_WITCH, TalkID::Witch, "mushroom", "the black mushroom" },
-	{ IDI_FUNGALTM, TOWN_WITCH, TalkID::Witch, "tome", "the fungal tome" },
-	{ IDI_BRAIN, TOWN_WITCH, TalkID::Witch, "brain", "the demon brain" },
+
+/** @brief Where a carried quest piece sits: pack slot, belt slot, or neither (-1). */
+struct CarriedQuestItem {
+	int pack = -1;
+	int belt = -1;
+	bool carried() const { return pack >= 0 || belt >= 0; }
 };
+
+/** @brief Find a quest piece in the pack first, then the belt (usable elixirs ride the belt). */
+CarriedQuestItem FindCarriedQuestItem(const Player &player, _item_indexes id)
+{
+	CarriedQuestItem found;
+	found.pack = FindQuestItem(player, id);
+	if (found.pack < 0 && HasBeltItemWithId(player, id)) {
+		for (int slot = 0; slot < MaxBeltItems; slot++) {
+			if (!player.SpdList[slot].isEmpty() && player.SpdList[slot].IDidx == id) {
+				found.belt = slot;
+				break;
+			}
+		}
+	}
+	return found;
+}
+
+/** @brief Drop a carried quest piece (pack first, then belt). False when not carried. */
+bool DropCarriedQuestItem(Player &player, _item_indexes id)
+{
+	const CarriedQuestItem found = FindCarriedQuestItem(player, id);
+	if (found.pack >= 0) {
+		InvDropItem(player, found.pack + INVITEM_INV_FIRST);
+		return true;
+	}
+	if (found.belt >= 0) {
+		InvDropItem(player, found.belt + INVITEM_BELT_FIRST);
+		return true;
+	}
+	return false;
+}
+
+/** @brief A hash of a quest's moving parts, for "did the talk change anything" checks. */
+int QuestStateHash(quest_id quest)
+{
+	const Quest &q = Quests[quest];
+	return static_cast<int>(q._qactive) * 4096 + q._qvar1 * 64 + q._qvar2;
+}
 
 bool QuestErrand(Player &player)
 {
@@ -195,6 +255,7 @@ bool QuestErrand(Player &player)
 	static _item_indexes lastItem = IDI_NONE;
 	static _item_indexes questGiveUpItem = IDI_NONE;
 	static int questGiveUpUntil = 0;
+	static int auricVisitStamp = -1;   // the farmer's reward talk, once per town visit
 	// Ogden (and the other quest towners) answer with a quest text screen, not a store menu:
 	// the first talk shows the request, and while that text is up StartStore() never opens a
 	// counter, so the bot stood at the tavern re-opening the same words for ever. Close the
@@ -208,13 +269,35 @@ bool QuestErrand(Player &player)
 	for (const QuestDelivery &delivery : QuestDeliveries) {
 		if (delivery.item == questGiveUpItem && ticks < questGiveUpUntil)
 			continue;
-		if (FindQuestItem(player, delivery.item) < 0) {
+		const bool bombRow = delivery.item == IDI_RUNEBOMB;
+		// The bomb quest exists in two variants (Lester the farmer, or the cow farmer): the
+		// one this game rolled is the one that is not NOTAVAIL.
+		const quest_id bombQuest = bombRow
+		    ? (Quests[Q_FARMER]._qactive != QUEST_NOTAVAIL ? Q_FARMER : Q_JERSEY)
+		    : Q_INVALID;
+		// Talking is also how the bomb comes to exist (the farmer spawns it at his feet on
+		// the ask, after the cow farmer's three teases), and once more after the hive on
+		// the farmer variant to claim the reward amulet. So this row is live with empty
+		// hands while the ask is open, and for one talk per visit while DONE.
+		bool bombTalkWanted = false;
+		if (bombRow) {
+			const auto ba = Quests[bombQuest]._qactive;
+			bombTalkWanted = ba == QUEST_INIT || ba == QUEST_HIVE_TEASE1 || ba == QUEST_HIVE_TEASE2
+			    || ba == QUEST_HIVE_ACTIVE
+			    || (ba == QUEST_DONE && bombQuest == Q_FARMER && auricVisitStamp != townStartTick);
+		}
+		const CarriedQuestItem carried = FindCarriedQuestItem(player, delivery.item);
+		const bool beltOk = delivery.item == IDI_SPECELIX;   // the grey elixir rides the belt
+		const bool hasPiece = carried.pack >= 0 || (beltOk && carried.belt >= 0);
+		if (!hasPiece && !bombTalkWanted) {
 			if (lastItem == delivery.item) {
 				lastItem = IDI_NONE;
 				enterCount = 0;
 			}
 			continue;
 		}
+		if (bombRow && Quests[bombQuest]._qactive == QUEST_ACTIVE)
+			continue;   // handed in: the bomb is carried to the hive now, not to a towner
 		// Ogden only discusses the sign once the engine believes the hero has been to floor 4
 		// (_pLvlVisited[3] or [4]). Carrying the stolen sign proves the visit; a hero restored
 		// after death used to come back with those flags cleared and the quest could never be
@@ -279,12 +362,51 @@ bool QuestErrand(Player &player)
 				Trace("bot: marking the Hellforge as visited so Griswold asks about the anvil");
 			}
 		}
+		// Pieces a finished quest will never take again are dropped where they stand: the elixir
+		// the witch leaves in hand on the cure, the map after the grave is opened, the bomb
+		// once the hive has taken the quest past it, Theodore once the girl has her bear, the
+		// staff once Lazarus has fallen. The loot pass refuses finished pieces (loot.cpp),
+		// so a dropped one stays dropped instead of being lifted again next tick.
+		if (delivery.item == IDI_SPECELIX && Quests[Q_MUSHROOM]._qactive == QUEST_DONE) {
+			if (DropCarriedQuestItem(player, IDI_SPECELIX))
+				Trace("bot: the mushroom quest is done, dropping the leftover grey elixir");
+			continue;
+		}
+		if (delivery.item == IDI_MAPOFDOOM && Quests[Q_GRAVE]._qactive == QUEST_DONE) {
+			if (DropCarriedQuestItem(player, IDI_MAPOFDOOM))
+				Trace("bot: the grave is open, dropping the leftover map of doom");
+			continue;
+		}
+		if (delivery.item == IDI_THEODORE && Quests[Q_GIRL]._qactive == QUEST_DONE) {
+			if (DropCarriedQuestItem(player, IDI_THEODORE))
+				Trace("bot: the girl has her bear, dropping the leftover Theodore");
+			continue;
+		}
+		if (delivery.item == IDI_LAZSTAFF && Quests[Q_BETRAYER]._qactive == QUEST_DONE) {
+			if (DropCarriedQuestItem(player, IDI_LAZSTAFF))
+				Trace("bot: Lazarus has fallen, dropping the leftover staff");
+			continue;
+		}
+		if (bombRow && (Quests[bombQuest]._qactive == QUEST_HIVE_DONE
+		    || (bombQuest == Q_JERSEY && Quests[bombQuest]._qactive == QUEST_DONE))) {
+			if (hasPiece && DropCarriedQuestItem(player, IDI_RUNEBOMB))
+				Trace("bot: the hive is open, dropping the leftover rune bomb");
+			continue;
+		}
+		// The map is shown to Gillian once (she raises the grave quest and keeps no copy):
+		// after that the row stays silent until the grave itself is opened (drop above).
+		if (delivery.item == IDI_MAPOFDOOM && Quests[Q_GRAVE]._qactive != QUEST_INIT)
+			continue;
+
+		const int townerId = bombRow
+		    ? (Quests[Q_FARMER]._qactive != QUEST_NOTAVAIL ? TOWN_FARMER : TOWN_COWFARM)
+		    : delivery.towner;
 		Point towner {};
-		if (!TownerTile(delivery.towner, towner))
+		if (!TownerTile(townerId, towner))
 			continue;
 		int townerIndex = -1;
 		for (int i = 0; i < NUM_TOWNERS; i++) {
-			if (Towners[i]._ttype == delivery.towner) {
+			if (Towners[i]._ttype == townerId) {
 				townerIndex = i;
 				break;
 			}
@@ -306,20 +428,29 @@ bool QuestErrand(Player &player)
 		// Talk the way the player does (clicking the towner). StartStore() opens the shop
 		// counter straight away and skips the quest dialogue - which is exactly why Ogden never
 		// asked for his sign and the errand stood at the tavern for ever.
+		const quest_id talkQuest = bombRow ? bombQuest : delivery.quest;
+		const int stateBefore = QuestStateHash(talkQuest);
 		TalkToTowner(player, townerIndex);
 		if (lastItem != delivery.item) {
 			lastItem = delivery.item;
 			enterCount = 0;
 		}
 		++enterCount;
-		if (FindQuestItem(player, delivery.item) < 0) {
+		// Two kinds of hand-over: the towner takes the piece (it is gone from hand), or the
+		// talk itself moves the quest and the piece stays (the elixir, the map, the bomb).
+		const CarriedQuestItem afterTalk = FindCarriedQuestItem(player, delivery.item);
+		const bool consumedAway = afterTalk.pack < 0 && !(beltOk && afterTalk.belt >= 0);
+		const bool questMoved = QuestStateHash(talkQuest) != stateBefore;
+		if (delivery.consumes ? consumedAway : questMoved) {
 			TraceFmt("bot: handed over %s", delivery.name);
 			if (delivery.item == IDI_ANVIL)
 				Trace("bot: Griswold's Edge is lying by the forge now, picking it up");
+			if (bombRow && bombQuest == Q_FARMER && Quests[Q_FARMER]._qactive == QUEST_HIVE_DONE)
+				auricVisitStamp = townStartTick;   // the reward talk is spent for this visit
 			StoreESC();
 			enterCount = 0;
 			lastItem = IDI_NONE;
-		} else if (enterCount >= 4) {
+		} else if (enterCount >= (bombRow ? 8 : 4)) {
 			TraceFmt("bot: the towner will not take %s, leaving it for now", delivery.name);
 			StoreESC();
 			enterCount = 0;
@@ -327,6 +458,77 @@ bool QuestErrand(Player &player)
 			questGiveUpItem = delivery.item;
 			questGiveUpUntil = ticks + 6000;
 		}
+		return true;
+	}
+	return false;
+}
+
+/** @brief Talk-only quest openings: a towner's first words put the quest in the log.
+ *
+ * Ogden opens the Skeleton King once the lower floors have been seen, Pepin the poisoned
+ * water, the dead guy the butcher - none of them needs anything in hand. Without these the
+ * standing-tile errands stay shut (both lairs gate on QUEST_ACTIVE) and the butcher is
+ * never announced. Gates mirror the engine's own visited-floor checks; nothing is forced.
+ */
+bool QuestVisitErrand(Player &player)
+{
+	if (qtextflag) {
+		qtextflag = false;
+		Trace("bot: closed the quest text");
+		return true;
+	}
+	struct Visit {
+		quest_id quest;
+		int towner;
+		const char *name;
+		bool (*gate)(const Player &);
+	};
+	static const Visit visits[] = {
+		{ Q_SKELKING, TOWN_TAVERN, "the Skeleton King", [](const Player &p) { return p._pLvlVisited[2] || p._pLvlVisited[4]; } },
+		{ Q_PWATER, TOWN_HEALER, "the poisoned water", [](const Player &p) { return p._pLvlVisited[1] || p._pLvlVisited[5]; } },
+		{ Q_BUTCHER, TOWN_DEADGUY, "the butcher", [](const Player &) { return true; } },
+	};
+	static int attempts[3] = {};
+	static int giveUpUntil[3] = {};
+	for (int i = 0; i < 3; i++) {
+		const Visit &visit = visits[i];
+		if (Quests[visit.quest]._qactive != QUEST_INIT)
+			continue;
+		if (ticks < giveUpUntil[i] || !visit.gate(player))
+			continue;
+		Point tile {};
+		if (!TownerTile(visit.towner, tile))
+			continue;
+		int townerIndex = -1;
+		for (int t = 0; t < NUM_TOWNERS; t++) {
+			if (Towners[t]._ttype == visit.towner) {
+				townerIndex = t;
+				break;
+			}
+		}
+		if (townerIndex < 0)
+			continue;
+		if (player.position.tile.WalkingDistance(tile) > 2) {
+			if (!PathTo(player, tile, true))
+				StepTowards(player, tile);
+			return true;
+		}
+		if (ActiveStore != TalkID::None) {
+			StoreESC();
+			return true;
+		}
+		const int before = static_cast<int>(Quests[visit.quest]._qactive);
+		TalkToTowner(player, townerIndex);
+		++attempts[i];
+		if (static_cast<int>(Quests[visit.quest]._qactive) != before) {
+			TraceFmt("bot: opened %s with a visit", visit.name);
+			attempts[i] = 0;
+		} else if (attempts[i] >= 4) {
+			TraceFmt("bot: %s will not open yet, leaving it for now", visit.name);
+			attempts[i] = 0;
+			giveUpUntil[i] = ticks + 6000;
+		}
+		StoreESC();
 		return true;
 	}
 	return false;
@@ -353,6 +555,8 @@ bool TownErrand(Player &player)
 		NoteOrder("pickup");
 		return true;
 	}
+	if (QuestVisitErrand(player))
+		return true;
 	if (QuestErrand(player))
 		return true;
 	if (ReadBook(player))

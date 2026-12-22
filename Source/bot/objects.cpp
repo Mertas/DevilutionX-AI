@@ -115,6 +115,25 @@ bool IsLootableObject(const Object &object)
 	case OBJ_BLOODBOOK:
 	case OBJ_STEELTOME:
 		return true;
+	// The mushroom patch grows the black mushroom once the tome has been handed over; the
+	// engine refuses the operate in every other state, so listing it unconditionally only
+	// bought "cannot use this yet" attempts and a write-off.
+	case OBJ_MUSHPATCH:
+		return Quests[Q_MUSHROOM]._qactive == QUEST_ACTIVE && Quests[Q_MUSHROOM]._qvar1 >= QS_TOMEGIVEN
+		    && Quests[Q_MUSHROOM]._qvar1 < QS_MUSHGIVEN;
+	// Lazarus's staff stand: operating it is the only way the staff comes to exist, and the
+	// storyteller takes the staff from the pack.
+	case OBJ_LAZSTAND:
+		return Quests[Q_BETRAYER]._qactive != QUEST_DONE && Quests[Q_BETRAYER]._qactive != QUEST_NOTAVAIL;
+	// Story books are lore on the cathedral floors and quest text in the Crypt (the first
+	// Crypt book starts the Na-Krul quest in the log). One read each: the engine clears the
+	// selection region, so the object drops out of this list by itself.
+	case OBJ_STORYBOOK:
+		return true;
+	// Crypt tomes, but not on floor 24: there the three tomes only wake Na-Krul in the order
+	// 6, 7, 8 and the quest errand reads them in that order (see level.cpp).
+	case OBJ_L5BOOKS:
+		return currlevel != 24;
 	default:
 		return false;
 	}
@@ -157,6 +176,11 @@ bool IsBookObject(const Object &object)
 	case OBJ_SWITCHSKL:
 	case OBJ_BOOKCASEL:
 	case OBJ_BOOKCASER:
+	case OBJ_STORYBOOK:
+	case OBJ_L5BOOKS:
+		// Story books (and the Crypt tomes) clear their selection region when read, so the
+		// operate-verification can treat one order as read and never come back.
+		return true;
 	// Quest books on a pedestal (Halls of the Blind, the Blood Stone, the Steel Tome) behave the
 	// same way: OperateBookLever starts the quest and keeps the book interactable afterwards, so
 	// the flag says nothing. InitializeBook() saves the open frame in _oVar6 and the first read

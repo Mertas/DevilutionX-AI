@@ -41,7 +41,7 @@ You still need the data files of Diablo or Hellfire, as with upstream Devilution
 DEVX_BOT=normal ./devilutionx
 ```
 
-On Windows use `set DEVX_BOT=normal` before the command; the binary is `build/RelWithDebInfo/devilutionx.exe`. The hero slot is the one last selected in the menu (`LastSinglePlayerHero` in the ini); `DEVX_BOT_HERO=3` picks another. If the slot is empty, a fresh level-1 Sorcerer is created so that the spell branches have something to train. The bot heads for dungeon level 16 by default and stops descending when it gets there.
+On Windows use `set DEVX_BOT=normal` before the command; the binary is `build/RelWithDebInfo/devilutionx.exe`. The hero slot is the one last selected in the menu (`LastSinglePlayerHero` in the ini); `DEVX_BOT_HERO=3` picks another. If the slot is empty, a fresh level-1 Sorcerer is created so that the spell branches have something to train. The bot heads for dungeon level 16 by default and stops descending when it gets there. In Hellfire, raise Bot Target Level to 21-24 to run the Nest and Crypt quests (Farmer's Orchard, Grave Matters, the Defiler, the Cornerstone and Na-Krul); the target is clamped to 16 in plain Diablo, and a restored save deeper than the target resumes at the saved depth.
 
 **Demo mode** — a fresh world starting at a dungeon level, no town, the dungeon starts over after the last floor:
 

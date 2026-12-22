@@ -30,6 +30,10 @@
 
 #include "bot/town.h"
 
+#include "inv.h"
+
+#include "levels/gendung.h"
+
 #include "levels/trigs.h"
 
 #include "bot/explore.h"
@@ -836,7 +840,7 @@ bool QuestFloorErrand(Player &player, Point self, bool force, bool signOnly)
 	// book is ordinary loot for the sweep. He turns hostile straight after, and the combat code
 	// finishes him. Attempts are capped per floor, like Snotspill, so a blocked library cannot
 	// turn into a talk loop.
-	if (Quests[Q_ZHAR].IsAvailable() && Quests[Q_ZHAR]._qvar1 != QS_ZHAR_ITEM_SPAWNED) {
+	if (Quests[Q_ZHAR].IsAvailable() && Quests[Q_ZHAR]._qvar1 < QS_ZHAR_ITEM_SPAWNED) {
 		static int zharLevel = -1;
 		static int zharAttempts = 0;
 		if (zharLevel != currlevel) {
@@ -872,6 +876,96 @@ bool QuestFloorErrand(Player &player, Point self, bool force, bool signOnly)
 		}
 	}
 
+
+	// The Warlord of Blood (Q_WARLORD, Crypt floors 21-23): killing him ends the quest
+	// (CheckQuestKill), but the combat pass leaves talkable uniques alone, so the errand
+	// opens the conversation exactly like Zhar's. After the first talk he turns hostile
+	// and the fight owns him; attempts are capped per floor like every other talk here.
+	if (Quests[Q_WARLORD].IsAvailable() && Quests[Q_WARLORD]._qvar1 < QS_WARLORD_ATTACKING) {
+		static int warlordLevel = -1;
+		static int warlordAttempts = 0;
+		if (warlordLevel != currlevel) {
+			warlordLevel = currlevel;
+			warlordAttempts = 0;
+		}
+		if (warlordAttempts < 6) {
+			const Monster *warlord = FindUniqueMonster(UniqueMonsterType::WarlordOfBlood);
+			if (warlord != nullptr && (warlord->hitPoints >> 6) > 0) {
+				const int index = static_cast<int>(warlord - Monsters);
+				if (activeMonsterFlag[index]) {
+					const Point tile = warlord->position.tile;
+					if (self.WalkingDistance(tile) <= 1) {
+						if (player.destAction == ACTION_ATTACKMON && player.destParam1 == index)
+							return true;
+						if (!IsBusy(player)) {
+							std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+							player.destAction = ACTION_ATTACKMON;
+							player.destParam1 = index;
+							player.destParam2 = 0;
+							NoteOrder("talk", tile);
+							++warlordAttempts;
+							TraceFmt("bot: challenging the Warlord of Blood (attempt %d)", warlordAttempts);
+						}
+						return true;
+					}
+					if (PathTo(player, tile, true)) {
+						NoteOrder("quest", tile);
+						return true;
+					}
+				}
+			}
+		}
+	}
+
+	// Lachdanan (Q_VEIL, cathedral floor 14): two talks and an errand below. The first talk
+	// puts the quest in motion; the golden elixir spawns on floor 15 (ResyncQuests) and is
+	// ordinary quest loot there; the second talk, elixir in hand, consumes it and he dies
+	// talking - and the death speech only finishes with the hero in sight, so between the
+	// consuming talk and the quest closing the errand simply stands by.
+	if (Quests[Q_VEIL].IsAvailable() && Quests[Q_VEIL]._qactive != QUEST_DONE) {
+		const Monster *lachdan = FindUniqueMonster(UniqueMonsterType::Lachdan);
+		if (lachdan != nullptr && (lachdan->hitPoints >> 6) > 0) {
+			const int index = static_cast<int>(lachdan - Monsters);
+			if (activeMonsterFlag[index]) {
+				const Point tile = lachdan->position.tile;
+				const bool carriesElixir = FindQuestItem(player, IDI_GLDNELIX) >= 0;
+				const bool deathSpeech = Quests[Q_VEIL]._qvar2 >= QS_VEIL_ITEM_SPAWNED;
+				const bool wantsTalk = carriesElixir || Quests[Q_VEIL]._qactive == QUEST_INIT || deathSpeech;
+				if (wantsTalk && self.WalkingDistance(tile) <= 1) {
+					if (deathSpeech && !carriesElixir) {
+						return true;   // stand by in sight while he finishes; issue nothing
+					}
+					static int lachdanLevel = -1;
+					static int lachdanAttempts = 0;
+					if (lachdanLevel != currlevel) {
+						lachdanLevel = currlevel;
+						lachdanAttempts = 0;
+					}
+					if (!carriesElixir && lachdanAttempts >= 6) {
+						// The opening talk will not land: leave him (the floor cap bounds this).
+					} else {
+						if (player.destAction == ACTION_ATTACKMON && player.destParam1 == index)
+							return true;   // the talk order is already pending
+						if (!IsBusy(player)) {
+							std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+							player.destAction = ACTION_ATTACKMON;
+							player.destParam1 = index;
+							player.destParam2 = 0;
+							NoteOrder("talk", tile);
+							if (!carriesElixir)
+								++lachdanAttempts;
+							Trace(carriesElixir ? "bot: giving Lachdanan the golden elixir" : "bot: talking to Lachdanan");
+						}
+						return true;
+					}
+				}
+				if (wantsTalk && PathTo(player, tile, true)) {
+					NoteOrder("quest", tile);
+					return true;
+				}
+			}
+		}
+	}
 
 	// Book of Blood (Q_BLOOD): reading OBJ_BLOODBOOK spawns a Blood Stone; the stone belongs on
 	// the pedestal in the same set piece (OperatePedestal takes it from the pack, opens more of the
@@ -923,10 +1017,25 @@ bool QuestFloorErrand(Player &player, Point self, bool force, bool signOnly)
 			if (stone >= 0 && !IsBusy(player)) {
 				const Point at = Items[stone].position;
 				if (self.WalkingDistance(at) <= 1) {
-					AutoGetItem(player, &Items[stone], stone);
+				// Through the ordinary pickup path, like the sign: the raw AutoGetItem puts
+				// the stone back on the floor when the pack has no hole for it, and the
+				// errand then stood by the pedestal empty-handed for ever.
+				static uint32_t stoneHoldSince = 0;
+				if (PickUpItemIndex(player, stone)) {
+					stoneHoldSince = 0;
 					TraceFmt("bot: took the blood stone at (%d,%d)", at.x, at.y);
 					return true;
 				}
+				if (stoneHoldSince == 0) {
+					stoneHoldSince = ticks;
+					TraceFmt("bot: the blood stone at (%d,%d) does not fit, making room in the pack", at.x, at.y);
+				} else if (ticks - stoneHoldSince > 900) {
+					stoneHoldSince = 0;
+					Trace("bot: the blood stone never fitted the pack, leaving it for the next visit");
+					return false;
+				}
+				return true;
+			}
 				// The stone may lie on a tile no path leads onto (the rim of the set piece), so the
 				// stand tile next to it is the target; the pickup itself happens above, once there.
 				Point stand {};
@@ -986,6 +1095,110 @@ bool QuestFloorErrand(Player &player, Point self, bool force, bool signOnly)
 		}
 	}
 
+	// Na-Krul's tomes (floor 24): three Crypt tomes (_oVar8 6, 7, 8) wake him in that order,
+	// and the engine resets the sequence on a wrong read. The errand feeds them strictly in
+	// order and tracks the stage itself (the sequence counter is file-local to the engine);
+	// a read the engine refused leaves the tome standing, which steps the stage back. If the
+	// tomes ever desync anyway, the room lever (ordinary lootable) closes the quest as well.
+	if (currlevel == 24 && !setlevel && Quests[Q_NAKRUL]._qactive != QUEST_DONE
+	    && Quests[Q_NAKRUL]._qactive != QUEST_NOTAVAIL) {
+		static const uint8_t tomeOrder[] = { 6, 7, 8 };
+		static int nakrulStage = 0;
+		if (nakrulStage > 0) {
+			// A refused read leaves the previous tome standing: step back and retry it.
+			for (int i = 0; i < MAXOBJECTS; i++) {
+				const Object &object = Objects[i];
+				if (!object._oDelFlag && object._otype == OBJ_L5BOOKS
+				    && object._oVar8 == tomeOrder[nakrulStage - 1] && object.canInteractWith()) {
+					nakrulStage--;
+					break;
+				}
+			}
+		}
+		if (nakrulStage < 3) {
+			int tome = -1;
+			for (int i = 0; i < MAXOBJECTS; i++) {
+				const Object &object = Objects[i];
+				if (object._oDelFlag || object._otype != OBJ_L5BOOKS || !object.canInteractWith())
+					continue;
+				if (object._oVar8 != tomeOrder[nakrulStage])
+					continue;
+				if (tome < 0 || self.WalkingDistance(object.position)
+				        < self.WalkingDistance(Objects[tome].position))
+					tome = i;
+			}
+			if (tome >= 0) {
+				const Object &object = Objects[tome];
+				if (self.WalkingDistance(object.position) <= 1) {
+					if (!IsBusy(player)) {
+						std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+						player.destAction = ACTION_OPERATE;
+						player.destParam1 = tome;
+						player.destParam2 = 0;
+						NoteOrder("quest", object.position);
+						TraceFmt("bot: reading Na-Krul's tome %d of 3", nakrulStage + 1);
+						++nakrulStage;
+					}
+					return true;
+				}
+				Point stand {};
+				int standDistance = 1 << 20;
+				for (const Direction dir : AllDirections) {
+					const Point next = object.position + dir;
+					if (!InDungeonBounds(next) || IsLevelTrigger(next) || !PosOkPlayer(player, next))
+						continue;
+					const int candidate = self.WalkingDistance(next);
+					if (candidate < standDistance) {
+						standDistance = candidate;
+						stand = next;
+					}
+				}
+				if (standDistance != (1 << 20) && PathTo(player, stand, false)) {
+					NoteOrder("quest", stand);
+					return true;
+				}
+			}
+		}
+	}
+
+	// Cornerstone of the World (Crypt, floor 21): the quest ends the moment an item is
+	// placed on the cornerstone tile (PlaceItemInWorld checks only the tile), so the errand
+	// drops a piece of carried junk on it from each side in rotation, facing the tile, and
+	// verifies through the quest state. A refused drop (the faced tile would not take it)
+	// leaves the piece in hand and the next side tries the next piece.
+	if (CornerStone.isAvailable() && Quests[Q_CORNSTN]._qactive != QUEST_DONE) {
+		static int cornerDroppedAt = -100000;
+		if (ticks - cornerDroppedAt < 60)
+			return true;   // the drop command is still in flight: let the quest state answer
+		static const Displacement sideOff[] = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } };
+		static const Direction faceDir[] = { Direction::South, Direction::West, Direction::North, Direction::East };
+		static int cornerSide = 0;
+		const Point stoneTile = CornerStone.position;
+		const Point standTile = stoneTile + sideOff[cornerSide];
+		if (self != standTile) {
+			if (PathTo(player, standTile, false)) {
+				NoteOrder("quest", standTile);
+				return true;
+			}
+			cornerSide = (cornerSide + 1) % 4;   // this side cannot be stood on: try the next
+			return true;
+		}
+		const int junk = FindJunk(player);
+		if (junk < 0) {
+			Trace("bot: the Cornerstone wants an item placed on it, but the pack carries nothing to spare");
+			return false;
+		}
+		player._pdir = faceDir[cornerSide];
+		cornerSide = (cornerSide + 1) % 4;
+		cornerDroppedAt = ticks;
+		if (InvDropItem(player, junk + INVITEM_INV_FIRST)) {
+			TraceFmt("bot: placing an item on the Cornerstone of the World");
+			return true;
+		}
+		Trace("bot: the Cornerstone tile refused the item, trying another side");
+		return true;
+	}
+
 	// Pedestal quest books (the Halls of the Blind, the Blood Stone, the Steel Tome): reading one
 	// starts the floor's quest, and the nearest-first sweep would only find it after everything
 	// else on the floor. The book is taken by QuestBookErrand(), which runs in the loot pass too:
@@ -999,8 +1212,7 @@ bool QuestFloorErrand(Player &player, Point self, bool force, bool signOnly)
 	// errand talks, walks out of his light and comes back. "Out of sight" is a light radius, not a
 	// tick count: stepping for 240 ticks kept the hero two or three tiles away and the script
 	// never moved on, so the walk now runs until he really cannot see the hero.
-	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qactive == QUEST_ACTIVE
-	    && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING) {
+	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qactive != QUEST_DONE && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING) {
 		const Monster *garbad = FindUniqueMonster(UniqueMonsterType::Garbud);
 		if (garbad != nullptr && (garbad->hitPoints >> 6) > 0) {
 			const int index = static_cast<int>(garbad - Monsters);
@@ -1065,7 +1277,8 @@ bool QuestWorkLeft()
 	// An active sign quest is not floor work by itself: once the wall is open (_qvar1 >= 2) the
 	// sign is ordinary loot and the delivery happens in town. Keeping the line here held floor 4
 	// in the quest phase for thousands of ticks with the stairs eight tiles away.
-	if (Quests[Q_GARBUD]._qlevel == currlevel && Quests[Q_GARBUD]._qactive == QUEST_ACTIVE)
+	if (Quests[Q_GARBUD].IsAvailable() && Quests[Q_GARBUD]._qactive != QUEST_DONE
+	    && Quests[Q_GARBUD]._qvar1 < QS_GHARBAD_ATTACKING)
 		return true;
 	if (Quests[Q_SCHAMB]._qlevel == currlevel && Quests[Q_SCHAMB]._qactive == QUEST_ACTIVE
 	    && Quests[Q_SCHAMB]._qslvl != 0 && !chamberVisited)
@@ -1089,7 +1302,32 @@ bool QuestWorkLeft()
 	// Zhar the Mad ends his own quest when his library is opened and he falls, so the floor has
 	// work left while he still stands. Without this the phase machine called the quests of floor
 	// 8 done with his library unopened and nine monsters alive.
-	if (Quests[Q_ZHAR].IsAvailable() && FindUniqueMonster(UniqueMonsterType::Zhar) != nullptr)
+	if (Quests[Q_ZHAR].IsAvailable() && Quests[Q_ZHAR]._qvar1 < QS_ZHAR_ITEM_SPAWNED
+	    && FindUniqueMonster(UniqueMonsterType::Zhar) != nullptr)
+		return true;
+	// The talkable Crypt uniques: the Warlord until he turns, Lachdanan while a talk or the
+	// death speech is still owed. Between Lachdanan's talks the elixir fetch below owns the
+	// errand, so the floor only counts as quest work while he still needs the hero here.
+	if (Quests[Q_WARLORD].IsAvailable() && Quests[Q_WARLORD]._qvar1 < QS_WARLORD_ATTACKING)
+		return true;
+	if (Quests[Q_VEIL].IsAvailable() && Quests[Q_VEIL]._qactive != QUEST_DONE
+	    && (Quests[Q_VEIL]._qactive == QUEST_INIT || Quests[Q_VEIL]._qvar2 >= QS_VEIL_ITEM_SPAWNED
+	        || (MyPlayer != nullptr && FindQuestItem(*MyPlayer, IDI_GLDNELIX) >= 0)))
+		return true;
+	// Standing-tile set levels: the King's lair and the poisoned cave once their town talks
+	// opened them, the pentagram once the staff hand-over spawned the portal state (>= 3).
+	if (Quests[Q_SKELKING].IsAvailable() && Quests[Q_SKELKING]._qactive == QUEST_ACTIVE)
+		return true;
+	if (Quests[Q_PWATER].IsAvailable() && Quests[Q_PWATER]._qactive == QUEST_ACTIVE)
+		return true;
+	if (Quests[Q_BETRAYER].IsAvailable() && Quests[Q_BETRAYER]._qactive != QUEST_DONE
+	    && Quests[Q_BETRAYER]._qvar1 >= 3)
+		return true;
+	// The Cornerstone is floor 21's work while it stands open; Na-Krul's tomes are floor 24's.
+	if (Quests[Q_CORNSTN].IsAvailable() && Quests[Q_CORNSTN]._qactive != QUEST_DONE)
+		return true;
+	if (currlevel == 24 && Quests[Q_NAKRUL]._qactive != QUEST_DONE
+	    && Quests[Q_NAKRUL]._qactive != QUEST_NOTAVAIL)
 		return true;
 	return false;
 }
@@ -1116,6 +1354,179 @@ void ResetChamberVisited()
 void MarkChamberVisited()
 {
 	chamberVisited = true;
+}
+
+/** @brief Display name for a standing-tile quest (trace lines only). */
+static const char *StandingQuestName(quest_id quest)
+{
+	switch (quest) {
+	case Q_SKELKING:
+		return "the Skeleton King's lair";
+	case Q_PWATER:
+		return "the poisoned-water cave";
+	case Q_BETRAYER:
+		return "Lazarus's pentagram";
+	default:
+		return "a side area";
+	}
+}
+
+/**
+ * @brief Step onto a standing-tile set-level entrance: the Skeleton King's lair (floor 2),
+ * the poisoned-water cave (floor 1) and Lazarus's pentagram (floor 15).
+ *
+ * The engine enters these the moment the hero stands on the quest tile (CheckQuests,
+ * PM_STAND), so the errand is the Chamber of Bone's walk with the entry condition per quest:
+ * the lair and the cave only once their town talks have opened them (inside, nothing counts
+ * until the quest is ACTIVE), the pentagram once the staff hand-over has brought the portal
+ * state to _qvar1 >= 3. Routes treat live tiles as unwanted stairs (move.cpp), so only this
+ * errand ever steps on one deliberately.
+ */
+bool StandingTileErrand(Player &player, Point self)
+{
+	if (setlevel)
+		return false;
+	static const quest_id quests[] = { Q_SKELKING, Q_PWATER, Q_BETRAYER };
+	for (const quest_id questId : quests) {
+		const Quest &quest = Quests[questId];
+		if (quest._qslvl == 0 || quest._qactive == QUEST_NOTAVAIL || quest._qactive == QUEST_DONE)
+			continue;
+		if (currlevel != quest._qlevel)
+			continue;
+		if (questId == Q_BETRAYER) {
+			if (quest._qvar1 < 3)
+				continue;   // the pentagram opens only after the staff hand-over
+		} else if (quest._qactive != QUEST_ACTIVE) {
+			continue;       // INIT: the tile would open, but nothing inside counts yet
+		}
+		const Point entry = quest.position;
+		// Same guard as the Chamber of Bone: a quest position that is really an ordinary
+		// stair trigger belongs to another world; stepping there teleports the hero elsewhere.
+		bool isStair = false;
+		for (int i = 0; i < numtrigs; i++) {
+			if (trigs[i].position == entry) {
+				isStair = true;
+				break;
+			}
+		}
+		if (isStair)
+			continue;
+		if (self == entry)
+			return false;   // standing on it: the engine changes level on its own
+		if (self.WalkingDistance(entry) <= 1) {
+			const Direction dir = GetDirection(self, entry);
+			if (dir != Direction::NoDirection) {
+				BeginStep(player, dir);
+				NoteOrder("quest", entry);
+				TraceFmt("bot: stepping into %s", StandingQuestName(questId));
+				return true;
+			}
+			continue;
+		}
+		if (PathTo(player, entry, false)) {
+			NoteOrder("quest", entry);
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * @brief Lazarus in the Vile Betrayer (SL_VILEBETRAYER): the two vileness books first, then
+ * the audience at (35,46), then the fight pass owns him.
+ *
+ * Engine script (LazarusAi): with both books read from their magic circles he turns to the
+ * hero standing on exactly (35,46); the greeting plays, the chamber wall opens (_qvar1 = 6)
+ * and he attacks. The book reads teleport the hero across the hall (phasing missiles), so
+ * each read starts with a fresh walk. At _qvar1 >= 6 the way is open and he is hostile, so
+ * the errand steps aside for the combat pass; the kill (CheckQuestKill) leaves the red
+ * portal at (35,32) that the tick's set-level block walks the hero onto.
+ */
+bool LazarusErrand(Player &player)
+{
+	auto &betrayer = Quests[Q_BETRAYER];
+	if (!setlevel || setlvlnum != SL_VILEBETRAYER || betrayer._qactive == QUEST_DONE)
+		return false;
+	const Point self = player.position.tile;
+	if (betrayer._qvar1 >= 6)
+		return false;   // the way is open and he is hostile: the fight pass owns him now
+
+	if (betrayer._qvar1 < 4) {
+		// The books: operate each from the magic circle south-west of it (the engine only
+		// counts the read from the circle). A book whose selection region is gone is read.
+		static const Point bookTiles[] = { { 26, 45 }, { 45, 46 } };
+		for (const Point bookTile : bookTiles) {
+			int bookIndex = -1;
+			for (int i = 0; i < MAXOBJECTS; i++) {
+				const Object &object = Objects[i];
+				if (!object._oDelFlag && object.position == bookTile && object.canInteractWith()) {
+					bookIndex = i;
+					break;
+				}
+			}
+			if (bookIndex < 0)
+				continue;   // already read (or not spawned in this world)
+			const Point circle = bookTile + Direction::SouthWest;
+			if (self == circle) {
+				if (!IsBusy(player)) {
+					std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+					player.destAction = ACTION_OPERATE;
+					player.destParam1 = bookIndex;
+					player.destParam2 = 0;
+					NoteOrder("quest", bookTile);
+					TraceFmt("bot: reading the Book of Vileness at (%d,%d) from the circle", bookTile.x, bookTile.y);
+				}
+				return true;
+			}
+			if (PathTo(player, circle, false)) {
+				NoteOrder("quest", circle);
+				return true;
+			}
+			return false;   // the circle cannot be reached (yet): let the tick move on
+		}
+	}
+
+	if (UseMultiplayerQuests()) {
+		// Multiplayer: the audience alone changes nothing (LazarusAi only starts the talk);
+		// he must be talked to like any unique, which flips him hostile with _qvar1 = 6.
+		const Monster *lazarus = FindUniqueMonster(UniqueMonsterType::Lazarus);
+		if (lazarus != nullptr && (lazarus->hitPoints >> 6) > 0) {
+			const int index = static_cast<int>(lazarus - Monsters);
+			if (activeMonsterFlag[index]) {
+				const Point tile = lazarus->position.tile;
+				if (self.WalkingDistance(tile) <= 1) {
+					if (!IsBusy(player)) {
+						std::fill_n(player.walkpath, MaxPathLength, WALK_NONE);
+						player.destAction = ACTION_ATTACKMON;
+						player.destParam1 = index;
+						player.destParam2 = 0;
+						NoteOrder("talk", tile);
+						Trace("bot: confronting Lazarus");
+					}
+					return true;
+				}
+				if (PathTo(player, tile, true)) {
+					NoteOrder("quest", tile);
+					return true;
+				}
+				return false;
+			}
+		}
+		return false;
+	}
+
+	// Single player: hold the audience. LazarusAi needs the hero visible on exactly (35,46);
+	// issuing any order would break the greeting, so standing there IS the errand. If the
+	// script never fires, the set-level block's long-stay fallback portals the hero home.
+	const Point audience { 35, 46 };
+	if (self == audience)
+		return true;
+	if (PathTo(player, audience, false)) {
+		NoteOrder("quest", audience);
+		Trace("bot: taking the marked stand before Lazarus");
+		return true;
+	}
+	return false;
 }
 
 bool ChamberOfBoneErrand(Player &player, Point self)

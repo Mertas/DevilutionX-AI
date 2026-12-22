@@ -319,6 +319,19 @@ bool IsLevelTrigger(Point position)
 	if (!setlevel && Quests[Q_SCHAMB]._qactive != QUEST_NOTAVAIL && Quests[Q_SCHAMB]._qslvl != 0
 	    && currlevel == Quests[Q_SCHAMB]._qlevel && position == Quests[Q_SCHAMB].position)
 		return true;
+	// The Skeleton King's lair and the poisoned-water cave are entered the same way (the hero
+	// stands on the quest tile), and so is Lazarus's pentagram once the staff has been handed
+	// over. The quest errands step on these tiles deliberately; nothing else may wander over.
+	const auto standingTile = [&position](quest_id q) {
+		return !setlevel && currlevel == Quests[q]._qlevel && Quests[q]._qslvl != 0
+		    && position == Quests[q].position;
+	};
+	if (standingTile(Q_SKELKING) && Quests[Q_SKELKING]._qactive != QUEST_NOTAVAIL)
+		return true;
+	if (standingTile(Q_PWATER) && Quests[Q_PWATER]._qactive != QUEST_NOTAVAIL)
+		return true;
+	if (standingTile(Q_BETRAYER) && Quests[Q_BETRAYER]._qvar1 >= 3)
+		return true;
 	for (int i = 0; i < numtrigs; i++) {
 		if (trigs[i].position != position)
 			continue;
@@ -381,6 +394,26 @@ bool IsUnwantedStair(Point position)
 {
 	if (IsTownPortalTile(position))
 		return !wantTown;       // the fast way home when the trip home is wanted
+	// Standing-tile set levels (King's lair, poisoned cave, pentagram) must not be crossed by
+	// routes: live ones would warp the hero mid-route, finished ones would walk him back in
+	// for nothing. The quest errands step on these tiles deliberately (the goal tile is
+	// exempt in RouteStepCost); everything else walks around.
+	if (!setlevel) {
+		const auto liveTile = [&position](quest_id q) {
+			if (currlevel != Quests[q]._qlevel || Quests[q]._qslvl == 0 || position != Quests[q].position)
+				return false;
+			if (Quests[q]._qactive == QUEST_NOTAVAIL || Quests[q]._qactive == QUEST_DONE)
+				return false;
+			return q != Q_BETRAYER || Quests[q]._qvar1 >= 3;
+		};
+		const auto finishedTile = [&position](quest_id q) {
+			return currlevel == Quests[q]._qlevel && Quests[q]._qslvl != 0
+			    && Quests[q]._qactive == QUEST_DONE && position == Quests[q].position;
+		};
+		if (liveTile(Q_SKELKING) || liveTile(Q_PWATER) || liveTile(Q_BETRAYER)
+		    || finishedTile(Q_SKELKING) || finishedTile(Q_PWATER) || finishedTile(Q_BETRAYER))
+			return true;
+	}
 	for (int i = 0; i < numtrigs; i++) {
 		if (trigs[i].position != position)
 			continue;
@@ -893,10 +926,10 @@ void ForceDescend(Player &player)
 		return;
 	}
 	// Endless mode: keep going down; past the last level the dungeon starts over.
-	int maxLevel = MaxDungeonLevel;
+	int maxLevel = BotMaxLevel();
 	if (const char *maxEnv = std::getenv("DEVX_BOT_MAXLVL"); maxEnv != nullptr) {
 		const int value = ParseBotEnvInt(maxEnv, -1);
-		if (value >= 1 && value <= MaxDungeonLevel)
+		if (value >= 1 && value <= maxLevel)
 			maxLevel = value;
 	}
 	int nextLevel = currlevel + 1;

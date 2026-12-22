@@ -14,8 +14,8 @@
 namespace devilution::bot {
 
 /** @brief Game ticks since the bot started; the clock every other timer is measured in. */
-/** @brief Deepest Diablo level; below it the dungeon wraps back to the top. */
-constexpr int MaxDungeonLevel = 16;
+/** @brief Deepest floor in Hellfire; plain Diablo stops at 16 (see BotMaxLevel() in settings). */
+constexpr int MaxDungeonLevel = 24;
 /** @brief Strategies the bot learns between. */
 constexpr int ArmCount = 3;
 /** @brief Ticks in one learning epoch. */
