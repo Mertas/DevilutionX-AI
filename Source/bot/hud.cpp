@@ -258,8 +258,8 @@ void DrawFloorHud(const Surface &out)
 	DrawOrderButton(out, false, "next level", manualOrder == ManualOrder::NextLevel);
 	DrawOrderButton(out, true, "to town", manualOrder == ManualOrder::Town);
 	// The bargains row: what the supervisor can buy with the essence the run block above counts.
-	DrawBargainButton(out, 0, fmt::format("magnet {}", BotSupervisorMagnetCost), SupervisorMagnetActive());
-	DrawBargainButton(out, 1, fmt::format("rage {}", BotSupervisorRageCost), SupervisorRageActive());
+	DrawBargainButton(out, 0, fmt::format("wrath {}", BotSupervisorWrathCost), false);
+	DrawBargainButton(out, 1, fmt::format("gamble {}", BotSupervisorGambleStake), false);
 	DrawBargainButton(out, 2, fmt::format("wind {}", BotSupervisorSecondWindCost), secondWindArmed);
 
 	int line = 0;

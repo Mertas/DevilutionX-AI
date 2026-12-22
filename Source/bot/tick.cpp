@@ -304,13 +304,6 @@ static void UpdateFloorPhase()
 			SetFloorPhase(FloorPhase::Clear, "arena kill list");
 		return;
 	}
-	// A rage bargain holds the pass on Clear: the hero hunts and fights, loot and errands wait
-	// until it runs out. Bought in town it simply does nothing there (currlevel == 0 keeps off).
-	if (currlevel > 0 && SupervisorRageActive()) {
-		if (floorPhase != FloorPhase::Clear)
-			SetFloorPhase(FloorPhase::Clear, "supervisor rage");
-		return;
-	}
 	switch (floorPhase) {
 	case FloorPhase::Clear:
 		// The count is the engine's: LiveLevelMonsterCount() only sees monsters standing on the
@@ -1568,13 +1561,6 @@ void Tick()
 	// no walk of its own, and taking it here is one less backtrack for the loot pass over
 	// ground already walked. Only when no fight owns the tick (no target, no chase, no
 	// fight mission): a swing is never cancelled for loot.
-	// Magnet bargain: while it lasts the hero vacuums whatever she steps on even mid-chase.
-	// A swing is still never cancelled: no target and no monster in face, as below.
-	if (SupervisorMagnetActive() && target < 0
-	    && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpUnderfoot(*player)) {
-		NoteOrder("pickup");
-		return;
-	}
 	if (floorPhase == FloorPhase::Clear && !chasePending && mission != 1 && target < 0
 	    && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpUnderfoot(*player)) {
 		NoteOrder("pickup");

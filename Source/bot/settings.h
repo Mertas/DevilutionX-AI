@@ -130,23 +130,20 @@ inline constexpr int BotSupervisorEssenceBossKill = 500;
 inline constexpr int BotSupervisorEssenceStreakBonus = 60;
 /** @brief Essence the supervisor loses when the hero dies. */
 inline constexpr int BotSupervisorEssenceDeathFine = 100;
-/** @brief Magnet bargain: the next kills' loot is vacuumed en route. */
-inline constexpr int BotSupervisorMagnetCost = 60;
-/** @brief Rage bargain: monsters only, loot and errands wait. */
-inline constexpr int BotSupervisorRageCost = 80;
+/** @brief Wrath bargain: the Apocalypse rains on every monster near the hero. */
+inline constexpr int BotSupervisorWrathCost = 200;
+/** @brief Gamble bargain: stake this much essence on a coin of fate. */
+inline constexpr int BotSupervisorGambleStake = 100;
+/** @brief Gamble bargain: what a won toss pays back, stake included. */
+inline constexpr int BotSupervisorGamblePayout = 250;
+/** @brief Gamble bargain: percent chance the toss lands in the supervisor's favour. */
+inline constexpr int BotSupervisorGambleWinChancePercent = 45;
 /** @brief Second wind bargain: the next death raises the hero where he fell. */
 inline constexpr int BotSupervisorSecondWindCost = 100;
 /** @brief The stake automatically bet against a unique when the fight opens. */
 inline constexpr int BotSupervisorBetStake = 200;
 /** @brief What a won bet pays back, stake included. */
 inline constexpr int BotSupervisorBetMultiplier = 3;
-/** @brief How long (ticks) the rage bargain lasts. */
-inline constexpr int BotSupervisorRageTicks = 600;
-/** @brief How many kills the magnet bargain covers. */
-inline constexpr int BotSupervisorMagnetKills = 10;
-/** @brief How long (ticks) the magnet bargain stays available unused. */
-inline constexpr int BotSupervisorMagnetWindowTicks = 3600;
-
 /** @brief Essence bounds: the purse never goes negative and never overflows the hud. */
 inline int ClampSupervisorEssence(int value)
 {
@@ -175,6 +172,18 @@ inline int SupervisorBetPayout(int stake)
 inline int SupervisorStandingFor(int descended)
 {
 	return 1 + descended / 3;
+}
+
+/** @brief Whether a gamble roll (0-99) lands in the supervisor's favour. */
+inline bool SupervisorGambleWon(int rollPercent)
+{
+	return rollPercent >= 0 && rollPercent < BotSupervisorGambleWinChancePercent;
+}
+
+/** @brief Damage one Wrath boom deals: grows with hero level, depth and standing. */
+inline int SupervisorWrathDamageFor(int heroLevel, int level, int standing)
+{
+	return (heroLevel * 12 + level * 45) * (1 + standing / 2);
 }
 
 int BotHealPercent();

@@ -32,8 +32,10 @@ floors descend - plus streak bonuses, clean-floor bonuses, and payoffs for banis
 uniques and slaying story bosses. The purse is spent on three bargains, buttons above the
 order buttons in the bottom right:
 
-- **magnet** - for the next few kills the hero vacuums loot en route, even mid-chase.
-- **rage** - the hero hunts monsters only, loot and errands waiting, for a while.
+- **wrath** - the supervisor calls the Apocalypse down: explosions rain on every
+  monster near the hero, scaled by hero level, depth and standing.
+- **gamble** - stake 100 essence on fate's coin: a 45% toss pays back 250,
+  otherwise the stake is lost. No monsters involved - just nerve.
 - **wind** - a second wind: the next death raises the hero where he fell instead of
   loading the save. Click again to stand it down for a refund.
 

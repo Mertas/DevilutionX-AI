@@ -230,13 +230,6 @@ extern int killStreak;
 /** @brief Second winds bought this hero, spent or standing. */
 extern int secondWinds;
 
-/** @brief Rage bargain: while ticks < rageUntilTick the hero hunts monsters only. */
-extern int rageUntilTick;
-
-/** @brief Magnet bargain: kills left whose loot is vacuumed en route, and the expiry tick. */
-extern int magnetKillsLeft;
-extern int magnetUntilTick;
-
 /** @brief A bought second wind waiting for the next death. */
 extern bool secondWindArmed;
 

@@ -110,9 +110,9 @@ TEST(BotSettingsTest, SupervisorEssenceArithmetic)
 	EXPECT_EQ(ClampSupervisorEssence(0), 0);
 	EXPECT_EQ(ClampSupervisorEssence(12345), 12345);
 	EXPECT_EQ(ClampSupervisorEssence(2000000), 999999);
-	EXPECT_TRUE(SupervisorCanAfford(BotSupervisorEssenceStart, BotSupervisorMagnetCost));
-	EXPECT_FALSE(SupervisorCanAfford(BotSupervisorMagnetCost - 1, BotSupervisorMagnetCost));
-	EXPECT_TRUE(SupervisorCanAfford(BotSupervisorMagnetCost, BotSupervisorMagnetCost));
+	EXPECT_TRUE(SupervisorCanAfford(BotSupervisorEssenceStart, BotSupervisorWrathCost));
+	EXPECT_FALSE(SupervisorCanAfford(BotSupervisorWrathCost - 1, BotSupervisorWrathCost));
+	EXPECT_TRUE(SupervisorCanAfford(BotSupervisorWrathCost, BotSupervisorWrathCost));
 	EXPECT_EQ(StreakBonusFor(0), 0);
 	EXPECT_EQ(StreakBonusFor(24), 0);
 	EXPECT_EQ(StreakBonusFor(25), BotSupervisorEssenceStreakBonus);
@@ -122,6 +122,13 @@ TEST(BotSettingsTest, SupervisorEssenceArithmetic)
 	EXPECT_EQ(SupervisorStandingFor(2), 1);
 	EXPECT_EQ(SupervisorStandingFor(3), 2);
 	EXPECT_EQ(SupervisorStandingFor(30), 11);
+	EXPECT_TRUE(SupervisorGambleWon(0));
+	EXPECT_TRUE(SupervisorGambleWon(BotSupervisorGambleWinChancePercent - 1));
+	EXPECT_FALSE(SupervisorGambleWon(BotSupervisorGambleWinChancePercent));
+	EXPECT_FALSE(SupervisorGambleWon(-1));
+	EXPECT_GT(SupervisorWrathDamageFor(20, 10, 3), SupervisorWrathDamageFor(20, 10, 1));
+	EXPECT_GT(SupervisorWrathDamageFor(20, 10, 1), SupervisorWrathDamageFor(10, 10, 1));
+	EXPECT_GT(SupervisorWrathDamageFor(10, 10, 1), SupervisorWrathDamageFor(10, 5, 1));
 }
 
 } // namespace devilution::bot

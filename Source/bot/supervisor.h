@@ -14,17 +14,11 @@ void ResetSupervisorEconomy(int startingEssence);
 /** @brief Current payout multiplier: grows by one every three floors descended. */
 int SupervisorStanding();
 
-/** @brief True while the rage bargain holds the floor passes on Clear. */
-bool SupervisorRageActive();
-
-/** @brief True while the magnet bargain still covers the hero's kills. */
-bool SupervisorMagnetActive();
-
 /** @brief The tracked boss's name, empty when no bet is riding. */
 std::string_view SupervisorFightName();
 
 /** @brief Buy (or, for the second wind, stand down) a bargain; false when unaffordable.
- * Index: 0 magnet, 1 rage, 2 second wind - matches the hud buttons. */
+ * Index: 0 wrath, 1 gamble, 2 second wind - matches the hud buttons. */
 bool TrySupervisorBargain(int which);
 
 /** @brief Kill funnel (M_StartKill): essence for the kill, streaks, magnet burn-down, bet settle. */
