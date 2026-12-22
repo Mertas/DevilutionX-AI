@@ -118,6 +118,7 @@ static void TraceStage(const char *what)
 #include "quick_messages.hpp"
 #include "restrict.h"
 #include "stores.h"
+#include "textdat.h"
 #include "storm/storm_net.hpp"
 #include "storm/storm_svid.h"
 #include "towners.h"
@@ -173,6 +174,14 @@ int gArenaRunHall = 0;
 /** Arena: the current hall's boss wave has risen. Resets with every new floor. */
 bool gArenaBossSummoned = false;
 
+/** Arena: the keeper beside the red portal - his slot in Monsters[] (-1 = none in this
+ *  hall). He is placed when the portal opens and leaves with the hall. */
+int gArenaNpcIndex = -1;
+
+/** Arena: the keeper's trade line has been spoken; his counter opens on the first tick
+ *  the text window is closed (and the hero still stands near him). */
+bool gArenaShopPending = false;
+
 /** Arena: the hall the run's town portal leads back to, and its level type. The hall is
  *  rebuilt from these when the town level loads - including the trip that started from a
  *  hall the hero walked out of unfinished, where no portal missile ever existed. */
@@ -205,6 +214,51 @@ Point ArenaPortalSpot(Point origin)
 	return origin + Direction::South;
 }
 
+/** Arena: put the keeper at his counter beside the red portal - a goblin with the
+ *  talker's AI (clickable, never hostile: his talk lines cycle in TalktoMonster and
+ *  never reach the Gharbad anger line). One per hall, placed once. */
+void ArenaSpawnKeeper()
+{
+	if (gArenaNpcIndex >= 0)
+		return;
+	const auto &uniqueData = UniqueMonstersData[static_cast<size_t>(UniqueMonsterType::Garbud)];
+	const auto typeIndex = AddMonsterType(uniqueData.mtype, PLACE_SPECIAL);
+	if (!typeIndex.has_value())
+		return;
+	Point spot = gArenaPortalPos + Displacement { 2, 0 };
+	for (int radius = 1; radius <= 3 && spot == gArenaPortalPos + Displacement { 2, 0 }; radius++) {
+		for (int dy = -radius; dy <= radius; dy++) {
+			for (int dx = -radius; dx <= radius; dx++) {
+				if (dx != -radius && dx != radius && dy != -radius && dy != radius)
+					continue;
+				const Point pos { gArenaPortalPos.x + dx, gArenaPortalPos.y + dy };
+				if (pos != gArenaPortalPos && PosOkPlayer(*MyPlayer, pos) && dMonster[pos.x][pos.y] == 0) {
+					spot = pos;
+					break;
+				}
+			}
+			if (spot != gArenaPortalPos + Displacement { 2, 0 })
+				break;
+		}
+	}
+	if (ActiveMonsterCount >= MaxMonsters)
+		return;
+	Monster *keeper = AddMonster(spot, Direction::South, *typeIndex, true);
+	if (keeper == nullptr)
+		return;
+	gArenaNpcIndex = static_cast<int>(keeper - Monsters);
+	keeper->uniqueType = UniqueMonsterType::Garbud;
+	keeper->ai = MonsterAIID::Gharbad;
+	keeper->talkMsg = TEXT_ARENA1;
+	keeper->goal = MonsterGoal::Inquiring;
+	keeper->flags |= MFLAG_ARENA_NPC;
+	// A shopkeeper must not die to an incidental click: the hall's vermin are the ones
+	// the hero is meant to hit.
+	keeper->maxHitPoints *= 32;
+	keeper->hitPoints = keeper->maxHitPoints;
+	bot::TraceFmt("arena: keeper at (%d,%d) beside the red portal", spot.x, spot.y);
+}
+
 void ArenaOpenPortal()
 {
 	gArenaPortalPos = ArenaPortalSpot(MyPlayer->position.tile);
@@ -220,6 +274,7 @@ void ArenaOpenPortal()
 		if (!missile._miDelFlag && missile._mitype == MissileID::TownPortal && missile.position.tile == gArenaPortalPos) {
 			missile.duration = 100000; // stays open until the hero steps in
 			gbArenaPortalUp = true;
+			ArenaSpawnKeeper();
 			return;
 		}
 	}
@@ -354,6 +409,16 @@ void ArenaTick()
 	}
 	if (leveltype == DTYPE_TOWN)
 		return;
+	// Arena: the keeper's trade line was spoken - open his counter now that the text
+	// window is closed, while the hero still stands at it.
+	if (gArenaShopPending && !qtextflag) {
+		gArenaShopPending = false;
+		const Point npcTile = ArenaNpcTile();
+		if (npcTile.x >= 0 && MyPlayer->position.tile.WalkingDistance(npcTile) <= 4) {
+			bot::TraceFmt("arena: keeper opens his counter");
+			StartStore(TalkID::Smith);
+		}
+	}
 	// Arena: remember the hall so the way back from town can be rebuilt even when the trip
 	// started before the hall was cleared (ArenaReturnToHall).
 	gArenaReturnLevel = currlevel;
@@ -411,6 +476,8 @@ void ArenaOnNewFloor()
 	gbArenaPortalUp = false;
 	gbArenaStairsUp = false;
 	gArenaBossSummoned = false;
+	gArenaNpcIndex = -1;
+	gArenaShopPending = false;
 }
 
 /** Arena: put the way back into Portals[] before the town level lays its pads down.
@@ -450,6 +517,21 @@ void ArenaLoadProgressFrom(int depth)
 	gArenaRunHall = depth;
 	if (gbArenaMode)
 		bot::StartRuntimeBot();
+}
+
+Point ArenaNpcTile()
+{
+	if (gArenaNpcIndex < 0 || gArenaNpcIndex >= MaxMonsters)
+		return { -1, -1 };
+	const Monster &keeper = Monsters[gArenaNpcIndex];
+	if (keeper.isInvalid || keeper.hitPoints <= 0)
+		return { -1, -1 };
+	return keeper.position.tile;
+}
+
+void ArenaArmNpcShop()
+{
+	gArenaShopPending = true;
 }
 
 uint32_t DungeonSeeds[NUMLEVELS];

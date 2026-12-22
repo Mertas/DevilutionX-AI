@@ -135,9 +135,14 @@ bool FindBestLoot(const Player &player, Point &at, int reach)
 			anchorReach = reachDistance;
 			continue;
 		}
-		if (found && reachDistance >= bestReach)
+		// A hero with no healing flask at all walks straight past a chest for one: the next
+		// fight is already coming, and a potion on the floor outranks every other pile.
+		int score = reachDistance;
+		if (PackPotionCount(player) == 0 && IsAnyOf(item._iMiscId, IMISC_HEAL, IMISC_FULLHEAL))
+			score -= 100000;
+		if (found && score >= bestReach)
 			continue;
-		bestReach = reachDistance;
+		bestReach = score;
 		at = item.position;
 		found = true;
 	}

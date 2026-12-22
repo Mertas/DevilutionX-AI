@@ -187,6 +187,42 @@ void BeginShopTask(ShopTask task, int potionGoal, bool wantPortal)
 	shop.actionTick = ticks;
 }
 
+bool ArenaShopStep(Player &player)
+{
+	// One round of business per hall: sell the boss's junk, then top the flasks back up
+	// from the keeper's shelves. The tried-flags reset with the depth, so a counter that
+	// refused (no keeper, no stock, nothing to sell) is not retried all hall long.
+	static int arenaShopDepth = -1;
+	static bool sellTried = false;
+	static bool healTried = false;
+	static bool manaTried = false;
+	const int depth = ArenaRunHall();
+	if (depth != arenaShopDepth) {
+		arenaShopDepth = depth;
+		sellTried = false;
+		healTried = false;
+		manaTried = false;
+	}
+	if (shop.task != ShopTask::None)
+		return ShopStep(player);
+	if (!sellTried && FindJunk(player) >= 0) {
+		sellTried = true;
+		BeginShopTask(ShopTask::Sell);
+		return ShopStep(player);
+	}
+	if (!healTried && UsesHealthPotions(player) && CountHealingPotions(player) < BotPotionStock() && FindSupply(player, true, false) >= 0) {
+		healTried = true;
+		BeginShopTask(ShopTask::Potions, BotPotionStock());
+		return ShopStep(player);
+	}
+	if (!manaTried && UsesManaPotions(player) && CountManaPotions(player) < BotManaStock() && FindSupply(player, false, true) >= 0) {
+		manaTried = true;
+		BeginShopTask(ShopTask::Potions, 0, true);
+		return ShopStep(player);
+	}
+	return false;
+}
+
 /**
  * @brief Pick the free tile beside the vendor the hero should walk to.
  *
@@ -318,7 +354,15 @@ bool ShopStep(Player &player)
 		townerType = TOWN_STORY;
 	else if (stash)
 		townerType = TOWN_BMAID;
-	if (!TownerTile(townerType, vendor)) {
+	if (gbArenaMode) {
+		// Arena: the counter is the keeper beside the red portal, not a Tristram towner.
+		vendor = ArenaNpcTile();
+		if (vendor.x < 0) {
+			TraceFmt("bot: arena shop - the keeper is gone, the errand is dropped");
+			FinishShopVisit();
+			return false;
+		}
+	} else if (!TownerTile(townerType, vendor)) {
 		TraceFmt("bot: no tile for towner type %d, the errand is dropped", townerType);
 		FinishShopVisit();
 		return false;

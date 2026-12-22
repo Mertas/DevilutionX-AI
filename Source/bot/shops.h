@@ -93,6 +93,13 @@ void WalkToCounter(Player &player, Point vendor);
 /** @brief Walk the hero to the counter and drive the store window. */
 bool ShopStep(Player &player);
 
+/**
+ * @brief The arena counter: sell the boss hall's junk and restock flasks at the keeper
+ * beside the red portal, one round of business per hall depth.
+ * @return true while a visit is still going on.
+ */
+bool ArenaShopStep(Player &player);
+
 /** @brief One keystroke of the vendor menu: find the wanted line, press Enter. */
 bool ShopVendorMenuStep(Player &player);
 
