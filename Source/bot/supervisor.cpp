@@ -4,12 +4,16 @@
  * The supervisor game: a small economy layered over the bot for the human watching it.
  * Everything the hero does pays essence into the supervisor's purse - kills, streaks,
  * clean floors, banished uniques, slain story bosses - and the purse is spent on three
- * bargains (magnet loot vacuum, rage hunting-only, a second wind against the next death)
+ * bargains (a wrath of falling Apocalypse, a gamble on fate's coin, a second wind against
+ * the next death)
  * and ridden on automatic bets against unique monsters. The numbers live in settings.h;
  * the events arrive through the engine funnels (kill, damage, death) so no combat source
  * is special-cased, and the chronicle carries the story.
  */
 #include "bot/supervisor.h"
+
+#include <algorithm>
+#include <cstdlib>
 
 #include <fmt/format.h>
 
@@ -17,6 +21,7 @@
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "diablo.h"
+#include "missiles.h"
 #include "monster.h"
 #include "player.h"
 #include "sound_effect_enums.h"
@@ -93,6 +98,35 @@ void StartBetFight(const Monster &monster)
 	MaybeQuip(HeroSpeech::TimeToDie);
 }
 
+/** @brief Any live, non-minion monster inside the Wrath rectangle (the Apocalypse's +/-8 tiles). */
+bool AnyMonsterNearHero()
+{
+	if (MyPlayer == nullptr)
+		return false;
+	const WorldTilePosition hero = MyPlayer->position.tile;
+	for (size_t i = 0; i < ActiveMonsterCount; i++) {
+		const Monster &monster = Monsters[ActiveMonsters[i]];
+		if (monster.isPlayerMinion() || monster.hitPoints <= 0 || monster.mode == MonsterMode::Death)
+			continue;
+		const int dx = std::abs(monster.position.tile.x - hero.x);
+		const int dy = std::abs(monster.position.tile.y - hero.y);
+		if (std::max(dx, dy) <= 8)
+			return true;
+	}
+	return false;
+}
+
+/** @brief A 0-99 fate roll from an LCG over the run's own counters (ticks, kills, purse). */
+int SupervisorRollPercent()
+{
+	unsigned seed = static_cast<unsigned>(ticks) * 2654435761u
+	    ^ static_cast<unsigned>(kills) * 40503u
+	    ^ static_cast<unsigned>(essence) * 65599u
+	    ^ static_cast<unsigned>(descents) * 97u;
+	seed = seed * 1103515245u + 12345u;
+	return static_cast<int>((seed >> 16) % 100);
+}
+
 } // namespace
 
 void ResetSupervisorEconomy(int startingEssence)
@@ -100,9 +134,6 @@ void ResetSupervisorEconomy(int startingEssence)
 	essence = ClampSupervisorEssence(startingEssence);
 	killStreak = 0;
 	secondWinds = 0;
-	rageUntilTick = 0;
-	magnetKillsLeft = 0;
-	magnetUntilTick = 0;
 	secondWindArmed = false;
 	fightTracked = false;
 	fightMonsterId = 0;
@@ -119,16 +150,6 @@ int SupervisorStanding()
 	return SupervisorStandingFor(descents);
 }
 
-bool SupervisorRageActive()
-{
-	return ticks < rageUntilTick;
-}
-
-bool SupervisorMagnetActive()
-{
-	return magnetKillsLeft > 0 && ticks < magnetUntilTick;
-}
-
 std::string_view SupervisorFightName()
 {
 	if (!fightTracked || fightMonsterId < 0 || fightMonsterId >= static_cast<int>(MaxMonsters))
@@ -139,25 +160,38 @@ std::string_view SupervisorFightName()
 bool TrySupervisorBargain(int which)
 {
 	switch (which) {
-	case 0: // Magnet: the next kills are looted en route, mid-chase included.
-		if (!SupervisorCanAfford(essence, BotSupervisorMagnetCost)) {
-			NoteMoment(fmt::format("Not enough essence for the magnet ({} of {})", essence, BotSupervisorMagnetCost), UiFlags::ColorRed);
+	case 0: { // Wrath: the Apocalypse rains on every monster near the hero.
+		if (!SupervisorCanAfford(essence, BotSupervisorWrathCost)) {
+			NoteMoment(fmt::format("Not enough essence for wrath ({} of {})", essence, BotSupervisorWrathCost), UiFlags::ColorRed);
 			return false;
 		}
-		PayEssence(-BotSupervisorMagnetCost);
-		magnetKillsLeft = BotSupervisorMagnetKills;
-		magnetUntilTick = ticks + BotSupervisorMagnetWindowTicks;
-		NoteMoment("Magnet bargain: loot vacuums to the hero", UiFlags::ColorGold);
-		return true;
-	case 1: // Rage: the floor passes hold on Clear while it lasts.
-		if (!SupervisorCanAfford(essence, BotSupervisorRageCost)) {
-			NoteMoment(fmt::format("Not enough essence for rage ({} of {})", essence, BotSupervisorRageCost), UiFlags::ColorRed);
+		if (MyPlayer == nullptr || MyPlayerIsDead || !AnyMonsterNearHero()) {
+			NoteMoment("Wrath finds no monster near the hero", UiFlags::ColorRed);
 			return false;
 		}
-		PayEssence(-BotSupervisorRageCost);
-		rageUntilTick = ticks + BotSupervisorRageTicks;
-		NoteMoment("Rage bargain: the hero hunts monsters only", UiFlags::ColorGold);
+		PayEssence(-BotSupervisorWrathCost);
+		const int damage = SupervisorWrathDamageFor(MyPlayer->getCharacterLevel(), currlevel, SupervisorStanding());
+		Missile *const wrath = AddMissile(MyPlayer->position.tile, MyPlayer->position.tile, MyPlayer->_pdir, MissileID::Apocalypse, TARGET_MONSTERS, *MyPlayer, damage, 0);
+		if (wrath != nullptr)
+			wrath->_midam = damage; // AddApocalypse rolled the vanilla dice; this wrath is heavier.
+		NoteMoment("Wrath of the supervisor: the sky falls", UiFlags::ColorGold);
 		MaybeQuip(HeroSpeech::Die);
+		return true;
+	}
+	case 1: // Gamble: stake essence on fate's coin - no monster, no bot setting, just nerve.
+		if (!SupervisorCanAfford(essence, BotSupervisorGambleStake)) {
+			NoteMoment(fmt::format("Not enough essence to gamble ({} of {})", essence, BotSupervisorGambleStake), UiFlags::ColorRed);
+			return false;
+		}
+		PayEssence(-BotSupervisorGambleStake);
+		if (SupervisorGambleWon(SupervisorRollPercent())) {
+			PayEssence(BotSupervisorGamblePayout);
+			NoteMoment(fmt::format("Fate smiled: +{} essence", BotSupervisorGamblePayout), UiFlags::ColorWhitegold);
+			MaybeQuip(HeroSpeech::Phew);
+		} else {
+			NoteMoment(fmt::format("Fate is cruel: -{} essence", BotSupervisorGambleStake), UiFlags::ColorRed);
+			MaybeQuip(HeroSpeech::Argh);
+		}
 		return true;
 	case 2: // Second wind: armed until the next death spends it; clicking again refunds.
 		if (secondWindArmed) {
@@ -183,8 +217,6 @@ bool TrySupervisorBargain(int which)
 void OnSupervisorKill(const Monster &monster)
 {
 	killStreak++;
-	if (magnetKillsLeft > 0)
-		magnetKillsLeft--;
 	const int standing = SupervisorStanding();
 	int pay = BotSupervisorEssencePerKill * standing;
 	pay += StreakBonusFor(killStreak);
