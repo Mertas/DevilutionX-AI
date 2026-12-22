@@ -16,6 +16,9 @@ constexpr int PickupReach = 200;
 
 bool PickUpNearby(Player &player, int reach = PickupReach);
 
+/** @brief Grab a wanted pile on or beside the hero's own tile (the Clear pass's en-route pickup). */
+bool PickUpUnderfoot(Player &player);
+
 /** @brief Nearest pile worth carrying within @p reach, or -1. */
 int FindLootItem(const Player &player, int reach);
 

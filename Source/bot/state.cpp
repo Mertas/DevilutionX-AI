@@ -284,6 +284,7 @@ bool AutoNewGamePending()
 
 FloorPhase floorPhase = FloorPhase::Clear;
 int floorPhaseSince = 0;
+int lastQuestOrderTick = 0;
 int floorPhaseLevel = -1;
 
 const char *FloorPhaseName(FloorPhase phase)
@@ -305,6 +306,7 @@ void ResetFloorPhase(const char *why)
 {
 	floorPhase = FloorPhase::Clear;
 	floorPhaseSince = ticks;
+	lastQuestOrderTick = ticks;
 	floorPhaseLevel = currlevel;
 	TraceFmt("bot: floor phase -> clear (%s)", why);
 }
@@ -313,7 +315,11 @@ void SetFloorPhase(FloorPhase phase, const char *why)
 {
 	if (floorPhase == phase)
 		return;
-	TraceFmt("bot: floor phase %s -> %s (%s)", FloorPhaseName(floorPhase), FloorPhaseName(phase), why);
+	// The finished phase's duration is the number that says where a floor's time went:
+	// clear/loot/quests shares, straight off the trace.
+	TraceFmt("bot: floor phase %s -> %s (%s, %d ticks)", FloorPhaseName(floorPhase), FloorPhaseName(phase), why, ticks - floorPhaseSince);
+	if (phase == FloorPhase::Quests)
+		lastQuestOrderTick = ticks;   // the stall clock starts when the pass does
 	floorPhase = phase;
 	floorPhaseSince = ticks;
 	floorPhaseLevel = currlevel;

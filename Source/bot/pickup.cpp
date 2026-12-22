@@ -230,6 +230,48 @@ bool PickUpNearby(Player &player, int reach)
 	return PickUpItemIndex(player, best);
 }
 
+/**
+ * @brief The Clear pass's opportunistic pickup: a wanted pile on the hero's tile or one step
+ * beside it, grabbed without a walk of its own.
+ *
+ * O(1) tile probes instead of PickUpNearby's floor scan: the hunting pass calls this whenever
+ * no fight owns the tick, and the piles it takes here are piles the loot pass would otherwise
+ * walk back across the floor for. Staircase piles are refused for the same reason as in
+ * PickUpNearby (stepping there changes the floor), and a wanted-but-unfitting pile still
+ * raises the pack-full flag the town trip reads.
+ */
+bool PickUpUnderfoot(Player &player)
+{
+	if (ticks < pickupNoRoomUntil)
+		return false;
+	const Point self = player.position.tile;
+	static const Displacement steps[] = { {}, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+	for (const Displacement step : steps) {
+		const Point at = self + step;
+		if (!InDungeonBounds(at))
+			continue;
+		const int di = dItem[at.x][at.y];
+		if (di == 0)
+			continue;
+		const int ii = di - 1;
+		const Item &item = Items[ii];
+		if (item.isEmpty())
+			continue;
+		if ((ii == pickupIgnored || at == pickupIgnoredAt) && ticks < pickupIgnoreUntil)
+			continue;
+		if (IsLevelTrigger(at))
+			continue;
+		if (!WantsLootItem(player, item))
+			continue;
+		if (item._iClass != ICLASS_QUEST && !item.isGold() && !CanFitItemInInventory(player, item)) {
+			packFull = true;
+			continue;
+		}
+		return PickUpItemIndex(player, ii);
+	}
+	return false;
+}
+
 /** @brief The nearest pile worth carrying within @p reach, or -1 when there is none.
  *
  * FindBestLoot() already answers "nearest" with the walk metric the furniture comparison uses;

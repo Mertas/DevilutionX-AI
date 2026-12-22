@@ -1795,12 +1795,16 @@ bool ReachStepOpen(const Player &player, Point from, Point to)
 Point reachFrom { -1, -1 };
 int reachBuiltTick = -1;
 bool reachDirty = true;
+bool reachWantTown = false;
+bool reachWantDescend = false;
 
 void BuildReach(const Player &player)
 {
 	reachDirty = false;
 	reachFrom = player.position.tile;
 	reachBuiltTick = ticks;
+	reachWantTown = wantTown;
+	reachWantDescend = wantDescend;
 	reachDist.fill(-1);
 	reachHeapSize = 0;
 	if (!InDungeonBounds(reachFrom))
@@ -1841,7 +1845,17 @@ int ReachDistance(Point tile)
 	const Player *player = MyPlayer;
 	if (player == nullptr || !InDungeonBounds(tile))
 		return -1;
-	if (reachDirty || reachFrom != player->position.tile || ticks - reachBuiltTick >= 20)
+	// The field ranks targets; FindRoute always searches fresh for the walk itself. Rebuilding
+	// the whole-floor Dijkstra on every tile the hero steps onto (and at least every second
+	// besides) was the hot path under every scan on the floor. From an anchor a few tiles
+	// away the distances rank the same, and reachability is exact: the reach grid is
+	// undirected (doors and barrels are passable both ways), so a tile reachable from the
+	// anchor is reachable from any hero tile the anchor could reach. Rebuild when the anchor
+	// outgrew a few steps, when the stair flags changed what counts as blocked, on
+	// invalidation, or after two seconds.
+	if (reachDirty || reachWantTown != wantTown || reachWantDescend != wantDescend
+	    || ticks - reachBuiltTick >= 100
+	    || reachFrom.WalkingDistance(player->position.tile) > 3)
 		BuildReach(*player);
 	return reachDist[static_cast<size_t>(ReachIndex(tile))];
 }

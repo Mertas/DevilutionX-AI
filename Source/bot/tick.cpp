@@ -246,6 +246,23 @@ static bool StragglersOutOfSight()
 }
 
 /**
+ * @brief Has the quest pass stopped making progress?
+ *
+ * QuestWorkLeft() can stay true for a quest whose object the hero cannot reach this
+ * visit; the errands then decline every tick and the pass would burn its whole cap
+ * (8000 ticks of standing around) before the stairs win. A quest order is any errand
+ * actually issuing one (stamped in Tick); none for 900 ticks into the pass, past the
+ * 300-tick grace, closes it: the work is left for the next visit, the floor is not.
+ */
+static bool QuestPhaseStalled()
+{
+	// A fight in progress is progress too: the errands decline while a monster is in reach
+	// (they would fight the same tick), and killing the guards is what unlocks the talk.
+	return floorPhase == FloorPhase::Quests && ticks - floorPhaseSince > 300 && ticks - lastQuestOrderTick > 900
+	    && ticks - lastCombatTick > 900;
+}
+
+/**
  * @brief Advance the floor's pass when the current one has nothing left.
  *
  * The order is the request: clear the floor of monsters and of the fog first, then take every
@@ -286,7 +303,6 @@ static void UpdateFloorPhase()
 			SetFloorPhase(FloorPhase::Clear, "arena kill list");
 		return;
 	}
-	Point ignored {};
 	switch (floorPhase) {
 	case FloorPhase::Clear:
 		// The count is the engine's: LiveLevelMonsterCount() only sees monsters standing on the
@@ -352,11 +368,13 @@ static void UpdateFloorPhase()
 				TraceFmt("bot: loot pass over the cap (%d ticks) with work still on the floor, keeping at it", elapsed);
 			return;
 		}
-		if (FindBestLoot(*MyPlayer, ignored, LootReachAll))
+		if (LootWorkLeft(*MyPlayer))
 			return;
-		if (FindLootableObject(*MyPlayer, LootReachAll, ignored, ignored))
-			return;
-		if (FindBarrelToSmash(*MyPlayer, LootReachAll, ignored))
+		// Loot is done but the floor is not: a reachable straggler is still a job. The pass
+		// stays and the combat exemption below lets the fight own the tick (the loot queue
+		// has nothing left to protect), so the floor ends truly clear instead of with the
+		// last few bodies standing over the emptied rooms.
+		if (ReachableLiveMonsters() > 0)
 			return;
 		// Nothing the queue wants is left. Dump the audit right here, not on a tick that may
 		// never come: this is the exact moment the floor was declared clean with chests and
@@ -373,13 +391,20 @@ static void UpdateFloorPhase()
 			break;
 		}
 		const bool questsLeft = QuestWorkLeft();
-		if (questsLeft && elapsed < QuestPhaseLimit)
+		const bool stalled = QuestPhaseStalled();
+		if (questsLeft && !stalled && elapsed < QuestPhaseLimit)
+			return;
+		// Quest work is done (or stalled past helping): reachable monsters are still a
+		// job, and the combat exemption lets the fight own the tick while they remain.
+		// The cap still ends the pass outright, so a floor that cannot be finished
+		// cannot be held by this either.
+		if (ReachableLiveMonsters() > 0 && elapsed < QuestPhaseLimit)
 			return;
 		if (!questsLeft)
 			TraceFmt("bot: quests closed as done on level %d: banner qactive=%d qvar1=%d qlvl=%d avail=%d setlevel=%d",
-			    currlevel, static_cast<int>(Quests[Q_LTBANNER]._qactive), static_cast<int>(Quests[Q_LTBANNER]._qvar1),
-			    static_cast<int>(Quests[Q_LTBANNER]._qlevel), Quests[Q_LTBANNER].IsAvailable() ? 1 : 0, setlevel ? 1 : 0);
-		SetFloorPhase(FloorPhase::Done, questsLeft ? "quest cap" : "no quests");
+		    currlevel, static_cast<int>(Quests[Q_LTBANNER]._qactive), static_cast<int>(Quests[Q_LTBANNER]._qvar1),
+		    static_cast<int>(Quests[Q_LTBANNER]._qlevel), Quests[Q_LTBANNER].IsAvailable() ? 1 : 0, setlevel ? 1 : 0);
+		SetFloorPhase(FloorPhase::Done, stalled ? "quest stall" : questsLeft ? "quest cap" : "no quests");
 		break;
 	}
 	case FloorPhase::Done:
@@ -977,7 +1002,8 @@ void Tick()
 		// order was to go down ("бот не должен гоняться за мобами"). The combat path below
 		// still kills whatever stands in the way, and StairErrand holds the stairs guard.
 		const int guardRadius = wantDescend ? 1 : DefenseRadius;
-		if (runningHome || ApproachableMonster(*player, guardRadius) < 0) {
+		if (runningHome || orderedDown || skipSweepAfterTown || ReachableLiveMonsters() == 0
+		    || ApproachableMonster(*player, guardRadius) < 0) {
 			FinishFloor(player, almostDone);
 			return;
 		}
@@ -1176,7 +1202,14 @@ void Tick()
 
 	int targetDistance = 1;
 	int target = ChooseTarget(player, self, escapeRun, swept, targetDistance);
-	if (floorPhase != FloorPhase::Clear && target >= 0 && targetDistance > DefenseRadius) {
+	// The gate protects the pass's own work (loot piles in the way, a quest walk in
+	// progress). Once that work is exhausted - no loot left, no quest left or the quest
+	// pass stalled - a far monster is nobody's interruption: the fight owns the tick and
+	// the last bodies die in the pass that emptied the floor, not on the next visit.
+	const bool phaseWorkLeft = floorPhase == FloorPhase::Loot ? LootWorkLeft(*player)
+	    : floorPhase == FloorPhase::Quests ? (QuestWorkLeft() && !QuestPhaseStalled())
+	    : false;
+	if (floorPhase != FloorPhase::Clear && phaseWorkLeft && target >= 0 && targetDistance > DefenseRadius) {
 		// The hero is looting or running an errand: a far monster is the next pass's job, and
 		// chasing it now is exactly the back-and-forth the passes exist to stop. ChooseTarget has
 		// already armed the chase, so clearing target alone would leave chasePending in charge.
@@ -1239,8 +1272,10 @@ void Tick()
 		sealed = !FindStair(player, downMessages, 1, down) || !WalkReachable(player, down);
 		return sealed;
 	};
-	if ((!floorBusy || wayDownSealed(*player)) && QuestFloorErrand(*player, self))
+	if ((!floorBusy || wayDownSealed(*player)) && QuestFloorErrand(*player, self)) {
+		lastQuestOrderTick = ticks;
 		return;
+	}
 
 	// One mission at a time. The fight and the pickup branches used to take turns every single
 	// tick - "act chase at (23,61)" / "act pickup at (29,54)" for hundreds of ticks - and each
@@ -1494,12 +1529,16 @@ void Tick()
 	// The same rule as QuestFloorErrand: the Chamber of Bone can wait while the floor still has loot,
 	// objects or monsters. Without it the entrance errand ("act quest at (72,39)") and the pickup took
 	// turns every few ticks and neither finished.
-	if (!floorBusy && ChamberOfBoneErrand(*player, self))
+	if (!floorBusy && ChamberOfBoneErrand(*player, self)) {
+		lastQuestOrderTick = ticks;
 		return;
+	}
 	// The standing-tile side areas (King's lair, poisoned cave, pentagram): same rule -
 	// only when the floor has nothing louder to do.
-	if (!floorBusy && StandingTileErrand(*player, self))
+	if (!floorBusy && StandingTileErrand(*player, self)) {
+		lastQuestOrderTick = ticks;
 		return;
+	}
 
 	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,
 	// which made every coin in reach cut the chase short: the trace read fight, loot, fight,
@@ -1514,6 +1553,15 @@ void Tick()
 	    && activeMonsterFlag[chaseTarget] && !IsMonsterDead(Monsters[chaseTarget]) && !IsMonsterIgnored(chaseTarget);
 	// Clear is the hunting pass: the pack stays shut while monsters still breathe on this floor.
 	const bool looting = floorPhase == FloorPhase::Loot || floorPhase == FloorPhase::Quests;
+	// The hunting pass walks past its own drops: a pile on or beside the hero's tile costs
+	// no walk of its own, and taking it here is one less backtrack for the loot pass over
+	// ground already walked. Only when no fight owns the tick (no target, no chase, no
+	// fight mission): a swing is never cancelled for loot.
+	if (floorPhase == FloorPhase::Clear && !chasePending && mission != 1 && target < 0
+	    && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpUnderfoot(*player)) {
+		NoteOrder("pickup");
+		return;
+	}
 	if (looting && !chasePending && mission != 1 && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpNearby(*player, 1)) {
 		mission = 2;
 		missionUntil = ticks + MissionTicks;

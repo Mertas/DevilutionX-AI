@@ -462,17 +462,32 @@ void TraceLootAudit(const Player &player)
 
 bool LootWorkLeft(const Player &player)
 {
-	if (FindLootItem(player, LootReachAll) >= 0)
-		return true;
-	Point target {};
-	Point stand {};
-	if (FindLootableObject(player, LootReachAll, target, stand))
-		return true;
-	Point barrel {};
-	const bool barrelLeft = FindBarrelToSmash(player, LootReachAll, barrel);
-	if (!barrelLeft && ticks % 300 == 0)
+	// One answer per tick, however many callers ask: the phase machine, the descent gate and
+	// the combat exemption below all consult it, and each uncached call re-scans every pile,
+	// chest and barrel on the floor. A tick of staleness changes no decision (a pickup or an
+	// operate ordered this tick resolves on the next one anyway).
+	static int cachedTick = -1;
+	static bool cached = false;
+	if (cachedTick == ticks)
+		return cached;
+	cachedTick = ticks;
+	bool work = false;
+	if (FindLootItem(player, LootReachAll) >= 0) {
+		work = true;
+	} else {
+		Point target {};
+		Point stand {};
+		if (FindLootableObject(player, LootReachAll, target, stand)) {
+			work = true;
+		} else {
+			Point barrel {};
+			work = FindBarrelToSmash(player, LootReachAll, barrel);
+		}
+	}
+	if (!work && ticks % 300 == 0)
 		TraceLootAudit(player);
-	return barrelLeft;
+	cached = work;
+	return cached;
 }
 
 int RemainingObjectWork()
