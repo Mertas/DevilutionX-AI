@@ -4006,11 +4006,28 @@ void AddDoppelganger(Monster &monster)
 	}
 }
 
-void ApplyMonsterDamage(DamageType damageType, Monster &monster, int damage)
+void ApplyMonsterDamage(DamageType damageType, Monster &monster, int damage, const Player *attacker)
 {
+	ArenaPassives passives;
+	bool crit = false;
+	if (gbArenaMode && attacker == MyPlayer && damage > 0) {
+		passives = ArenaGetPassives();
+		if (passives.dmgAmpPct > 0)
+			damage += damage * passives.dmgAmpPct / 100;
+		if (passives.critPct > 0 && GenerateRnd(100) < passives.critPct) {
+			damage *= 3;
+			crit = true;
+		}
+	}
 	AddFloatingNumber(damageType, monster, damage);
 
 	monster.hitPoints -= damage;
+	if (gbArenaMode && attacker == MyPlayer && damage > 0 && passives.lifestealPct > 0) {
+		const int healPct = passives.lifestealPct * (crit && passives.bloodHunter ? 2 : 1);
+		const int heal = damage * healPct / 100;
+		MyPlayer->_pHitPoints = std::min(MyPlayer->_pMaxHP, MyPlayer->_pHitPoints + heal);
+		MyPlayer->_pHPBase = std::min(MyPlayer->_pMaxHPBase, MyPlayer->_pHPBase + heal);
+	}
 	bot::OnSupervisorDamage(monster, damage);
 
 	if (monster.hitPoints >> 6 <= 0) {
@@ -4110,7 +4127,7 @@ void MonsterDeath(Monster &monster, Direction md, bool sendmsg)
 	if (gbArenaMode && (monster.flags & MFLAG_ARENA_WAVE) == 0) {
 		// Arena: ordinary hall monsters feed the hero, not her pack - potions only, no
 		// gold, no gear. The boss wave carries the hall's whole loot table (SpawnLoot).
-		if (GenerateRnd(100) < 35) {
+		if (GenerateRnd(100) < 35 + ArenaGetPassives().potionDropBonusPct) {
 			const Point pos = monster.position.tile;
 			if (pos.x >= 0 && pos.y >= 0 && pos.x < MAXDUNX && pos.y < MAXDUNY && dItem[pos.x][pos.y] == 0) {
 				Item potion;
@@ -4121,6 +4138,17 @@ void MonsterDeath(Monster &monster, Direction md, bool sendmsg)
 		}
 	} else {
 		SpawnLoot(monster, sendmsg);
+		if (gbArenaMode && (monster.flags & MFLAG_ARENA_WAVE) != 0 && ArenaGetPassives().midasCards > 0 && GenerateRnd(100) < 30) {
+			// Midas Glove: the boss's minions occasionally pay out a fat gold pile besides.
+			const Point pos = monster.position.tile;
+			if (pos.x >= 0 && pos.y >= 0 && pos.x < MAXDUNX && pos.y < MAXDUNY && dItem[pos.x][pos.y] == 0) {
+				Item gold;
+				GetItemAttrs(gold, IDI_GOLD, currlevel);
+				gold._ivalue = (20 + currlevel * 10 + MyPlayer->getCharacterLevel() * 5) * ArenaGetPassives().midasCards;
+				SetupItem(gold);
+				PlaceItemInWorld(std::move(gold), WorldTilePosition { static_cast<WorldTileCoord>(pos.x), static_cast<WorldTileCoord>(pos.y) });
+			}
+		}
 	}
 
 	if (monster.type().type == MT_DIABLO)
@@ -4167,6 +4195,7 @@ void M_StartKill(Monster &monster, const Player &player)
 {
 	bot::kills++; // the floor hud counts the run's kills; nothing else in the engine needs it
 	bot::OnSupervisorKill(monster);
+	ArenaOnKillExplosion(monster, player);
 	if (monster.isUnique() && !monster.isPlayerMinion()) {
 		const std::string_view name = monster.name();
 		bot::NoteMoment(fmt::format("Banished {}", name), UiFlags::ColorWhitegold);
@@ -4995,6 +5024,60 @@ void TalktoMonster(Player &player, Monster &monster)
 			NetSendCmdQuest(true, Quests[Q_GARBUD]);
 		}
 	}
+}
+
+bool ArenaSpawnGolemCompanion()
+{
+	Player &player = *MyPlayer;
+	int alive = 0;
+	for (size_t i = 0; i < MaxMonsters; i++) {
+		Monster &monster = Monsters[i];
+		if (monster.isInvalid || monster.hitPoints <= 0 || !monster.isPlayerMinion() || monster.type().type != MT_GOLEM)
+			continue;
+		alive++;
+		monster.hitPoints = monster.maxHitPoints; // a full house heals instead of crowding
+	}
+	if (alive >= 3) {
+		bot::TraceFmt("arena: the friend pack is full (%d golems mended)", alive);
+		return true;
+	}
+	if (ActiveMonsterCount >= MaxMonsters)
+		return false;
+	const auto typeIndex = AddMonsterType(MT_GOLEM, PLACE_SPECIAL);
+	if (!typeIndex.has_value())
+		return false;
+	Point spot = player.position.tile + Displacement { 1, 0 };
+	for (int radius = 1; radius <= 3 && !CanPlaceMonster(spot); radius++) {
+		for (int dy = -radius; dy <= radius; dy++) {
+			for (int dx = -radius; dx <= radius; dx++) {
+				if (dx != -radius && dx != radius && dy != -radius && dy != radius)
+					continue;
+				const Point pos { player.position.tile.x + dx, player.position.tile.y + dy };
+				if (CanPlaceMonster(pos)) {
+					spot = pos;
+					break;
+				}
+			}
+			if (CanPlaceMonster(spot))
+				break;
+		}
+	}
+	Monster *golem = AddMonster(spot, Direction::South, *typeIndex, true);
+	if (golem == nullptr)
+		return false;
+	// The golem spell's own numbers, with the hero's level standing in for its level.
+	const int lvl = std::max(1, static_cast<int>(player.getCharacterLevel()));
+	golem->maxHitPoints = 2 * (320 * lvl + player._pMaxMana / 3);
+	golem->hitPoints = golem->maxHitPoints;
+	golem->armorClass = 25;
+	golem->golemToHit = 5 * (lvl + 8) + 2 * lvl;
+	golem->minDamage = 2 * (lvl + 4);
+	golem->maxDamage = 2 * (lvl + 8);
+	golem->flags |= MFLAG_GOLEM;
+	StartSpecialStand(*golem, Direction::South);
+	UpdateEnemy(*golem);
+	bot::TraceFmt("arena: a friend joins the run at (%d,%d)", spot.x, spot.y);
+	return true;
 }
 
 void SpawnGolem(Player &player, Monster &golem, Point position, Missile &missile)

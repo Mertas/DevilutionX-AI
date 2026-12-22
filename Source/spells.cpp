@@ -4,6 +4,7 @@
  * Implementation of functionality for casting player spells.
  */
 #include "spells.h"
+#include "diablo.h"
 
 #include "control.h"
 #include "cursor.h"
@@ -165,6 +166,8 @@ void ConsumeSpell(Player &player, SpellID sn)
 			break;
 #endif
 		int ma = GetManaAmount(player, sn);
+		if (&player == MyPlayer && gbArenaMode && ma > 0 && GenerateRnd(100) < ArenaGetPassives().freeCastPct)
+			ma = 0; // Arena: the cast slips the leash and costs nothing.
 		player._pMana -= ma;
 		player._pManaBase -= ma;
 		RedrawComponent(PanelDrawComponent::Mana);

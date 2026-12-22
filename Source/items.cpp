@@ -4,6 +4,7 @@
  * Implementation of item functionality.
  */
 #include "items.h"
+#include "diablo.h"
 
 #include <algorithm>
 #ifdef _DEBUG
@@ -2915,6 +2916,8 @@ void CalcPlrInv(Player &player, bool loadgfx)
 		loadgfx = false;
 	}
 	CalcPlrItemVals(player, loadgfx);
+	if (&player == MyPlayer && gbArenaMode)
+		ArenaApplyStatPassives(player);
 
 	if (&player == MyPlayer) {
 		// Now that stat gains from equipped items have been calculated, mark unusable scrolls etc
