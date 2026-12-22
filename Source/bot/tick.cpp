@@ -1675,6 +1675,7 @@ void OnFirstTick(Player *player)
 		// on the town spawn with wantTown=1 from the frame she died on and no order was issued.
 		ResetRunState();
 		Trace(line);
+		NoteMoment(currlevel == 0 ? "The descent begins in Tristram" : "Into the dark, hero", UiFlags::ColorUiGold);
 		// The book decides every spell branch below, and its contents were never in the trace:
 		// a mage with no attack spell walks a floor without a single cast and nothing says why.
 		TraceFmt("bot: book firebolt=%d fireball=%d charge=%d lightning=%d firewall=%d flash=%d shield=%d portal=%d",
@@ -1714,6 +1715,11 @@ bool HandleDeath(Player *player)
 			char deathLine[160];
 			std::snprintf(deathLine, sizeof(deathLine), "bot: died on level %d (streak %d, deaths %d, tick %d)", currlevel, deathStreak, deaths, ticks);
 			Trace(deathLine);
+			{
+				char moment[128];
+				std::snprintf(moment, sizeof(moment), "Slain on level %d - back to the last save (%d of %d)", currlevel, deathStreak, DeathsBeforeNewGame);
+				NoteMoment(moment, UiFlags::ColorRed);
+			}
 			player->_pmode = PM_STAND;
 			MyPlayerIsDead = false;
 			player->Stop();
@@ -1775,6 +1781,11 @@ bool HandleDeath(Player *player)
 			char deathLine[128];
 		std::snprintf(deathLine, sizeof(deathLine), "bot: died on level %d, resurrecting (deaths=%d, ticks=%d)", currlevel, deaths, ticks);
 		Trace(deathLine);
+		{
+			char moment[96];
+			std::snprintf(moment, sizeof(moment), "Slain on level %d - the hero rises again", currlevel);
+			NoteMoment(moment, UiFlags::ColorRed);
+		}
 		return true;
 	}
 

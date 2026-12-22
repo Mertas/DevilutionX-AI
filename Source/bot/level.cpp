@@ -350,6 +350,18 @@ void HandleLevelChange(Player *player, Point self)
 		char line[160];
 		std::snprintf(line, sizeof(line), "bot: level %d -> %d, bot state reset (last order: %s, wantTown=%d wantDescend=%d)", lastLevel, currlevel, lastOrderWhy, wantTown ? 1 : 0, wantDescend ? 1 : 0);
 		Trace(line);
+		{
+			char moment[96] = "";
+			if (currlevel == 0) {
+				std::snprintf(moment, sizeof(moment), "Returned to Tristram");
+			} else if (lastLevel >= 0 && currlevel > lastLevel) {
+				std::snprintf(moment, sizeof(moment), "Descending into the %s", FloorName(currlevel).c_str());
+			} else if (lastLevel >= 0 && currlevel < lastLevel) {
+				std::snprintf(moment, sizeof(moment), "Climbing back to the %s", FloorName(currlevel).c_str());
+			}
+			if (moment[0] != '\0')
+				NoteMoment(moment, currlevel == 0 ? UiFlags::ColorUiSilverDark : UiFlags::ColorUiGold);
+		}
 		// A floor change nobody ordered means the engine moved the hero: the only thing that
 		// does that in single player is a town portal he stepped on. It is logged loudly
 		// because it silently undoes an entire sweep. Arena halls are the exception: their

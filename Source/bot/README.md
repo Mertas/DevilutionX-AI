@@ -9,7 +9,7 @@ the split.
 
 | Module | Contents |
 |---|---|
-| `bot/trace` | `IsEnabled`, `Trace`, `TraceFmt`, `NoteOrder` |
+| `bot/trace` | `IsEnabled`, `Trace`, `TraceFmt`, `NoteOrder`, the in-game status line (`UpdateStatusText`, `CurrentStatusText`) and the Chronicle (`NoteMoment`, `ChronicleLines`, `FloorName`) |
 | `bot/state` | the shared state: clocks, flags, counters, the constants that size the arrays |
 | `bot/strategy` | strategy memory (`armStats`, `LoadMemory`, `SaveMemory`, `ChooseArm`, epochs) |
 | `bot/settings` | fine-grained tunables as live Gameplay options (`BotHealPercent()`, `BotTargetLevel()`, ...); read per decision so ESC *Bot Settings* changes apply mid-run; pure clamp/snap/sanitize helpers unit-tested in `test/bot_settings_test.cpp` |

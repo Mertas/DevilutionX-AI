@@ -2,7 +2,7 @@
  * @file bot/hud.cpp
  *
  * The floor at a glance, drawn over the game in the top-right corner: three counters, the phase the
- * level is at, the run's own statistics and the quest list of the current level.
+ * level is at, the run's own statistics, the quest list of the current level and the chronicle of the last noteworthy moments.
  *
  * The counters answer "is there anything left here?" without opening the trace: monsters still
  * breathing, piles the loot queue wants to pick up, and every container, sarcophagus, bookcase
@@ -206,6 +206,19 @@ void DrawRunBlock(const Surface &out, int &line, const Player &player, const Run
 	DrawHudText(out, line++, fmt::format("{}", noRoutes), UiFlags::ColorWhite, true);
 }
 
+/** @brief The Chronicle block: a divider plus the last few noteworthy moments, newest last. */
+void DrawChronicleBlock(const Surface &out, int &line)
+{
+	const auto &chronicle = ChronicleLines();
+	if (chronicle.empty())
+		return;
+	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
+	const size_t first = chronicle.size() > 4 ? chronicle.size() - 4 : 0;
+	for (size_t i = first; i < chronicle.size(); i++) {
+		DrawHudText(out, line++, chronicle[i].first, chronicle[i].second, false);
+	}
+}
+
 } // namespace
 
 void DrawFloorHud(const Surface &out)
@@ -254,18 +267,19 @@ void DrawFloorHud(const Surface &out)
 	const std::vector<std::string> &quests = QuestLines();
 	if (quests.empty()) {
 		DrawHudText(out, line, "no quests here", UiFlags::ColorWhitegold, true);
-		return;
-	}
-	DrawHudText(out, line++, "quests", UiFlags::ColorWhitegold, false);
-	int shown = 0;
-	for (const std::string &quest : quests) {
-		if (shown == HudQuestLines) {
-			DrawHudText(out, line, fmt::format("+{} more", quests.size() - shown), UiFlags::ColorWhitegold, true);
-			break;
+	} else {
+		DrawHudText(out, line++, "quests", UiFlags::ColorWhitegold, false);
+		int shown = 0;
+		for (const std::string &quest : quests) {
+			if (shown == HudQuestLines) {
+				DrawHudText(out, line, fmt::format("+{} more", quests.size() - shown), UiFlags::ColorWhitegold, true);
+				break;
+			}
+			DrawHudText(out, line++, quest, UiFlags::ColorWhite, true);
+			shown++;
 		}
-		DrawHudText(out, line++, quest, UiFlags::ColorWhite, true);
-		shown++;
 	}
+	DrawChronicleBlock(out, line);
 }
 
 bool HandleFloorHudClick(Point mouse)
