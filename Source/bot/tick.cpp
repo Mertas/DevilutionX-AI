@@ -36,6 +36,7 @@
 #include "bot/rooms.h"
 #include "bot/shops.h"
 #include "bot/stash.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/town.h"
 #include "bot/trace.h"
@@ -456,6 +457,9 @@ void Tick()
 
 	if (!IsEnabled())
 		return;
+	// A launch that asked for the bot (DEVX_BOT) wins over a stale "Auto-play" off in
+	// the ini, and DEVX_BOT_GOAL seeds the target level once (see bot/settings.cpp).
+	SeedBotOptionsFromEnv();
 	// Why does a travelling hero stand still? Every early exit that can stop the tick while a town
 	// trip is pending says so, once every 300 ticks: the log then names the exact branch instead of
 	// leaving a silent gap ("it just stands in front of the portal").
@@ -790,7 +794,7 @@ void Tick()
 	// Field healing: a belt potion is worth more than a two-level walk back to town.
 	// Without this the hero ran to Pepin from the second floor every time she dropped
 	// under half health, climbed back down, and was hurt again a minute later.
-	if (NormalMode() && CountBeltPotions(*player) > 0 && player->_pHitPoints * 10 < player->_pMaxHP * 6
+	if (NormalMode() && CountBeltPotions(*player) > 0 && player->_pHitPoints * 100 < player->_pMaxHP * BotHealPercent()
 	    && ticks - lastPotionTick > 120) {
 		if (DrinkHealPotion(*player)) {
 			lastPotionTick = ticks;
@@ -1314,7 +1318,7 @@ void Tick()
 					// A refused route says nothing about the reason, and the reason decides the
 					// answer: a wall has to be opened, a crowd has to be fought. The picture of
 					// the tiles around the stairs is traced every five seconds of the stall.
-					static uint32_t lastProbe = 0;
+					static int lastProbe = 0;
 					static bool probed = false;
 					if (!probed || ticks < lastProbe || ticks - lastProbe >= 300) {
 						probed = true;

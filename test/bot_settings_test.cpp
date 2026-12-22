@@ -1,0 +1,67 @@
+#include "bot/settings.h"
+
+#include <gtest/gtest.h>
+
+#include <limits>
+#include <span>
+
+namespace devilution::bot {
+namespace {
+
+TEST(BotSettingsTest, ClampBotRangeBounds)
+{
+	EXPECT_EQ(ClampBotRange(5, 1, 10, 3), 5);
+	EXPECT_EQ(ClampBotRange(-4, 1, 10, 3), 1);
+	EXPECT_EQ(ClampBotRange(42, 1, 10, 3), 10);
+	// An inverted range (hand-edited ini) must not produce an out-of-range value.
+	EXPECT_EQ(ClampBotRange(5, 10, 1, 3), 3);
+}
+
+TEST(BotSettingsTest, ClampBotPercentFallsBackOnNonPositive)
+{
+	EXPECT_EQ(ClampBotPercent(60, 60), 60);
+	EXPECT_EQ(ClampBotPercent(0, 60), 60);
+	EXPECT_EQ(ClampBotPercent(-5, 25), 25);
+	EXPECT_EQ(ClampBotPercent(150, 60), 100);
+	EXPECT_EQ(ClampBotPercent(1, 60), 1);
+}
+
+TEST(BotSettingsTest, SnapBotIntPicksNearestStop)
+{
+	constexpr int entries[] = { 20, 30, 40, 50, 60, 70, 80 };
+	EXPECT_EQ(SnapBotInt(60, entries), 60);
+	EXPECT_EQ(SnapBotInt(57, entries), 60);
+	EXPECT_EQ(SnapBotInt(53, entries), 50);
+	EXPECT_EQ(SnapBotInt(0, entries), 20);
+	EXPECT_EQ(SnapBotInt(1000, entries), 80);
+	// Ties keep the smaller stop, so a slider parked midway does not flicker.
+	EXPECT_EQ(SnapBotInt(35, entries), 30);
+	EXPECT_EQ(SnapBotInt(42, std::span<const int> {}), 42);
+}
+
+TEST(BotSettingsTest, SanitizeArmStatRejectsPoisonedMemoryLines)
+{
+	double value = -1;
+	int pulls = -1;
+	// A normal line passes through untouched.
+	EXPECT_TRUE(SanitizeArmStat(123.5, 7, value, pulls));
+	EXPECT_DOUBLE_EQ(value, 123.5);
+	EXPECT_EQ(pulls, 7);
+	// %lf in a hand-edited bot-memory.txt parses "nan"/"inf" successfully; both
+	// must become a neutral 0 instead of poisoning every later comparison.
+	EXPECT_FALSE(SanitizeArmStat(std::numeric_limits<double>::quiet_NaN(), 3, value, pulls));
+	EXPECT_DOUBLE_EQ(value, 0.0);
+	EXPECT_EQ(pulls, 3);
+	EXPECT_FALSE(SanitizeArmStat(std::numeric_limits<double>::infinity(), 3, value, pulls));
+	EXPECT_DOUBLE_EQ(value, 0.0);
+	// A negative pull count used to reach ScoreEpoch's division by the counter.
+	EXPECT_FALSE(SanitizeArmStat(10.0, -2, value, pulls));
+	EXPECT_EQ(pulls, 0);
+	// Absurd magnitudes clamp instead of overflowing the learned table.
+	EXPECT_TRUE(SanitizeArmStat(5.0e12, 2000000, value, pulls));
+	EXPECT_LE(value, 1.0e9);
+	EXPECT_EQ(pulls, 1000000);
+}
+
+} // namespace
+} // namespace devilution::bot

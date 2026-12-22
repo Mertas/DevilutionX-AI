@@ -2,7 +2,7 @@
 
 An autoplay bot for **Diablo** and **Hellfire**, built into the engine of [DevilutionX](https://github.com/diasurgical/devilutionX).
 
-The bot is plain C++ living in `Source/bot/` (~17.5k lines). It reads the game state directly and issues the same orders a player does — step, attack, open a door, use an item, talk to a towner — so there is no screen scraping, no synthetic input, no external process and no model to train. Point it at a hero and it plays: fights, loots, identifies, shops, repairs, stashes gold, runs quests, and when it dies it starts a fresh world with the same character.
+The bot is plain C++ living in `Source/bot/` (~17k lines). It reads the game state directly and issues the same orders a player does — step, attack, open a door, use an item, talk to a towner — so there is no screen scraping, no synthetic input, no external process and no model to train. Point it at a hero and it plays: fights, loots, identifies, shops, repairs, stashes gold, runs quests, and when it dies it starts a fresh world with the same character.
 
 This repository is a fork of [rouming/DevilutionX-AI](https://github.com/rouming/DevilutionX-AI). The parent adds a Python RL environment; the 260 commits on top of it are the in-engine bot described here. The `ai/` directory is upstream's and is not needed to run the bot.
 
@@ -22,6 +22,7 @@ This repository is a fork of [rouming/DevilutionX-AI](https://github.com/rouming
 - **Floor HUD** (top-right): monsters still breathing, loot piles queued, untouched containers, barrels, bookcases and sarcophagi; the current phase and how long the floor has been in it; the run's totals; the quest list of the level.
 - **Two buttons on the floor HUD** — *next level* and *to town*: manual orders the bot obeys when it would otherwise keep clearing. Clicking again clears the order.
 - **Event log**: click the bot status field in the main panel. It has *Start bot* / *Stop bot* and a *Copy* button that copies the diagnostics dump for a bug report.
+- **Bot settings in a running game**: ESC → *Options* → *Bot Settings* retunes the bot on the fly — auto-play on/off, the HP% at which it drinks healing potions, the mana% at which a dry caster drinks, healing-potion stock, target dungeon level, combat chase range, and whether it picks up loot, opens containers and buys upgrades. Changes apply from the next decision, no restart or reload. The full list (plus mana stock, gold reserve, upgrade margin, minimum junk value and stash use) is in the main menu under *Settings* → *Gameplay*, in the `Bot ...` entries, and is persisted in the ini like every other option.
 
 ## Build and run
 
@@ -57,7 +58,7 @@ DEVX_BOT=8 ./devilutionx
 | `DEVX_BOT=<1..16>` | Demo mode: fresh world from that dungeon level, endless |
 | `DEVX_BOT_TRACE=<path>` | Append bot trace lines to a file |
 | `DEVX_BOT_HERO=<slot>` | Hero slot for normal mode (default: the ini's last-selected slot) |
-| `DEVX_BOT_GOAL=<1..16>` | Target dungeon level (default 16) |
+| `DEVX_BOT_GOAL=<1..16>` | Seeds *Bot: target dungeon level* once at startup (default 16); the ESC slider / Settings entry overrides it from then on |
 | `DEVX_BOT_MAXLVL=<n>` | Last dungeon level before demo mode wraps to 1 |
 | `DEVX_BOT_MEMORY=<path>` | Strategy memory file (default `bot-memory.txt`) |
 | `DEVX_BOT_MAP=<path>` | Dump the automap every 600 ticks |
@@ -82,6 +83,7 @@ There is also a family of `DEVX_BOT_TEST*`, `DEVX_BOT_QUICK`, `DEVX_GIVE_*`, `DE
 | `Source/bot/loot.cpp`, `pickup.cpp`, `items.cpp`, `gear.h` | Loot pricing, pick-up queue, equipment decisions |
 | `Source/bot/town.cpp`, `shops.cpp`, `stash.cpp` | Town loop, vendor visits, stash errands |
 | `Source/bot/strategy.cpp`, `state.cpp` | Strategy memory and shared state |
+| `Source/bot/settings.cpp` | Fine-grained bot tunables: live getters over the Gameplay `Bot ...` options (ESC Bot Settings + Settings → Gameplay), env seeding |
 | `Source/bot/hud.cpp`, `log.cpp`, `logpanel.cpp` | Floor HUD, event log, log panel |
 | `Source/bot/watchdog.cpp` | Stuck detection and per-tick upkeep |
 | `Source/bot/trace.cpp`, `diag.cpp` | Trace file and diagnostics dump |

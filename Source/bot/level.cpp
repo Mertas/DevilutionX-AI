@@ -26,6 +26,7 @@
 #include "quests.h"
 
 #include "bot/pickup.h"
+#include "bot/settings.h"
 
 #include "bot/town.h"
 
@@ -502,9 +503,9 @@ void HandleLevelChange(Player *player, Point self)
 		}
 		// The run has a goal depth: say so once when it is reached, and print what the hero
 		// sees on the new floor so a bad plan is visible from the first tick.
-		if (NormalMode() && currlevel >= TargetDungeonLevel && !goalReached) {
+		if (NormalMode() && currlevel >= BotTargetLevel() && !goalReached) {
 			goalReached = true;
-			TraceFmt("bot: GOAL reached: entered level %d (target %d), the way down is closed from here", currlevel, TargetDungeonLevel);
+			TraceFmt("bot: GOAL reached: entered level %d (target %d), the way down is closed from here", currlevel, BotTargetLevel());
 		}
 		TracePerception(*player);
 	}

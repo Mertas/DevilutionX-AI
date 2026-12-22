@@ -32,6 +32,7 @@
 #include "bot/objects.h"
 #include "bot/pickup.h"
 #include "bot/rooms.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "diablo.h"
@@ -276,7 +277,7 @@ void TracePerception(const Player &player)
 	    chests, sarcophagi, bookcases, stands, racks, bodies, barrels, closedDoors, loose,
 	    nearestWork.x, nearestWork.y, nearestWorkDistance < (1 << 20) ? nearestWorkDistance : -1,
 	    hasUp ? 1 : 0, up.x, up.y, hasDown ? 1 : 0, down.x, down.y,
-	    lastCoveredTiles, VisitedTiles(), TargetDungeonLevel, goalReached ? 1 : 0);
+	    lastCoveredTiles, VisitedTiles(), BotTargetLevel(), goalReached ? 1 : 0);
 }
 
 /**

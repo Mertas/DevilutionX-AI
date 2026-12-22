@@ -1,0 +1,32 @@
+name: Bot build (Linux)
+
+# The bot has no other automated check: this workflow builds the game and the
+# bot's unit test on every push/PR so a broken change is caught by the
+# compiler instead of by the next hand-played run. Bundled dependencies are
+# used (SYSTEM_*=OFF) to keep the job to a single apt package.
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libbz2 headers (for libmpq)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libbz2-dev
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          -DDEVILUTIONX_SYSTEM_SDL2=OFF
+          -DDEVILUTIONX_SYSTEM_SDL_IMAGE=OFF
+          -DDEVILUTIONX_SYSTEM_ZLIB=OFF
+          -DDEVILUTIONX_SYSTEM_LIBSODIUM=OFF
+          -DDEVILUTIONX_SYSTEM_GOOGLETEST=OFF
+          -DDEVILUTIONX_SYSTEM_BENCHMARK=OFF
+          -DBUILD_TESTING=ON
+      - name: Build game and bot test
+        run: cmake --build build -j 4 --target devilutionx bot_settings_test
+      - name: Run bot settings test
+        run: ./build/bot_settings_test

@@ -11,6 +11,7 @@
 #include "bot/move.h"
 #include "bot/nav.h"
 #include "bot/pickup.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 
 #include <algorithm>
@@ -208,6 +209,10 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 		const Object &object = Objects[i];
 		if (!IsLootableObject(object))
 			continue;
+		// "Bot: open containers" off: chests and furniture stay shut. Wall objects (quest
+		// levers, blind/blood books, switches) are progress, not loot, and stay handled.
+		if (!BotOpenContainers() && !IsWallObject(object))
+			continue;
 		if (IsBlocked(object.position) && !IsWallObject(object))
 			continue;                   // already written off: no route to it
 		if (object.position == containerIgnored && ticks < containerIgnoreUntil)
@@ -253,6 +258,10 @@ bool FindLootableObject(const Player &player, int maxDistance, Point &objectPos,
 /** @brief The nearest unbroken barrel/urn/pod worth smashing; false when none is left. */
 bool FindBarrelToSmash(const Player &player, int maxDistance, Point &barrel)
 {
+	// "Bot: open containers" off: barrels stay standing in the sweep. (A barrel that seals
+	// the only corridor is still smashed by the router itself, via GetBarrelIndex.)
+	if (!BotOpenContainers())
+		return false;
 	bool found = false;
 	int bestReach = -1;
 	for (int i = 0; i < MAXOBJECTS; i++) {

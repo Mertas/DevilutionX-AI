@@ -26,6 +26,7 @@
 
 #include "bot/gear.h"
 #include "bot/loot.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 #include "diablo.h"
@@ -129,7 +130,7 @@ void FinishShopVisit()
 	}
 	if (shop.task == ShopTask::Potions) {
 		StockBelt(*MyPlayer);               // the bought potions go to the belt, not the pack
-		if (CountManaPotions(*MyPlayer) >= ManaStockGoal)
+		if (CountManaPotions(*MyPlayer) >= BotManaStock())
 			townManaDone = true;
 		if (shop.bought == 0) {
 			townPotionsDone = true;
@@ -317,7 +318,8 @@ bool ShopStep(Player &player)
 	// The storage window is a panel, not a counter: once Gillian opens it there is nothing
 	// to walk to. Deposit and close.
 	if (stash && IsStashOpen) {
-		DepositToStash(player);
+		if (BotUseStash())
+			DepositToStash(player);
 		IsStashOpen = false;
 		invflag = false;
 		FinishShopVisit();
@@ -655,7 +657,7 @@ bool ShopPotionsRackStep(Player &player)
 	// buys one flask and the next tick cannot see that the errand is already done.
 	const bool wantMana = stock != nullptr && !stock->isEmpty()
 	    && (stock->_iMiscId == IMISC_MANA || stock->_iMiscId == IMISC_FULLMANA)
-	    && UsesManaPotions(player) && CountManaPotions(player) < ManaStockGoal;
+	    && UsesManaPotions(player) && CountManaPotions(player) < BotManaStock();
 	const bool wants = (wantPortal || wantMana) && player._pGold >= stock->_iIvalue && CanFitItemInInventory(player, *stock);
 	if (wants) {
 		shop.buyLine = cursor;
@@ -743,7 +745,7 @@ bool ShopUpgradeRackStep(Player &player)
 		const int wornScore = WornScoreFor(player, candidate);
 		const bool sameSlot = shop.bought > 0 && static_cast<int>(TargetSlotFor(player, candidate)) == shop.boughtSlot;
 		const bool better = player.CanUseItem(candidate) && worn >= 0 && !sameSlot && BetterThanWorn(player, candidate);
-		const bool affordable = player._pGold >= candidate._iIvalue + GoldReserve;
+		const bool affordable = player._pGold >= candidate._iIvalue + BotGoldReserve();
 		const bool fits = CanFitItemInInventory(player, candidate);
 		// One line per shelf piece looked at: the trace then shows why nothing was bought
 		// (score too low, no gold, no room) instead of a silent "shop done, bought 0".

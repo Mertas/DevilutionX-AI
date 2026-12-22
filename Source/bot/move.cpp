@@ -38,6 +38,7 @@
 
 #include "bot/combat.h"
 
+#include "bot/settings.h"
 #include "bot/state.h"
 
 #include "engine/point.hpp"
@@ -775,7 +776,7 @@ bool StairErrand(Player &player)
 			stepsTaken += 1;
 			return true;
 		}
-		if (monsterOnStair >= 0 && ticks % 120 == 0)
+		if (monsterOnStair && ticks % 120 == 0)
 			TraceFmt("bot: a monster stands on the %s tile (%d,%d), clearing it first", toTown ? "portal" : "stair", stair.x, stair.y);
 	}
 	// A route that exists is not progress. The planner happily re-issues a walk through a
@@ -886,22 +887,25 @@ void ForceDescend(Player &player)
 		return;
 	}
 	lastOrderWhy = "force descend";
-	if (NormalMode() && currlevel >= TargetDungeonLevel) {
+	if (NormalMode() && currlevel >= BotTargetLevel()) {
 		goalReached = true;
 		Trace("bot: GOAL reached, no forced descent past the target");
 		return;
 	}
 	// Endless mode: keep going down; past the last level the dungeon starts over.
 	int maxLevel = MaxDungeonLevel;
-	if (const char *maxEnv = std::getenv("DEVX_BOT_MAXLVL"); maxEnv != nullptr && std::atoi(maxEnv) > 0)
-		maxLevel = std::atoi(maxEnv);
+	if (const char *maxEnv = std::getenv("DEVX_BOT_MAXLVL"); maxEnv != nullptr) {
+		const int value = std::atoi(maxEnv);
+		if (value >= 1 && value <= MaxDungeonLevel)
+			maxLevel = value;
+	}
 	int nextLevel = currlevel + 1;
 	if (NormalMode()) {
 		// Normal mode: town goes back to the deepest floor reached, and the goal depth ends
 		// the line instead of starting the dungeon over.
 		nextLevel = (currlevel == 0) ? savedLevel : currlevel + 1;
-		if (nextLevel > TargetDungeonLevel)
-			nextLevel = TargetDungeonLevel;
+		if (nextLevel > BotTargetLevel())
+			nextLevel = BotTargetLevel();
 	} else if (nextLevel > maxLevel) {
 		nextLevel = 1;
 		laps++;
@@ -956,10 +960,10 @@ void Descend(Player &player)
 	}
 	// The run has a goal depth. Reaching it means the descent is over: go home and idle
 	// never dive past the target (the old behaviour kept going to level 16 and died there).
-	if (NormalMode() && (currlevel >= TargetDungeonLevel || (currlevel == 0 && savedLevel >= TargetDungeonLevel))) {
+	if (NormalMode() && (currlevel >= BotTargetLevel() || (currlevel == 0 && savedLevel >= BotTargetLevel()))) {
 		if (!goalReached) {
 			goalReached = true;
-			TraceFmt("bot: GOAL: target level %d reached, staying home instead of going deeper", TargetDungeonLevel);
+			TraceFmt("bot: GOAL: target level %d reached, staying home instead of going deeper", BotTargetLevel());
 		}
 		if (currlevel > 0)
 			GoTown(player, "goal reached");

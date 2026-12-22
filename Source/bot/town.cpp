@@ -37,6 +37,7 @@
 #include "bot/loot.h"
 #include "bot/shops.h"
 #include "bot/stash.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/pickup.h"
 #include "bot/trace.h"
@@ -56,7 +57,7 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 	for (int guard = 0; guard < 6 && shop.task == ShopTask::None; guard++) {
 		switch (townStop) {
 		case TownStop::Stash:
-			if (!townStashDone && HasStashableItem(player))
+			if (BotUseStash() && !townStashDone && HasStashableItem(player))
 				BeginShopTask(ShopTask::Stash);
 			else
 				townStop = TownStop::Cain;
@@ -74,7 +75,7 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 				BeginShopTask(ShopTask::Sell);
 			else if (!savingForIdentify && !townRepairDone && HasRepairNeeded(player))
 				BeginShopTask(ShopTask::Repair);
-			else if (!savingForIdentify && !townUpgradeDone && (IsUnarmed(player) || MissingGearSlots(player) > 0 || HasUpgrade(player)))
+			else if (!savingForIdentify && !townUpgradeDone && (IsUnarmed(player) || MissingGearSlots(player) > 0 || (BotBuyUpgrades() && HasUpgrade(player))))
 				BeginShopTask(ShopTask::Upgrade);
 			else if (identifyPending && !savingForIdentify && !townIdentifyDone)
 				townStop = TownStop::Cain;      // the sale paid for Cain: name the loot now
@@ -84,15 +85,15 @@ void PickTownTask(Player &player, bool identifyPending, bool savingForIdentify)
 		case TownStop::Healer:
 			if (!townHealDone && player._pHitPoints * 10 < player._pMaxHP * 7)
 				BeginShopTask(ShopTask::Heal);
-			else if (!savingForIdentify && !townPotionsDone && UsesHealthPotions(player) && CountHealingPotions(player) < PotionStockGoal && FindSupply(player, true, false) >= 0)
-				BeginShopTask(ShopTask::Potions, PotionStockGoal);
+			else if (!savingForIdentify && !townPotionsDone && UsesHealthPotions(player) && CountHealingPotions(player) < BotPotionStock() && FindSupply(player, true, false) >= 0)
+				BeginShopTask(ShopTask::Potions, BotPotionStock());
 			else
 				townStop = TownStop::Witch;
 			break;
 		case TownStop::Witch:
 			if (!townSellMiscDone && HasMiscJunk(player))
 				BeginShopTask(ShopTask::SellMisc);
-			else if (!savingForIdentify && !townManaDone && UsesManaPotions(player) && CountManaPotions(player) < ManaStockGoal)
+			else if (!savingForIdentify && !townManaDone && UsesManaPotions(player) && CountManaPotions(player) < BotManaStock())
 				BeginShopTask(ShopTask::Potions, 0, true);
 			else if (!savingForIdentify && !townPotionsDone && CountPortalScrolls(player) < PortalScrollsWanted && FindSupply(player, false, true) >= 0)
 				BeginShopTask(ShopTask::Potions, 0, true);
@@ -345,7 +346,7 @@ bool TownErrand(Player &player)
 	// first - the stash stop later in the route banks the unique.
 	if (!IsBusy(player) && PickUpNearby(player)) {
 		// A unique picked up in town belongs in the stash: run that stop again in this visit.
-		if (HasStashableItem(player)) {
+		if (BotUseStash() && HasStashableItem(player)) {
 			townStashDone = false;
 			townStop = TownStop::Stash;
 		}
@@ -436,8 +437,8 @@ bool TownErrand(Player &player)
 	// at a counter the purse cannot afford. The target is the usual float or the price of the
 	// best piece on the smith's shelf, whichever is bigger: a 6000-gold upgrade is worthless
 	// to a purse that is topped up to 2500 every visit, and the stash holds tens of thousands.
-	const int shoppingGoal = std::max(StashWithdrawTarget, BestUpgradePrice(player) + GoldReserve);
-	if (player._pGold < shoppingGoal && Stash.gold > 0)
+	const int shoppingGoal = std::max(StashWithdrawTarget, BestUpgradePrice(player) + BotGoldReserve());
+	if (BotUseStash() && player._pGold < shoppingGoal && Stash.gold > 0)
 		WithdrawGoldFromStash(player, shoppingGoal - player._pGold);
 	// Not a single sip in town: Pepin mends wounds for nothing and the belt is meant for the
 	// dungeon. Drinking here is what sent the hero home with two empty flasks and straight
@@ -474,7 +475,7 @@ bool TownErrand(Player &player)
 				if (reportedTick != townStartTick) {
 					reportedTick = townStartTick;
 					SetStatusText("bot: goal reached, staying home");
-					TraceFmt("bot: the goal is reached (level %d), the run is complete; nothing left to do in town", TargetDungeonLevel);
+					TraceFmt("bot: the goal is reached (level %d), the run is complete; nothing left to do in town", BotTargetLevel());
 				}
 				return true;
 			}
@@ -563,7 +564,7 @@ bool ServeTown(Player *player)
 			// instead of diving to level 6 and beyond.
 			if (goalReached) {
 				if (ticks % 600 == 0)
-					TraceFmt("bot: goal reached (level %d done), idling in town", TargetDungeonLevel);
+					TraceFmt("bot: goal reached (level %d done), idling in town", BotTargetLevel());
 				if (!IsBusy(*player))
 					WanderStep(*player);
 				return served(552);

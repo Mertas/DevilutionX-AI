@@ -9,20 +9,6 @@
 
 namespace devilution::bot {
 
-/** @brief Resolved once: DEVX_BOT_GOAL, else the deepest floor of the game (16). */
-static int ResolveTargetDungeonLevel()
-{
-	const char *goal = std::getenv("DEVX_BOT_GOAL");
-	if (goal != nullptr) {
-		const int value = std::atoi(goal);
-		if (value > 0 && value <= 16)
-			return value;
-	}
-	return 16;
-}
-
-int TargetDungeonLevel = ResolveTargetDungeonLevel();
-
 bool runtimeBotActive = false;   // "Start bot" clicked in game
 bool runtimeBotStopped = false;  // "Stop bot" clicked in game
 

@@ -107,11 +107,9 @@ constexpr int CombatSweepHoldTicks = 45;
 /** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
 constexpr int SweepFocusTicks = 150;
 
-/** @brief Healing potions the town visit stocks up to (belt and pack together). */
-constexpr int PotionStockGoal = 15;
-
-/** @brief Mana flasks a caster keeps in the pack and on the belt. */
-constexpr int ManaStockGoal = 10;
+// Potion and mana stock goals are live Gameplay options now (Settings -> Gameplay,
+// core ones also in the ESC Bot Settings menu): BotPotionStock() / BotManaStock()
+// in bot/settings.h, defaults 15 and 10 as before.
 
 /** @brief From this character level the bot rushes down instead of sweeping. */
 constexpr int RushLevel = 15;
@@ -141,10 +139,9 @@ constexpr int LootIgnoreTicks = 3000;
 constexpr int AttackerMemory = 900;
 
 constexpr int IdentifyCost = 100;
-constexpr int GoldReserve = 250;
+// The gold reserve kept back while shopping is BotGoldReserve() in bot/settings.h (default 250).
 
-/** @brief Gear-score gain a shop piece must show before it is worth a purchase. */
-constexpr int UpgradeMargin = 15;
+// The upgrade gear-score margin is BotUpgradeMargin() in bot/settings.h (default 15).
 
 /** @brief The bot was started from the in-game panel instead of the DEVX_BOT variable. */
 extern bool runtimeBotActive;
@@ -194,8 +191,8 @@ extern int savedLevel;
 /** @brief Orders that actually did something; the stuck watchdogs read it. */
 extern int usefulActions;
 
-/** @brief Deepest floor the run aims for; DEVX_BOT_GOAL overrides it (default 16, Diablo's lair). */
-extern int TargetDungeonLevel;
+// The run's target depth is BotTargetLevel() in bot/settings.h (default 16,
+// Diablo's lair; DEVX_BOT_GOAL seeds the option once at startup).
 
 extern bool goalReached;
 
@@ -335,7 +332,7 @@ extern bool holdReported;
 
 extern int sweptSince;
 
-constexpr int AttackRadius = 40;
+// The sweep chase radius is BotAttackRadius() in bot/settings.h (default 40).
 
 /**
  * @brief Monsters left on the floor at which the clear pass turns into a hunt to the last body.

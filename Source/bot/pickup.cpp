@@ -105,7 +105,6 @@ constexpr int LootAnchorTicks = 400;
 
 bool FindBestLoot(const Player &player, Point &at, int reach)
 {
-	const Point self = player.position.tile;
 	int bestReach = -1;
 	bool found = false;
 	int anchorReach = -1;
@@ -299,7 +298,8 @@ bool PickUpItemIndex(Player &player, int best)
 			// fragmented pack has no hole for it, so the hero stood over it and "could not pick it
 			// up". Drop the cheapest thing carried instead, then walk over it again.
 			if (Items[best]._iClass == ICLASS_QUEST && DropCheapestItem(player)) {
-				TraceFmt("bot: made room in the pack for the quest piece %s", Items[best].getName());
+				const std::string_view questName = Items[best].getName().str();
+				TraceFmt("bot: made room in the pack for the quest piece %.*s", static_cast<int>(questName.size()), questName.data());
 				return true;            // retry on the next tick, the pack just changed
 			}
 			TraceFmt("bot: no room in the pack for item %d (type %d) at (%d, %d), leaving it", best, type, at.x, at.y);

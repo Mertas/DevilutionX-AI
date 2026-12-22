@@ -36,6 +36,7 @@
 #include "bot/monsters.h"
 #include "bot/move.h"
 #include "bot/nav.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "diablo.h"
 #include "objects.h"
@@ -435,7 +436,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// against crossing half the floor after one Gloom, but the errand case below already cuts the
 	// reach to one tile - and inside a hall the forty-tile cut is what left the hero walking off
 	// to the loot while the last body stood forty-two tiles out and the way down stayed shut.
-	int reach = huntFloor ? 100000 : (swept ? AttackRadius : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : AttackRadius)));
+	int reach = huntFloor ? 100000 : (swept ? BotAttackRadius() : (currentArm == 1 ? 6 : (currentArm == 2 ? 12 : BotAttackRadius())));
 	// With the descent already ordered the hero fights only what it cannot walk past: a monster
 	// in the next tile, or the one that just hit it (that branch above keeps its own reach).
 	// Anything further is the "гоняется за мобами" the player called out - the level-4 trace
@@ -1213,7 +1214,7 @@ static bool MageAttack(Player *player, Point self, int target)
 		// A dry caster is not finished yet: one flask buys the next shot, while a hero
 		// with no weapon in hand and no mana is only walking in to die. The gulp costs a
 		// tick and the next tick plans the shot again.
-		if (player->_pMaxMana > 0 && player->_pMana * 4 < player->_pMaxMana && DrinkManaPotion(*player))
+		if (player->_pMaxMana > 0 && player->_pMana * 100 < player->_pMaxMana * BotManaPercent() && DrinkManaPotion(*player))
 			return true;
 		return false;
 	}
