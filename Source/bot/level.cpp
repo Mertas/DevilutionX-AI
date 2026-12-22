@@ -122,7 +122,11 @@ bool FindStair(const Player &player, const int *messages, int count, Point &resu
 		}
 		if (!matches)
 			continue;
-		const int distance = player.position.tile.WalkingDistance(trigs[i].position);
+		// Rank by the walk the router would take, not the crow-flies line: a stair behind a
+		// wall reads "near" on WalkingDistance and costs a lap of the floor. Unreachable
+		// stairs (the field has no path) rank last but stay choosable.
+		const int reach = ReachDistance(trigs[i].position);
+		const int distance = reach >= 0 ? reach : (1 << 19) + player.position.tile.WalkingDistance(trigs[i].position);
 		if (distance >= bestDistance)
 			continue;
 		bestDistance = distance;

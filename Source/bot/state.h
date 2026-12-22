@@ -46,6 +46,7 @@ enum class FloorPhase : int {
 
 const char *FloorPhaseName(FloorPhase phase);
 extern FloorPhase floorPhase;
+extern int lastQuestOrderTick;   ///< last tick a quest errand actually issued an order
 extern int floorPhaseSince;
 extern int floorPhaseLevel;
 void ResetFloorPhase(const char *why);
@@ -101,8 +102,12 @@ constexpr int MissionTicks = 900;
 /** @brief Ticks after any order during which the bot does not re-decide (unless a monster is adjacent). */
 constexpr int OrderHoldTicks = 6;
 
-/** @brief Ticks after a fight during which the floor sweep issues no object or loot orders. */
-constexpr int CombatSweepHoldTicks = 45;
+/** @brief Ticks after a fight during which the floor sweep issues no object or loot orders.
+ *
+ * Long enough that the sweep does not flip-flop orders with an ongoing fight, short enough
+ * that the hero does not idle after every kill: the mission lock and the chase test already
+ * carry the anti-flip-flop duty this hold used to do alone at 45. */
+constexpr int CombatSweepHoldTicks = 12;
 
 /** @brief How long one kind of sweep work (loot or furniture) is kept before re-choosing. */
 constexpr int SweepFocusTicks = 150;
