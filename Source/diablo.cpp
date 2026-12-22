@@ -119,6 +119,7 @@ static void TraceStage(const char *what)
 #include "restrict.h"
 #include "stores.h"
 #include "textdat.h"
+#include "engine/render/text_render.hpp"
 #include "storm/storm_net.hpp"
 #include "storm/storm_svid.h"
 #include "towners.h"
@@ -182,6 +183,28 @@ int gArenaNpcIndex = -1;
  *  the text window is closed (and the hero still stands near him). */
 bool gArenaShopPending = false;
 
+/** Arena: boon counts taken so far this run's life (they persist in the save's arena
+ *  member and survive death). */
+int gArenaBoostCounts[ArenaBoostCount] = {};
+
+/** Arena: the depth the last draft was offered at. A mismatch with the run depth (new
+ *  game, or a descent through the red portal) opens the next draft. */
+int gArenaDraftedDepth = 0;
+
+/** Arena: the hero died. Her next load restarts the run at depth 1 (boons kept). */
+bool gArenaDeathRestart = false;
+
+struct ArenaDraftCard {
+	ArenaBoost boost;
+	int rarity; // 0 white, 1 blue, 2 gold
+};
+
+ArenaDraftCard gArenaDraftCards[3] = {};
+bool gArenaDraftOpen = false;
+int gArenaDraftTicks = 0;
+bool gArenaDraftMousePrev = false;
+bool gArenaDraftKeyPrev[3] = {};
+
 /** Arena: the hall the run's town portal leads back to, and its level type. The hall is
  *  rebuilt from these when the town level loads - including the trip that started from a
  *  hall the hero walked out of unfinished, where no portal missile ever existed. */
@@ -212,6 +235,312 @@ Point ArenaPortalSpot(Point origin)
 		}
 	}
 	return origin + Direction::South;
+}
+
+/** Arena: card catalogue - name and rarity tier (0 white, 1 blue, 2 gold). */
+struct ArenaBoostInfo {
+	const char *name;
+	int tier;
+};
+
+constexpr ArenaBoostInfo ArenaBoostInfos[ArenaBoostCount] = {
+	{ "Might", 0 },
+	{ "Swiftness", 0 },
+	{ "Wisdom", 0 },
+	{ "Toughness", 0 },
+	{ "Vigor", 0 },
+	{ "Font", 0 },
+	{ "Perfection", 1 },
+	{ "Giant's Heart", 1 },
+	{ "Deep Well", 1 },
+	{ "Mastership", 1 },
+	{ "The Fated Blade", 2 },
+	{ "Titan's Heart", 2 },
+	{ "Ascension", 2 },
+};
+
+/** Arena: the card's promise, in words. */
+std::string ArenaBoostDesc(ArenaBoost boost)
+{
+	switch (boost) {
+	case ArenaBoostStr: return "+2 Strength";
+	case ArenaBoostDex: return "+2 Dexterity";
+	case ArenaBoostMag: return "+2 Magic";
+	case ArenaBoostVit: return "+2 Vitality";
+	case ArenaBoostHp: return "+15 max Life";
+	case ArenaBoostMp: return "+15 max Mana";
+	case ArenaBoostAll: return "+2 to all attributes";
+	case ArenaBoostHpBig: return "+40 max Life";
+	case ArenaBoostMpBig: return "+40 max Mana";
+	case ArenaBoostSpell: return "+1 level to your strongest spell";
+	case ArenaBoostWeapon: return "A magic weapon of your kind";
+	case ArenaBoostHpHuge: return "+80 max Life";
+	case ArenaBoostAllBig: return "+4 to all attributes";
+	default: return "";
+	}
+}
+
+/** Arena: a card the hero can actually take right now (a spell card needs a learned
+ *  spell, a weapon card a weapon in hand). */
+bool ArenaBoostAvailable(ArenaBoost boost)
+{
+	if (boost == ArenaBoostSpell) {
+		for (const int8_t lvl : MyPlayer->_pSplLvl) {
+			if (lvl > 0)
+				return true;
+		}
+		return false;
+	}
+	if (boost == ArenaBoostWeapon)
+		return MyPlayer->InvBody[INVLOC_HAND_RIGHT].IDidx != IDI_NONE;
+	return true;
+}
+
+void ArenaApplyBoost(ArenaBoost boost)
+{
+	Player &player = *MyPlayer;
+	const auto addVit = [&player](int n) {
+		const int before = player.calculateBaseLife();
+		player._pBaseVit += n;
+		const int gain = player.calculateBaseLife() - before;
+		player._pMaxHPBase += gain;
+		player._pHPBase += gain;
+		player._pHitPoints += gain;
+	};
+	const auto addMag = [&player](int n) {
+		const int before = player.calculateBaseMana();
+		player._pBaseMag += n;
+		const int gain = player.calculateBaseMana() - before;
+		player._pMaxManaBase += gain;
+		player._pManaBase += gain;
+		player._pMana += gain;
+	};
+	switch (boost) {
+	case ArenaBoostStr: player._pBaseStr += 2; break;
+	case ArenaBoostDex: player._pBaseDex += 2; break;
+	case ArenaBoostMag: addMag(2); break;
+	case ArenaBoostVit: addVit(2); break;
+	case ArenaBoostHp:
+		player._pMaxHPBase += 15 << 6;
+		player._pHPBase += 15 << 6;
+		player._pHitPoints += 15 << 6;
+		break;
+	case ArenaBoostMp:
+		player._pMaxManaBase += 15 << 6;
+		player._pManaBase += 15 << 6;
+		player._pMana += 15 << 6;
+		break;
+	case ArenaBoostAll:
+		player._pBaseStr += 2;
+		player._pBaseDex += 2;
+		addMag(2);
+		addVit(2);
+		break;
+	case ArenaBoostHpBig:
+		player._pMaxHPBase += 40 << 6;
+		player._pHPBase += 40 << 6;
+		player._pHitPoints += 40 << 6;
+		break;
+	case ArenaBoostMpBig:
+		player._pMaxManaBase += 40 << 6;
+		player._pManaBase += 40 << 6;
+		player._pMana += 40 << 6;
+		break;
+	case ArenaBoostSpell: {
+		int best = -1;
+		int bestLvl = 0;
+		for (size_t i = 0; i < std::size(player._pSplLvl); i++) {
+			if (player._pSplLvl[i] > bestLvl) {
+				bestLvl = player._pSplLvl[i];
+				best = static_cast<int>(i);
+			}
+		}
+		if (best >= 0)
+			player._pSplLvl[best] = static_cast<int8_t>(player._pSplLvl[best] + 1);
+		break;
+	}
+	case ArenaBoostWeapon: {
+		const Item &hand = player.InvBody[INVLOC_HAND_RIGHT];
+		const int ilvl = std::max(player.getCharacterLevel() * 2, currlevel + 8);
+		(void)ilvl;
+		CreateMagicWeapon(player.position.tile, hand._itype, static_cast<int>(hand.IDidx), false, false);
+		break;
+	}
+	case ArenaBoostHpHuge:
+		player._pMaxHPBase += 80 << 6;
+		player._pHPBase += 80 << 6;
+		player._pHitPoints += 80 << 6;
+		break;
+	case ArenaBoostAllBig:
+		player._pBaseStr += 4;
+		player._pBaseDex += 4;
+		addMag(4);
+		addVit(4);
+		break;
+	default: break;
+	}
+	gArenaBoostCounts[boost]++;
+	CalcPlrInv(player, true);
+	player._pHitPoints = std::min(player._pHitPoints, player._pMaxHP);
+	player._pHPBase = std::min(player._pHPBase, player._pMaxHPBase);
+	player._pMana = std::min(player._pMana, player._pMaxMana);
+	player._pManaBase = std::min(player._pManaBase, player._pMaxManaBase);
+	bot::TraceFmt("arena: boon taken %s (count %d)", ArenaBoostInfos[boost].name, gArenaBoostCounts[boost]);
+}
+
+/** Arena: the bot's eye for cards - weight by what a run needs most. */
+int ArenaBotDraftChoice()
+{
+	int best = 0;
+	int bestScore = -1;
+	for (int i = 0; i < 3; i++) {
+		int score = 10;
+		switch (gArenaDraftCards[i].boost) {
+		case ArenaBoostWeapon: score = 100; break;
+		case ArenaBoostSpell: score = 70; break;
+		case ArenaBoostAllBig: score = 65; break;
+		case ArenaBoostHpHuge: score = 60; break;
+		case ArenaBoostAll: score = 55; break;
+		case ArenaBoostHpBig: score = 50; break;
+		case ArenaBoostMpBig: score = 45; break;
+		case ArenaBoostHp: score = 30; break;
+		case ArenaBoostStr:
+			score = MyPlayer->_pClass == HeroClass::Warrior ? 45 : 20;
+			break;
+		case ArenaBoostDex:
+			score = (MyPlayer->_pClass == HeroClass::Rogue || MyPlayer->_pClass == HeroClass::Monk) ? 45 : 20;
+			break;
+		case ArenaBoostMag:
+			score = MyPlayer->_pClass == HeroClass::Sorcerer ? 45 : 20;
+			break;
+		case ArenaBoostVit: score = 35; break;
+		case ArenaBoostMp: score = 25; break;
+		default: break;
+		}
+		if (score > bestScore) {
+			bestScore = score;
+			best = i;
+		}
+	}
+	return best;
+}
+
+void ArenaPickDraft(int index)
+{
+	ArenaApplyBoost(gArenaDraftCards[index].boost);
+	gArenaDraftOpen = false;
+}
+
+/** Arena: lay out the three cards - 60% white, 30% blue, 10% gold per slot, no repeats. */
+void ArenaOpenDraft()
+{
+	bool taken[ArenaBoostCount] = {};
+	for (int slot = 0; slot < 3; slot++) {
+		ArenaDraftCard card { ArenaBoostStr, 0 };
+		for (int attempt = 0; attempt < 32; attempt++) {
+			const int roll = GenerateRnd(100);
+			const int tier = roll < 60 ? 0 : (roll < 90 ? 1 : 2);
+			ArenaBoost candidates[ArenaBoostCount];
+			int count = 0;
+			for (int i = 0; i < ArenaBoostCount; i++) {
+				const auto boost = static_cast<ArenaBoost>(i);
+				if (ArenaBoostInfos[i].tier == tier && !taken[i] && ArenaBoostAvailable(boost))
+					candidates[count++] = boost;
+			}
+			if (count == 0)
+				continue;
+			card = { candidates[GenerateRnd(count)], tier };
+			break;
+		}
+		taken[card.boost] = true;
+		gArenaDraftCards[slot] = card;
+	}
+	gArenaDraftOpen = true;
+	gArenaDraftTicks = 0;
+	gArenaDraftMousePrev = false;
+	for (bool &key : gArenaDraftKeyPrev)
+		key = false;
+	bot::TraceFmt("arena: draft on depth %d - %s / %s / %s", gArenaRunHall,
+	    ArenaBoostInfos[gArenaDraftCards[0].boost].name,
+	    ArenaBoostInfos[gArenaDraftCards[1].boost].name,
+	    ArenaBoostInfos[gArenaDraftCards[2].boost].name);
+}
+
+constexpr int ArenaDraftCardWidth = 150;
+constexpr int ArenaDraftCardHeight = 196;
+constexpr int ArenaDraftCardGap = 16;
+
+SDL_Rect ArenaDraftCardRect(int index, int screenW, int screenH)
+{
+	const int totalW = ArenaDraftCardWidth * 3 + ArenaDraftCardGap * 2;
+	const int x = (screenW - totalW) / 2 + index * (ArenaDraftCardWidth + ArenaDraftCardGap);
+	const int y = (screenH - ArenaDraftCardHeight) / 2 - 12;
+	return SDL_Rect { x, y, ArenaDraftCardWidth, ArenaDraftCardHeight };
+}
+
+void ArenaDraftUpdate()
+{
+	gArenaDraftTicks++;
+	if (bot::IsEnabled() && gArenaDraftTicks > 45) {
+		ArenaPickDraft(ArenaBotDraftChoice());
+		return;
+	}
+	const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+	static constexpr int KeyCodes[3] = { SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3 };
+	for (int i = 0; i < 3; i++) {
+		const bool down = keys[KeyCodes[i]] != 0;
+		if (down && !gArenaDraftKeyPrev[i]) {
+			ArenaPickDraft(i);
+			return;
+		}
+		gArenaDraftKeyPrev[i] = down;
+	}
+	int mouseX = 0;
+	int mouseY = 0;
+	const Uint32 buttons = SDL_GetMouseState(&mouseX, &mouseY);
+	const bool down = (buttons & SDL_BUTTON_LEFT) != 0;
+	if (down && !gArenaDraftMousePrev) {
+		for (int i = 0; i < 3; i++) {
+			const SDL_Rect rect = ArenaDraftCardRect(i, gnScreenWidth, gnScreenHeight);
+			if (mouseX >= rect.x && mouseX < rect.x + rect.w && mouseY >= rect.y && mouseY < rect.y + rect.h) {
+				ArenaPickDraft(i);
+				return;
+			}
+		}
+	}
+	gArenaDraftMousePrev = down;
+}
+
+void ArenaDraftDrawImpl(const Surface &out)
+{
+	SDL_FillRect(out.surface, nullptr, SDL_MapRGB(out.surface->format, 6, 5, 9));
+	static constexpr uint8_t TierRed[3] = { 235, 70, 255 };
+	static constexpr uint8_t TierGreen[3] = { 235, 130, 190 };
+	static constexpr uint8_t TierBlue[3] = { 235, 255, 50 };
+	static constexpr const char *TierNames[3] = { "COMMON", "RARE", "EPIC" };
+	static constexpr UiFlags TierFlags[3] = { UiFlags::ColorWhite, UiFlags::ColorBlue, UiFlags::ColorGold };
+	const int sw = out.w();
+	const int sh = out.h();
+	DrawString(out, _("Choose a boon"), { { 0, sh / 2 - ArenaDraftCardHeight / 2 - 52 }, { sw, 24 } },
+	    { .flags = UiFlags::AlignCenter | UiFlags::ColorWhitegold });
+	for (int i = 0; i < 3; i++) {
+		const ArenaDraftCard &card = gArenaDraftCards[i];
+		const SDL_Rect rect = ArenaDraftCardRect(i, sw, sh);
+		const Uint32 border = SDL_MapRGB(out.surface->format, TierRed[card.rarity], TierGreen[card.rarity], TierBlue[card.rarity]);
+		SDL_FillRect(out.surface, &rect, border);
+		const SDL_Rect inner { rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6 };
+		const Uint32 face = SDL_MapRGB(out.surface->format, 18, 16, 22);
+		SDL_FillRect(out.surface, &inner, face);
+		DrawString(out, fmt::format("[{}]", i + 1), { { rect.x + 8, rect.y + 6 }, { 30, 16 } }, { .flags = TierFlags[card.rarity] });
+		DrawString(out, ArenaBoostInfos[card.boost].name, { { rect.x + 8, rect.y + 30 }, { rect.w - 16, 40 } },
+		    { .flags = UiFlags::AlignCenter | UiFlags::ColorWhite });
+		DrawString(out, ArenaBoostDesc(card.boost), { { rect.x + 12, rect.y + 84 }, { rect.w - 24, 64 } },
+		    { .flags = UiFlags::AlignCenter | UiFlags::ColorWhitegold });
+		DrawString(out, TierNames[card.rarity], { { rect.x + 8, rect.y + rect.h - 28 }, { rect.w - 16, 18 } },
+		    { .flags = UiFlags::AlignCenter | TierFlags[card.rarity] });
+	}
+	DrawString(out, _("Click a card or press 1-3"), { { 0, sh / 2 + ArenaDraftCardHeight / 2 + 24 }, { sw, 20 } },
+	    { .flags = UiFlags::AlignCenter | UiFlags::ColorWhite });
 }
 
 /** Arena: put the keeper at his counter beside the red portal - a goblin with the
@@ -362,6 +691,10 @@ void ArenaTick()
 {
 	if (!gbArenaMode || MyPlayer == nullptr)
 		return;
+	// Arena: death ends the run. The reload that follows restores the depth at 1 (see
+	// ArenaLoadProgressFrom) while the boons stay in the hero's saved stats for ever.
+	if (MyPlayer->_pmode == PM_DEATH)
+		gArenaDeathRestart = true;
 	// The hall is deliberately NOT lit wholesale any more: it is a dark field lit by
 	// its candles and torches (and the hero's own light), like a dungeon floor.
 	{
@@ -409,6 +742,12 @@ void ArenaTick()
 	}
 	if (leveltype == DTYPE_TOWN)
 		return;
+	// Arena: entering a hall whose depth has not drafted yet (a fresh run, or the step
+	// through the red portal) - the world freezes on the three cards until one is taken.
+	if (gArenaRunHall >= 1 && gArenaRunHall != gArenaDraftedDepth && MyPlayer->_pmode == PM_STAND) {
+		gArenaDraftedDepth = gArenaRunHall;
+		ArenaOpenDraft();
+	}
 	// Arena: the keeper's trade line was spoken - open his counter now that the text
 	// window is closed, while the hero still stands at it.
 	if (gArenaShopPending && !qtextflag) {
@@ -514,9 +853,79 @@ int ArenaRunHall()
 
 void ArenaLoadProgressFrom(int depth)
 {
+	if (gArenaDeathRestart) {
+		// Death ended the run: the depth restarts at the first hall (the boons stay -
+		// they are kept in the saved base stats and their own archive member).
+		gArenaDeathRestart = false;
+		depth = 1;
+		gArenaDraftedDepth = 0;
+	} else {
+		// A plain load resumes mid-run: no draft for the hall already entered.
+		gArenaDraftedDepth = depth;
+	}
 	gArenaRunHall = depth;
 	if (gbArenaMode)
 		bot::StartRuntimeBot();
+}
+
+int ArenaBoostCountOf(int boost)
+{
+	return (boost >= 0 && boost < ArenaBoostCount) ? gArenaBoostCounts[boost] : 0;
+}
+
+void ArenaResetBoosts()
+{
+	for (int &count : gArenaBoostCounts)
+		count = 0;
+}
+
+void ArenaLoadBoosts(const std::byte *data, int count)
+{
+	// Counts only: the hero's saved base stats already carry the boosts themselves.
+	const auto *bytes = reinterpret_cast<const unsigned char *>(data);
+	const int n = std::min(count, static_cast<int>(ArenaBoostCount));
+	for (int i = 0; i < n; i++) {
+		const unsigned char *p = bytes + i * 4;
+		gArenaBoostCounts[i] = static_cast<int>((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]);
+	}
+}
+
+std::string ArenaBoonsSummary()
+{
+	const int str = gArenaBoostCounts[ArenaBoostStr] * 2 + gArenaBoostCounts[ArenaBoostAll] * 2 + gArenaBoostCounts[ArenaBoostAllBig] * 4;
+	const int dex = gArenaBoostCounts[ArenaBoostDex] * 2 + gArenaBoostCounts[ArenaBoostAll] * 2 + gArenaBoostCounts[ArenaBoostAllBig] * 4;
+	const int mag = gArenaBoostCounts[ArenaBoostMag] * 2 + gArenaBoostCounts[ArenaBoostAll] * 2 + gArenaBoostCounts[ArenaBoostAllBig] * 4;
+	const int vit = gArenaBoostCounts[ArenaBoostVit] * 2 + gArenaBoostCounts[ArenaBoostAll] * 2 + gArenaBoostCounts[ArenaBoostAllBig] * 4;
+	const int hp = gArenaBoostCounts[ArenaBoostHp] * 15 + gArenaBoostCounts[ArenaBoostHpBig] * 40 + gArenaBoostCounts[ArenaBoostHpHuge] * 80;
+	const int mp = gArenaBoostCounts[ArenaBoostMp] * 15 + gArenaBoostCounts[ArenaBoostMpBig] * 40;
+	const int spl = gArenaBoostCounts[ArenaBoostSpell];
+	const int wpn = gArenaBoostCounts[ArenaBoostWeapon];
+	if (str == 0 && dex == 0 && mag == 0 && vit == 0 && hp == 0 && mp == 0 && spl == 0 && wpn == 0)
+		return "";
+	std::string out = "Boons";
+	const auto add = [&out](const char *tag, int value) {
+		if (value != 0)
+			out += fmt::format(" {}+{}", tag, value);
+	};
+	add("STR", str);
+	add("DEX", dex);
+	add("MAG", mag);
+	add("VIT", vit);
+	add("HP", hp);
+	add("MP", mp);
+	add("SPL", spl);
+	add("WPN", wpn);
+	return out;
+}
+
+bool ArenaDraftOpen()
+{
+	return gArenaDraftOpen;
+}
+
+void ArenaDraftDraw(const Surface &out)
+{
+	ArenaDraftDrawImpl(out);
 }
 
 Point ArenaNpcTile()
@@ -2456,6 +2865,12 @@ void UpdateMonsterLights()
 
 void GameLogic()
 {
+	if (gArenaDraftOpen) {
+		// Arena: the boon draft owns the frame - the world stays frozen while the cards
+		// are drawn by the renderer and polled here.
+		ArenaDraftUpdate();
+		return;
+	}
 	if (!ProcessInput()) {
 		return;
 	}
@@ -3556,6 +3971,8 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 				gArenaClearedKey = -1;
 				gArenaReturnLevel = 0;
 				gArenaRunHall = 1;
+				gArenaDraftedDepth = 0;
+				ArenaResetBoosts();
 				bot::StartRuntimeBot();
 			}
 		} else if (gEpisodeDungeonLevel == 0) {

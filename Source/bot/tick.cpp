@@ -544,7 +544,7 @@ void Tick()
 	// Paused: the ESC game menu sets PauseMode in single player, but a menu opened on top of
 	// the game (and the multiplayer pause path) leaves the world frozen with PauseMode 0, so
 	// the menu is checked as well. Nothing ticks while the player is reading the screen.
-	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active())) {
+	if (PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active()) || ArenaDraftOpen()) {
 		noteEarlyExit("paused");
 		return;
 	}

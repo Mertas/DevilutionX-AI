@@ -26,6 +26,7 @@
 #include "engine/point.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
+#include "diablo.h"
 #include "engine/render/text_render.hpp"
 #include "engine/trn.hpp"
 #include "engine/world_tile.hpp"
@@ -1654,6 +1655,8 @@ void scrollrt_draw_game_screen()
 
 	const Surface &out = GlobalBackBuffer();
 	UndrawCursor(out);
+	if (ArenaDraftOpen())
+		ArenaDraftDraw(out);
 	DrawCursor(out);
 	DrawMain(hgt, false, false, false, false, false);
 

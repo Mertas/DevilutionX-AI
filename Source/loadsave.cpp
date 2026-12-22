@@ -2602,6 +2602,14 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 		gbArenaMode = file.NextBool8();
 		ArenaLoadProgressFrom(file.NextBE<int32_t>());
 	}
+	// Arena: the boons member, when the save carries one (a pre-boon save has none).
+	if (auto archive = OpenSaveArchive(gSaveNumber)) {
+		size_t memberLen = 0;
+		if (auto member = ReadArchive(*archive, "arena", &memberLen)) {
+			if (memberLen >= 8 && LoadLE32(member.get()) == LoadLE32("AREB"))
+				ArenaLoadBoosts(member.get() + 8, static_cast<int>((memberLen - 8) / sizeof(int32_t)));
+		}
+	}
 
 	gbIsHellfireSaveGame = gbIsHellfire;
 	return {};
@@ -2848,6 +2856,15 @@ void SaveGameData(SaveWriter &saveWriter)
 	// so neither format breaks. Each hero's slot carries her own depth.
 	file.WriteLE<uint8_t>(gbArenaMode ? 1 : 0);
 	file.WriteBE<int32_t>(ArenaRunHall());
+
+	// Arena: the boons member - counts only. The hero's saved base stats already carry
+	// the boosts themselves, so loading restores the counts for the record (and the
+	// character sheet) without ever re-applying them.
+	SaveHelper arenaFile(saveWriter, "arena", 256);
+	arenaFile.WriteLE<uint32_t>(LoadLE32("AREB"));
+	arenaFile.WriteLE<uint32_t>(1); // version
+	for (int i = 0; i < ArenaBoostCount; i++)
+		arenaFile.WriteBE<int32_t>(ArenaBoostCountOf(i));
 }
 
 bool TempLevelFileExists()

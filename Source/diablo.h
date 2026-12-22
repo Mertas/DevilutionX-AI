@@ -114,6 +114,36 @@ Point ArenaNpcTile();
 // Arena: the keeper's trade line was spoken (monster.cpp) - his counter opens as soon
 // as the text window closes (ArenaTick).
 void ArenaArmNpcShop();
+
+/** Arena: the permanent boons a run collects. Identical cards stack without a cap. The
+ *  counts live in their own member of the save archive; the saved base stats already
+ *  carry the boosts, so loading never re-applies them. */
+enum ArenaBoost : int {
+	ArenaBoostStr,
+	ArenaBoostDex,
+	ArenaBoostMag,
+	ArenaBoostVit,
+	ArenaBoostHp,
+	ArenaBoostMp,
+	ArenaBoostAll,
+	ArenaBoostHpBig,
+	ArenaBoostMpBig,
+	ArenaBoostSpell,
+	ArenaBoostWeapon,
+	ArenaBoostHpHuge,
+	ArenaBoostAllBig,
+	ArenaBoostCount,
+};
+
+int ArenaBoostCountOf(int boost);
+void ArenaResetBoosts();
+void ArenaLoadBoosts(const std::byte *data, int count);
+std::string ArenaBoonsSummary();
+
+// Arena: the boon draft (three cards after every descent). While it is open the world
+// is frozen: GameLogic returns early and only the cards are drawn and polled.
+bool ArenaDraftOpen();
+void ArenaDraftDraw(const Surface &out);
 // Arena: true while the staircase down of this hall is placed and the tile belongs to its
 // landing. Stepping there moves the hero on to the next hall, so a pile of loot lying on it
 // can never be picked up - it must not keep the loot pass alive.
