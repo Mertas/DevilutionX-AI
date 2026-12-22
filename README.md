@@ -24,6 +24,24 @@ This repository is a fork of [rouming/DevilutionX-AI](https://github.com/rouming
 - **Event log**: click the bot status field in the main panel. It has *Start bot* / *Stop bot* and a *Copy* button that copies the diagnostics dump for a bug report.
 - **Bot settings in a running game**: ESC → *Options* → *Bot Settings* retunes the bot on the fly — auto-play on/off, the HP% at which it drinks healing potions, the mana% at which a dry caster drinks, healing-potion stock, target dungeon level, combat chase range, and whether it picks up loot, opens containers and buys upgrades. Changes apply from the next decision, no restart or reload. The full list (plus mana stock, gold reserve, upgrade margin, minimum junk value and stash use) is in the main menu under *Settings* → *Gameplay*, in the `Bot ...` entries, and is persisted in the ini like every other option.
 
+## Watching the bot: the supervisor game
+
+The bot feeds a small game for the human watching it. Everything the hero does pays
+**essence** into the supervisor's purse (the run block counts it): per kill - more as the
+floors descend - plus streak bonuses, clean-floor bonuses, and payoffs for banishing
+uniques and slaying story bosses. The purse is spent on three bargains, buttons above the
+order buttons in the bottom right:
+
+- **magnet** - for the next few kills the hero vacuums loot en route, even mid-chase.
+- **rage** - the hero hunts monsters only, loot and errands waiting, for a while.
+- **wind** - a second wind: the next death raises the hero where he fell instead of
+  loading the save. Click again to stand it down for a refund.
+
+The first time the hero wounds a unique monster, the supervisor automatically bets
+200 essence on the fight: winning pays triple, losing it (or the boss outliving the
+fight) loses the stake. Dying costs 100 essence and breaks the kill streak. The hero
+also comments on the fight - streaks, bets, clean floors - in his own voice.
+
 ## Build and run
 
 Build the project like DevilutionX itself — see [docs/building.md](docs/building.md). For example, on Windows with MSVC:

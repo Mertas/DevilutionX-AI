@@ -4,6 +4,7 @@
  * Definitions of the shared state.
  */
 #include "bot/shops.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 
@@ -43,6 +44,20 @@ int attacksMade = 0;
 int spellsCast = 0;
 
 int descents = 0;
+int essence = BotSupervisorEssenceStart;
+int killStreak;
+int secondWinds;
+int rageUntilTick;
+int magnetKillsLeft;
+int magnetUntilTick;
+bool secondWindArmed;
+bool fightTracked;
+int fightMonsterId;
+int fightStake;
+int fightStartTick;
+int fightLevel;
+int cleanFloorPaidDescents = -1;
+int cleanFloorPaidLevel = -1;
 int kills = 0;
 int noRoutes = 0;
 

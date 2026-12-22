@@ -221,6 +221,36 @@ extern int spellsCast;
 extern int descents;
 
 /** @brief Monsters the hero has killed since the bot started; the run's headline number. */
+/** @brief Supervisor economy: the watching player's essence purse (see bot/supervisor.h). */
+extern int essence;
+
+/** @brief Kills since the last hero death; every 25th pays a streak bonus. */
+extern int killStreak;
+
+/** @brief Second winds bought this hero, spent or standing. */
+extern int secondWinds;
+
+/** @brief Rage bargain: while ticks < rageUntilTick the hero hunts monsters only. */
+extern int rageUntilTick;
+
+/** @brief Magnet bargain: kills left whose loot is vacuumed en route, and the expiry tick. */
+extern int magnetKillsLeft;
+extern int magnetUntilTick;
+
+/** @brief A bought second wind waiting for the next death. */
+extern bool secondWindArmed;
+
+/** @brief The boss fight the supervisor has bet on, if any, and the stake riding on it. */
+extern bool fightTracked;
+extern int fightMonsterId;
+extern int fightStake;
+extern int fightStartTick;
+extern int fightLevel;
+
+/** @brief The descend count and level last paid the clean-floor bonus (paid once each). */
+extern int cleanFloorPaidDescents;
+extern int cleanFloorPaidLevel;
+
 extern int kills;
 
 /** @brief Times the router gave up on a goal; a stuck counter for the floor hud. */

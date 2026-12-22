@@ -21,6 +21,7 @@
 #include <fmt/format.h>
 
 #include "bot/state.h"
+#include "bot/supervisor.h"
 #include "bot/trace.h"
 #include "control.h"
 #include "crawl.hpp"
@@ -3877,6 +3878,7 @@ void ApplyMonsterDamage(DamageType damageType, Monster &monster, int damage)
 	AddFloatingNumber(damageType, monster, damage);
 
 	monster.hitPoints -= damage;
+	bot::OnSupervisorDamage(monster, damage);
 
 	if (monster.hitPoints >> 6 <= 0) {
 		delta_kill_monster(monster, monster.position.tile, *MyPlayer);
@@ -4017,6 +4019,7 @@ void KillMyGolem()
 void M_StartKill(Monster &monster, const Player &player)
 {
 	bot::kills++; // the floor hud counts the run's kills; nothing else in the engine needs it
+	bot::OnSupervisorKill(monster);
 	if (monster.isUnique() && !monster.isPlayerMinion()) {
 		const std::string_view name = monster.name();
 		bot::NoteMoment(fmt::format("Banished {}", name), UiFlags::ColorWhitegold);
