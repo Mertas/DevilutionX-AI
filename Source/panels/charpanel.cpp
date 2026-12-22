@@ -10,6 +10,8 @@
 #include <function_ref.hpp>
 
 #include "control.h"
+#include "diablo.h"
+#include "multi.h"
 #include "engine/load_clx.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/text_render.hpp"
@@ -323,6 +325,14 @@ void DrawChr(const Surface &out)
 		}
 	}
 	DrawStatButtons(out);
+	// Arena: the boons the run has collected, one compact line under the attributes.
+	// (The base column already shows their effect; this names them.)
+	if (gbArenaMode && !IsInspectingPlayer()) {
+		const std::string boons = ArenaBoonsSummary();
+		if (!boons.empty()) {
+			DrawString(out, boons, { pos + Displacement { 9, 338 }, { 300, 14 } }, { .flags = UiFlags::ColorWhitegold });
+		}
+	}
 }
 
 } // namespace devilution
