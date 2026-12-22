@@ -228,6 +228,8 @@ bool SweepSectorDone(const Player &player, Point sector)
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
 			continue;
+		if (monster.isPlayerMinion())
+			continue;
 		if (IsMonsterIgnored(i) || IsMonsterUnhittable(i))
 			continue;               // written off already: it does not hold the patch
 		if (SectorOf(monster.position.tile) != sector || IsBlocked(monster.position.tile))

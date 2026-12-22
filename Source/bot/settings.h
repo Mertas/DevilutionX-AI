@@ -44,10 +44,15 @@ inline int SnapBotInt(int value, std::span<const int> entries)
 {
 	if (entries.empty())
 		return value;
+	// Differences in 64-bit: |INT_MIN - positive| overflows a plain int (and abs(INT_MIN) is UB).
+	const auto distance = [](int a, int b) {
+		const long long diff = static_cast<long long>(a) - b;
+		return diff < 0 ? -diff : diff;
+	};
 	int best = entries.front();
-	int bestDiff = std::abs(value - best);
+	long long bestDiff = distance(value, best);
 	for (const int entry : entries.subspan(1)) {
-		const int diff = std::abs(value - entry);
+		const long long diff = distance(value, entry);
 		if (diff < bestDiff) {
 			best = entry;
 			bestDiff = diff;
@@ -73,6 +78,24 @@ inline bool SanitizeArmStat(double value, int pulls, double &cleanValue, int &cl
 }
 
 /**
+ * @brief Parse an integer environment value without atoi()'s undefined overflow.
+ *
+ * Unset, empty and digit-less values yield @p fallback. A numeric prefix is
+ * accepted ("12x" -> 12, matching strtol), and magnitudes beyond int range
+ * clamp to INT_MIN/INT_MAX so callers can range-check the result safely.
+ */
+inline int ParseBotEnvInt(const char *value, int fallback)
+{
+	if (value == nullptr || value[0] == '\0')
+		return fallback;
+	char *end = nullptr;
+	const long parsed = std::strtol(value, &end, 10);
+	if (end == value)
+		return fallback;
+	return static_cast<int>(std::clamp(parsed, static_cast<long>(std::numeric_limits<int>::min()), static_cast<long>(std::numeric_limits<int>::max())));
+}
+
+/**
  * @brief Parse a "fire at tick N" dev-hook environment value (DEVX_BOT_TEST*).
  *
  * Unset, empty, malformed or non-positive values never fire (-1). The hooks
@@ -82,12 +105,8 @@ inline bool SanitizeArmStat(double value, int pulls, double &cleanValue, int &cl
  */
 inline int ParseBotTickEnv(const char *value)
 {
-	if (value == nullptr || value[0] == '\0')
-		return -1;
-	const long tick = std::strtol(value, nullptr, 10);
-	if (tick <= 0)
-		return -1;
-	return static_cast<int>(std::min(tick, static_cast<long>(std::numeric_limits<int>::max())));
+	const int tick = ParseBotEnvInt(value, -1);
+	return tick > 0 ? tick : -1;
 }
 
 // -- Live getters (definitions in settings.cpp, reading GetOptions()). --

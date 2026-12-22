@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "bot/combat.h"
 #include "bot/loot.h"
 #include "bot/state.h"
 #include "bot/trace.h"
@@ -40,7 +41,7 @@ bool DrinkHealPotion(Player &player)
 		auto drink = [&player](int slot) {
 			Item &item = player.SpdList[slot];
 			const int before = player._pHitPoints;
-			const bool strong = item._iMiscId == IMISC_FULLHEAL || item._iMiscId == IMISC_REJUV;
+			const bool strong = item._iMiscId == IMISC_FULLHEAL || item._iMiscId == IMISC_REJUV || item._iMiscId == IMISC_FULLREJUV;
 			UseItem(player, item._iMiscId, item._iSpell, slot + INVITEM_BELT_FIRST);
 			player.RemoveSpdBarItem(slot);
 			TraceFmt("bot: drank a %s potion, hp %d -> %d of %d", strong ? "strong" : "healing", before, player._pHitPoints, player._pMaxHP);
@@ -51,7 +52,7 @@ bool DrinkHealPotion(Player &player)
 			if (item.isEmpty())
 				continue;
 			const bool ordinary = item._iMiscId == IMISC_HEAL;
-			const bool strong = item._iMiscId == IMISC_FULLHEAL || item._iMiscId == IMISC_REJUV;
+			const bool strong = item._iMiscId == IMISC_FULLHEAL || item._iMiscId == IMISC_REJUV || item._iMiscId == IMISC_FULLREJUV;
 			if (!ordinary && !strong)
 				continue;
 			if (!player.CanUseItem(item))
@@ -205,7 +206,7 @@ int CountBeltPotions(const Player &player)
 			continue;
 		// A belt of rejuvenation potions is a stocked belt. Counting only IMISC_HEAL made
 		// the bot believe it had nothing to drink and walk home for a restock it did not need.
-		if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL || item._iMiscId == IMISC_REJUV)
+		if (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL || item._iMiscId == IMISC_REJUV || item._iMiscId == IMISC_FULLREJUV)
 			count++;
 	}
 	return count;
@@ -424,7 +425,10 @@ void StockBelt(Player &player)
 			continue;
 		const bool manaFlask = UsesManaPotions(player) && (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA);
 		const bool healFlask = UsesHealthPotions(player) && (item._iMiscId == IMISC_HEAL || item._iMiscId == IMISC_FULLHEAL);
-		if (!healFlask && item._iMiscId != IMISC_REJUV && !manaFlask)
+		// Rejuvenation flasks go up regardless: they restore life and mana together, so even a
+		// shielded mage (no healing flasks stocked) wants one on the belt for a dry pool.
+		const bool rejuvFlask = item._iMiscId == IMISC_REJUV || item._iMiscId == IMISC_FULLREJUV;
+		if (!healFlask && !rejuvFlask && !manaFlask)
 			continue;
 		if (!AutoPlaceItemInBelt(player, item, true))
 			continue;
@@ -435,22 +439,20 @@ void StockBelt(Player &player)
 }
 
 /**
- * @brief True when the hero drinks mana flasks: only the Sorcerer fights from the book.
+ * @brief True when the hero drinks mana flasks: whoever actually casts in combat.
  *
- * The episode draw hands every hero a few attack spells, so "the book knows a shot" is
- * true for the archer too - that is how her belt filled with blue flasks no branch ever
- * drinks. The bow and the blade spend no mana: she buys none and sells every flask she
- * still carries at Adria. A Sorcerer pays for Mana Shield out of the same pool, so a
- * shield alone is reason enough to carry them.
+ * Combat casts class-blind (MageReady in combat.cpp): any hero with an attack spell and
+ * no bow in hand spends mana and drinks below BotManaPercent, so town must not sell the
+ * flasks he fights with. The bow still vetoes - an archer looses arrows and never casts,
+ * so her flasks are gold. A Sorcerer pays for Mana Shield out of the same pool, so a
+ * shield alone is reason enough to carry them even with a bow in hand.
  */
 bool UsesManaPotions(const Player &player)
 {
-	if (player._pClass != HeroClass::Sorcerer)
-		return false;
-	if (KnowsAttackSpell(player))
+	if (!HasBow(player) && KnowsAttackSpell(player))
 		return true;
 	// A mage between shots still pays for the shield out of the same pool.
-	return player.GetSpellLevel(SpellID::ManaShield) > 0;
+	return player._pClass == HeroClass::Sorcerer && player.GetSpellLevel(SpellID::ManaShield) > 0;
 }
 
 /**
@@ -474,12 +476,14 @@ int CountManaPotions(const Player &player)
 	int count = 0;
 	for (int slot = 0; slot < player._pNumInv; slot++) {
 		const Item &item = player.InvList[slot];
-		if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
+		if (!item.isEmpty() && (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA))
 			count++;
 	}
 	for (int slot = 0; slot < MaxBeltItems; slot++) {
 		const Item &item = player.SpdList[slot];
-		if (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA)
+		// A drunk flask leaves a husk behind (clear() keeps the misc id): counting it would
+		// report a stocked belt forever and keep a dry mage in the fight with nothing to drink.
+		if (!item.isEmpty() && (item._iMiscId == IMISC_MANA || item._iMiscId == IMISC_FULLMANA))
 			count++;
 	}
 	return count;

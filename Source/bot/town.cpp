@@ -609,6 +609,7 @@ void ResetTownTasks()
 {
 	townSoldOut = false;
 	townPotionsDone = false;
+	townManaDone = false;
 	townUpgradeDone = false;
 	townHealDone = false;
 	townIdentifyDone = false;

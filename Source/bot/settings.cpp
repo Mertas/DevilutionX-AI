@@ -24,7 +24,7 @@ void SeedTargetLevelFromEnvOnce()
 	const char *goal = std::getenv("DEVX_BOT_GOAL");
 	if (goal == nullptr)
 		return;
-	const int value = std::atoi(goal);
+	const int value = ParseBotEnvInt(goal, -1);
 	if (value >= 1 && value <= 16)
 		GetOptions().Gameplay.botTargetLevel.SetValue(value);
 }

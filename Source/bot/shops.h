@@ -78,20 +78,6 @@ extern int shopRetryTick;
 extern int healFailedTick;
 extern int restockFailedTick;
 
-extern ShopVisit shop;
-extern bool townSoldOut;
-extern bool townPotionsDone;
-extern bool townManaDone;
-extern bool townUpgradeDone;
-extern bool townHealDone;
-extern bool townIdentifyDone;
-extern bool townSellMiscDone;
-extern bool townRepairDone;
-extern bool townStashDone;
-extern int shopRetryTick;
-extern int healFailedTick;
-extern int restockFailedTick;
-
 /** @brief Close the counter, record what the visit accomplished, forget the visit. */
 void FinishShopVisit();
 

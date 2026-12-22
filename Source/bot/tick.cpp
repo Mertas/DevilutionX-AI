@@ -59,8 +59,6 @@ static int lastDoorOrderTick = -100000;
 
 void ResetRunState();
 
-/** @brief Deaths since the current game started (a fresh game resets it). */
-static int deathsThisRun = 0;
 /** @brief Tick of the last "build a new game" request, -1 when none is pending. */
 static int restartRequestedTick = -1;
 /** @brief A death has loaded the checkpoint and the new game is still to be asked for. */
@@ -195,7 +193,7 @@ static int ReachableLiveMonsters()
 		if (!activeMonsterFlag[i] || !MonsterOnThisFloor(i))
 			continue;
 		const Monster &monster = Monsters[i];
-		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
+		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || monster.isPlayerMinion())
 			continue;               // the hero's own golem is not a job
 		// A unique the bot refuses to fight is not a job either: it counted here, so the hero
 		// sat on the cleared floor for the whole Clear limit waiting for a Butcher he had been
@@ -232,7 +230,7 @@ static bool StragglersOutOfSight()
 		if (!activeMonsterFlag[i] || !MonsterOnThisFloor(i))
 			continue;
 		const Monster &monster = Monsters[i];
-		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || (monster.flags & MFLAG_GOLEM) != 0)
+		if (IsMonsterDead(monster) || CanTalkToMonst(monster) || monster.isPlayerMinion())
 			continue;
 		if (MyPlayer->getCharacterLevel() < 10 && IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*MyPlayer))
 			continue;
@@ -1625,12 +1623,23 @@ void ResetRunState()
 	townReason = "";
 	ResetChamberVisited();
 	grindFloor = 0;
+	grindHeroLevel = 0;
 	wentToTown = false;
 	ResetTownTasks();
 	InvalidateRoomGraph();     // a new game reuses level numbers with a different plan
-	// A new game is a fresh start for the death counter as well: without this the fourth death of a
-	// session silently fell back to "get up in place" and no new game was ever built again.
-	deathsThisRun = 0;
+	// Everything remembered about the old world's monsters and orders is void: indices are
+	// reused by the new world's roster, so a stale target or ignore would be read as a
+	// different monster. The tick counter itself keeps running - every timer is absolute in it.
+	monsterIgnoreUntil.fill(0);
+	monsterUnhittableUntil.fill(0);
+	deathStreak = 0;
+	attackedMonster = -1;
+	chaseTarget = -1;
+	chaseProgressMonster = -1;
+	loopMonster = -1;
+	swingTarget = -1;
+	shootTarget = -1;
+	ResetCombatMemory();
 	// The new world exists now, so any "build a new game" request is fulfilled. Without this the
 	// guard at the top of Tick() kept returning every single tick of the new game (it repeats the
 	// request every 90 ticks when the world has not changed yet, and the world has changed already):
@@ -1661,7 +1670,6 @@ void OnFirstTick(Player *player)
 		std::snprintf(line, sizeof(line), "bot: first tick, class=%d stats str=%d mag=%d dex=%d vit=%d points=%d strategy=%d epochs=%d",
 		    static_cast<int>(player->_pClass), player->_pStrength, player->_pMagic, player->_pDexterity, player->_pVitality,
 		    player->_pStatPts, currentArm, epochsScored);
-		deathsThisRun = 0;
 		// A newly built game (the restart after a death) starts with a clean slate: the previous
 		// run's floor, town trip and pending order mean nothing here. Without this the hero stood
 		// on the town spawn with wantTown=1 from the frame she died on and no order was issued.
@@ -1728,8 +1736,7 @@ bool HandleDeath(Player *player)
 			// Death: leave the game and let StartGame()'s own loop build the next one. It re-enters
 			// the hero dialog, which answers itself for us (RequestAutoNewGame): the saved hero, a
 			// new world, Normal difficulty - exactly the manual ESC -> New Game -> hero -> Normal
-			// sequence, only without the clicks. Three deaths in a row fall back to getting up in
-			// place, so a lethal spot cannot turn into an endless restart.
+			// sequence, only without the clicks.
 			// Death, the way the player does it by hand: "Load Game" first (the checkpoint comes back
 			// with the gear on), then "New Game" -> our hero -> Normal, and the bot carries on. The
 			// two steps are split over two ticks so the engine finishes the load before the new game
@@ -1747,53 +1754,6 @@ bool HandleDeath(Player *player)
 			gbRunGameResult = true;
 			gamemenu_new_game();
 			restartRequestedTick = ticks;
-			return true;
-			deathsThisRun = 0;
-			Trace("bot: died three times on the same spot, getting back up in place");
-			SetPlayerHitPoints(*player, player->_pMaxHP);
-			SetPlayerHitPoints(*player, player->_pMaxHP);
-			player->_pMana = player->_pMaxMana;
-			player->_pManaBase = player->_pMaxManaBase;
-			player->_pmode = PM_STAND;
-			player->_pInvincible = false;
-			// The block flag is the engine's: CalcPlrInv() sets it from the shield actually worn.
-			// Forcing it on made the renderer load the block animation of a hero who has no
-			// shield - "Failed to open file plrgfx\warrior\wln\wlnbl.cl2" and a fatal dialog.
-			CalcPlrInv(*player, false);
-			MyPlayerIsDead = false;
-			NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
-			player->Stop();
-			player->destAction = ACTION_NONE;
-			swingTarget = -1;
-			attackedMonster = -1;
-			chaseTarget = -1;
-			chaseProgressMonster = -1;
-			loopMonster = -1;
-			monsterIgnoreUntil.fill(0);
-			monsterUnhittableUntil.fill(0);
-			pickupTarget = -1;
-			pickupIgnored = -1;
-			containerIgnored = { -1, -1 };
-			airWatchBase = swingsIntoAir;
-			airWatchTick = ticks;
-			// The engine scatters the worn gear around the corpse before this tick (StartPlayerKill
-			// runs on the killing blow). Pick it straight back up and put it on, or the hero walks on
-			// naked and the next checkpoint saves an empty body - which is exactly what made a
-			// "new game with this character" start with nothing.
-			for (int i = 0; i < ActiveItemCount; i++) {
-				const int ii = ActiveItems[i];
-				Item &item = Items[ii];
-				if (item.isEmpty() || !WantsLootItem(*player, item))
-					continue;
-				if (item.position.WalkingDistance(player->position.tile) > 2)
-					continue;
-				if (!CanFitItemInInventory(*player, item))
-					continue;
-				AutoGetItem(*player, &item, ii);
-			}
-			WearBestGear(*player);
-			// No checkpoint here: a save written on the death frame is the one state that must not
-			// overwrite a good save. The periodic checkpoint takes the next safe one.
 			return true;
 		}
 		// Endless mode: instead of a single-player game over, put the hero back on their

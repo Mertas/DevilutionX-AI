@@ -37,6 +37,9 @@ TEST(BotSettingsTest, SnapBotIntPicksNearestStop)
 	// Ties keep the smaller stop, so a slider parked midway does not flicker.
 	EXPECT_EQ(SnapBotInt(35, entries), 30);
 	EXPECT_EQ(SnapBotInt(42, std::span<const int> {}), 42);
+	// Extreme values must not overflow the difference (abs(INT_MIN) is UB in int).
+	EXPECT_EQ(SnapBotInt(std::numeric_limits<int>::min(), entries), 20);
+	EXPECT_EQ(SnapBotInt(std::numeric_limits<int>::max(), entries), 80);
 }
 
 TEST(BotSettingsTest, SanitizeArmStatRejectsPoisonedMemoryLines)
@@ -74,6 +77,19 @@ TEST(BotSettingsTest, ParseBotTickEnvRejectsMalformedValues)
 	// strtol prefix behaviour is kept for trailing junk, but the result must be positive.
 	EXPECT_EQ(ParseBotTickEnv("12x"), 12);
 	EXPECT_EQ(ParseBotTickEnv("999999999999999999999"), std::numeric_limits<int>::max());
+}
+
+TEST(BotSettingsTest, ParseBotEnvIntClampsAndFallsBack)
+{
+	EXPECT_EQ(ParseBotEnvInt("7", -1), 7);
+	EXPECT_EQ(ParseBotEnvInt("0", -1), 0); // zero is a real value here (hero slot 0)
+	EXPECT_EQ(ParseBotEnvInt("-3", -1), -3);
+	EXPECT_EQ(ParseBotEnvInt("12x", -1), 12);
+	EXPECT_EQ(ParseBotEnvInt(nullptr, 1), 1);
+	EXPECT_EQ(ParseBotEnvInt("", 1), 1);
+	EXPECT_EQ(ParseBotEnvInt("abc", 1), 1);
+	EXPECT_EQ(ParseBotEnvInt("999999999999999999999", -1), std::numeric_limits<int>::max());
+	EXPECT_EQ(ParseBotEnvInt("-999999999999999999999", -1), std::numeric_limits<int>::min());
 }
 
 } // namespace

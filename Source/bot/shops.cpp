@@ -134,9 +134,11 @@ void FinishShopVisit()
 			townManaDone = true;
 		if (shop.bought == 0) {
 			townPotionsDone = true;
-			// An empty shelf must not turn the mana errand into a walk back and forth: the
-			// next town visit is what asks Adria again.
-			townManaDone = true;
+			// An empty shelf at Adria (potionGoal 0) must not turn the mana errand into a walk
+			// back and forth: the next town visit asks again. Pepin's empty shelf is a healing
+			// errand and says nothing about the blue stock, so it must not cancel that errand.
+			if (shop.potionGoal == 0)
+				townManaDone = true;
 		}
 	}
 	if (shop.task == ShopTask::Upgrade) {

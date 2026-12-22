@@ -202,7 +202,7 @@ bool PickUpNearby(Player &player, int reach)
 		// room is not worth crossing a fight for, and chasing it produced the loot ping-pong.
 		int distance = std::abs(item.position.x - self.x) + std::abs(item.position.y - self.y);
 		if (selfRoom >= 0 && RoomAt(item.position) != selfRoom)
-			distance += SameRoomPenalty;
+			distance += OtherRoomPenalty;
 		if (distance < bestDistance) {
 			bestDistance = distance;
 			best = ii;

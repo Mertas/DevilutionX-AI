@@ -37,11 +37,18 @@ int SellPrice(const Item &item)
 
 bool SmithWouldBuy(const Item &item)
 {
-	// Mirrors SmithSellOk() in stores.cpp: misc items and gold are not bought, staves are
-	// bought only by Hellfire, and the Horadric staff never.
+	// Mirrors SmithSellOk() in stores.cpp exactly: empty slots are never offered, oils are
+	// the one misc class the smith takes (Adria refuses them), quest pieces never sell,
+	// staves are bought only by Hellfire, and the Horadric staff never.
+	if (item.isEmpty())
+		return false;
+	if (item._iMiscId > IMISC_OILFIRST && item._iMiscId < IMISC_OILLAST)
+		return true;
 	if (item._itype == ItemType::Misc || item._itype == ItemType::Gold)
 		return false;
 	if (item._itype == ItemType::Staff && (!gbIsHellfire || IsValidSpell(item._iSpell)))
+		return false;
+	if (item._iClass == ICLASS_QUEST)
 		return false;
 	if (item.IDidx == IDI_LAZSTAFF)
 		return false;
