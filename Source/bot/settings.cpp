@@ -9,6 +9,8 @@
 #include <cstdlib>
 
 #include "bot/state.h"
+#include "game_mode.hpp"
+
 #include "options.h"
 
 namespace devilution::bot {
@@ -25,7 +27,7 @@ void SeedTargetLevelFromEnvOnce()
 	if (goal == nullptr)
 		return;
 	const int value = ParseBotEnvInt(goal, -1);
-	if (value >= 1 && value <= 16)
+	if (value >= 1 && value <= 24)
 		GetOptions().Gameplay.botTargetLevel.SetValue(value);
 }
 
@@ -51,10 +53,17 @@ int BotManaStock()
 	return ClampBotRange(*GetOptions().Gameplay.botManaStock, 0, 200, 10);
 }
 
+int BotMaxLevel()
+{
+	// Hellfire's Nest (17-20) and Crypt (21-24) hold quests the bot runs like any other floor;
+	// plain Diablo ends at 16, and a deeper target there would generate floors that do not exist.
+	return BotMaxLevelFor(gbIsHellfire);
+}
+
 int BotTargetLevel()
 {
 	SeedTargetLevelFromEnvOnce();
-	return ClampBotRange(*GetOptions().Gameplay.botTargetLevel, 1, 16, 16);
+	return ClampBotRange(*GetOptions().Gameplay.botTargetLevel, 1, BotMaxLevel(), 16);
 }
 
 int BotAttackRadius()

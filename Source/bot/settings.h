@@ -126,6 +126,12 @@ int BotManaStock();
  * documented environment launch keeps working; after that the option (ESC
  * slider or Settings menu) is the value that counts.
  */
+/** @brief Deepest floor that exists in this game: 24 in Hellfire, 16 in Diablo. */
+inline int BotMaxLevelFor(bool hellfire)
+{
+	return hellfire ? 24 : 16;
+}
+int BotMaxLevel();
 int BotTargetLevel();
 /** @brief Tiles away a monster still counts as a sweep target (default 40). */
 int BotAttackRadius();

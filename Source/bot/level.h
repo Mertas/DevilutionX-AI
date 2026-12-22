@@ -69,4 +69,10 @@ void MarkChamberVisited();
 /** @brief Walk into (and back out of) the Chamber of Bone when its quest is open. */
 bool ChamberOfBoneErrand(Player &player, Point self);
 
+/** @brief Step onto a standing-tile set-level entrance (Skeleton King's lair, poisoned cave, pentagram). */
+bool StandingTileErrand(Player &player, Point self);
+
+/** @brief The Vile Betrayer set-piece script: books, audience, then the fight owns Lazarus. */
+bool LazarusErrand(Player &player);
+
 } // namespace devilution::bot

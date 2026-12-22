@@ -9,6 +9,8 @@
 #include <array>
 #include <cstdint>
 
+#include "bot/state.h"
+
 #include "player.h"
 
 namespace devilution::bot {
@@ -20,7 +22,7 @@ struct ArmStat {
 };
 
 /** @brief Weights per dungeon level and strategy: the bot's memory between runs. */
-extern std::array<std::array<ArmStat, 3>, 17> armStats;
+extern std::array<std::array<ArmStat, 3>, MaxDungeonLevel + 1> armStats;
 extern bool memoryLoaded;
 extern int currentArm;
 extern int epochsScored;

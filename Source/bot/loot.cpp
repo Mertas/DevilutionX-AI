@@ -436,13 +436,44 @@ static quest_id QuestForQuestItem(_item_indexes id)
 		return Q_LTBANNER;
 	case IDI_ROCK:
 		return Q_ROCK;
+	case IDI_ANVIL:
+		return Q_ANVIL;
 	case IDI_MUSHROOM:
 	case IDI_FUNGALTM:
 	case IDI_BRAIN:
+	case IDI_SPECELIX:
 		return Q_MUSHROOM;
+	case IDI_GLDNELIX:
+		return Q_VEIL;
+	case IDI_LAZSTAFF:
+		return Q_BETRAYER;
+	case IDI_BLDSTONE:
+		return Q_BLOOD;
+	case IDI_MAPOFDOOM:
+		return Q_GRAVE;
+	case IDI_RUNEBOMB:
+		return Q_FARMER;
+	case IDI_THEODORE:
+		return Q_GIRL;
+	case IDI_GREYSUIT:
+	case IDI_BROWNSUIT:
+		return Q_JERSEY;
 	default:
 		return Q_INVALID;
 	}
+}
+
+/** @brief True when the quest behind a quest piece is finished, so the piece is litter. */
+static bool QuestPieceFinished(_item_indexes id, quest_id quest)
+{
+	const auto active = Quests[quest]._qactive;
+	if (active == QUEST_DONE || active == QUEST_NOTAVAIL || active == QUEST_HIVE_DONE)
+		return true;
+	// The rune bomb serves both farmer variants: it is only litter once the hive is open in
+	// the variant this game rolled (the farmer's DONE above, or Lester's finished Jersey).
+	if (id == IDI_RUNEBOMB)
+		return Quests[Q_JERSEY]._qactive == QUEST_DONE;
+	return false;
 }
 
 /**
@@ -476,23 +507,23 @@ bool WantsLootItem(const Player &player, const Item &item)
 {
 	if (item.isEmpty())
 		return false;
+	// Every named quest piece (the anvil, the elixirs, the staff, the suits...) is wanted while
+	// its quest is live, whatever class the data gives it, and litter once the quest is over:
+	// the town errand drops such leftovers, and this gate keeps the town pickup from lifting
+	// them again on the next tick (the dropped-and-picked-up rock loop). The elixirs and the
+	// staff are Misc-class pieces with no price tag, so without this line they depended on the
+	// pack having room to spare.
+	const quest_id quest = QuestForQuestItem(item.IDidx);
+	if (quest != Q_INVALID)
+		return !QuestPieceFinished(item.IDidx, quest);
 	// "Bot: pick up loot" off: piles stay on the floor. Quest items are the one exception
 	// (the quest check below) -- a run that cannot deliver its quest piece helps nobody.
 	if (!BotPickupLoot() && item._iClass != ICLASS_QUEST)
 		return false;
 	if (item.isGold())
 		return true;
-	if (item._iClass == ICLASS_QUEST) {
-		// A piece of a quest that is over - or that was never offered in this game - has no buyer
-		// left. The town errand drops such leftovers; without this gate the town pickup lifted
-		// the magic rock off the floor again on the next tick, and the bot dropped and picked up
-		// the same rock for ever instead of walking away.
-		const quest_id quest = QuestForQuestItem(item.IDidx);
-		if (quest != Q_INVALID
-		    && (Quests[quest]._qactive == QUEST_DONE || Quests[quest]._qactive == QUEST_NOTAVAIL))
-			return false;
+	if (item._iClass == ICLASS_QUEST)
 		return true;
-	}
 	// A floor is left empty, not half-empty. While the pack has room to spare every piece
 	// with a price tag comes along; the "is this worth a cell" debate below only starts when
 	// the pack fills up, and that is what the walk home is for. The reported symptom was a
@@ -571,6 +602,9 @@ bool CanTakeLootItem(const Player &player, const Item &item)
 		return true;
 	if (item._iClass == ICLASS_QUEST)
 		return true;
+	const quest_id quest = QuestForQuestItem(item.IDidx);
+	if (quest != Q_INVALID && !QuestPieceFinished(item.IDidx, quest))
+		return true;   // a Misc-class quest piece (elixir, staff): the pickup makes room for it
 	return CanFitItemInInventory(player, item);
 }
 

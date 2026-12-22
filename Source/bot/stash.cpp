@@ -148,6 +148,8 @@ bool HasStashableItem(const Player &player)
 		const Item &item = player.InvList[i];
 		if (item.isEmpty())
 			continue;
+		if (item._iClass == ICLASS_QUEST)
+			continue;   // a quest piece is carried to its buyer, never banked
 		if (item._iMagical == ITEM_QUALITY_UNIQUE)
 			return true;
 		if (item._iMiscId == IMISC_BOOK && !player.CanUseItem(item))
@@ -194,6 +196,8 @@ void DepositToStash(Player &player)
 		const Item &item = player.InvList[i];
 		if (item.isEmpty())
 			continue;
+		if (item._iClass == ICLASS_QUEST)
+			continue;   // quest pieces stay with the hero (see HasStashableItem)
 		const bool unique = item._iMagical == ITEM_QUALITY_UNIQUE;
 		const bool unreadableBook = item._iMiscId == IMISC_BOOK && !player.CanUseItem(item);
 		const bool beatsWornUnique = BeatsWornUnique(player, item);

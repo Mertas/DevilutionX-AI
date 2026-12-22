@@ -1374,9 +1374,8 @@ void Tick()
 		// There is no way down inside a side area: a stale descend order from the floor that was
 		// entered from (or from the rush logic) must not make the bot run into the walls.
 		wantDescend = false;
-		// Standing inside a set level IS the visit: this is the only place that can tell it apart
-		// from a planned route that never arrived.
-		MarkChamberVisited();
+		// Only the Chamber of Bone itself counts as the chamber visit (above): standing in any
+		// other side area must not seal it for the rest of the run.
 		// Read the chamber first (the books are the quest), then walk out; a long stay is a
 		// fallback so a chamber with nothing to do cannot pin the hero there.
 		if (setLevelSince < 0)
@@ -1404,6 +1403,28 @@ void Tick()
 		// declared clean: the empty-handed walk along the wall used to leave no trace at all.
 		if (!cleaned && ticks % 600 == 0)
 			TraceLootAudit(*player);
+		// The Vile Betrayer has no stairs back before Lazarus falls (InitNoTriggers) and no
+		// monsters worth waiting on until he does: his script (books, audience, kill) is
+		// owned here. A long stay with the script unanswered portals home instead of
+		// pinning the hero in a hall with no exit - entering again resumes from _qvar1.
+		if (setlvlnum == SL_VILEBETRAYER && Quests[Q_BETRAYER]._qactive != QUEST_DONE) {
+			if (LazarusErrand(*player))
+				return;
+			if (ticks - setLevelSince > 3600) {
+				const Point ownPortal = TownPortalOnThisFloor();
+				if (ownPortal.x >= 0) {
+					if (PathTo(*player, ownPortal, false)) {
+						NoteOrder("quest", ownPortal);
+						return;
+					}
+				} else if (OpenTownPortal(*player)) {
+					Trace("bot: the way to Lazarus is shut, opening a way home");
+					return;
+				}
+				GoTown(*player, "the way to Lazarus is shut, heading home");
+				return;
+			}
+		}
 		// The passes do not run inside a side area (UpdateFloorPhase leaves set levels alone), and
 		// nothing else in the tick takes the loot queue here: the chamber's tome and its two skull
 		// levers are ordinary wall objects, the audit listed them every ten seconds, and the hero
@@ -1429,6 +1450,21 @@ void Tick()
 		}
 		// A very long stay is the last resort (something unreachable, a room the route search gave
 		// up on), and it says so in the trace instead of leaving silently.
+		if (setlvlnum == SL_VILEBETRAYER && Quests[Q_BETRAYER]._qactive == QUEST_DONE && cleaned && !junkCarried) {
+			const Point portal { 35, 32 };
+			if (self.WalkingDistance(portal) <= 1) {
+				const Direction dir = GetDirection(self, portal);
+				if (dir != Direction::NoDirection) {
+					BeginStep(*player, dir);
+					NoteOrder("quest", portal);
+					return;
+				}
+			}
+			if (PathTo(*player, portal, false)) {
+				NoteOrder("quest", portal);
+				return;
+			}
+		}
 		const bool stuck = ticks - setLevelSince > 12000;
 		static const int returnMessages[] = { WM_DIABPREVLVL, WM_DIABRTNLVL };
 		Point back {};
@@ -1459,6 +1495,10 @@ void Tick()
 	// objects or monsters. Without it the entrance errand ("act quest at (72,39)") and the pickup took
 	// turns every few ticks and neither finished.
 	if (!floorBusy && ChamberOfBoneErrand(*player, self))
+		return;
+	// The standing-tile side areas (King's lair, poisoned cave, pentagram): same rule -
+	// only when the floor has nothing louder to do.
+	if (!floorBusy && StandingTileErrand(*player, self))
 		return;
 
 	// Nothing reachable left to fight: now collect. Loot used to be taken *before* combat,
@@ -1660,8 +1700,13 @@ void OnFirstTick(Player *player)
 				if (player->_pLvlVisited[level])
 					savedLevel = level;
 			}
-			if (savedLevel > 0)
+			if (savedLevel > 0) {
 				TraceFmt("bot: the character has already been down to level %d, going back there", savedLevel);
+				if (savedLevel > BotTargetLevel() && savedLevel <= BotMaxLevel() && std::getenv("DEVX_BOT_GOAL") == nullptr && !gbArenaMode) {
+					GetOptions().Gameplay.botTargetLevel.SetValue(savedLevel);
+					TraceFmt("bot: target level raised to %d so the restored hero resumes where the save left off", savedLevel);
+				}
+			}
 		}
 		LoadMemory();
 		currentArm = ChooseArm(currlevel);

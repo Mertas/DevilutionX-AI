@@ -244,7 +244,7 @@ int GamemenuSliderGamma()
 constexpr int BotHealEntries[] = { 20, 30, 40, 50, 60, 70, 80 };
 constexpr int BotManaEntries[] = { 5, 15, 25, 35, 45, 55 };
 constexpr int BotPotionStockEntries[] = { 0, 5, 10, 15, 20, 25, 30 };
-constexpr int BotTargetLevelEntries[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+constexpr int BotTargetLevelEntries[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24 };
 constexpr int BotCombatRangeEntries[] = { 10, 20, 30, 40, 60, 90 };
 
 /** @brief Snap a bot slider's raw position to the option's allowed stops and store it. */
@@ -280,8 +280,8 @@ void GamemenuGetBotSettings()
 	gmenu_slider_set(&sgBotMenu[BotMenuMana], 5, 55, bot::ClampBotRange(*gameplay.botManaPercent, 5, 55, 25));
 	gmenu_slider_steps(&sgBotMenu[BotMenuPotionStock], 30);
 	gmenu_slider_set(&sgBotMenu[BotMenuPotionStock], 0, 30, bot::ClampBotRange(*gameplay.botPotionStock, 0, 30, 15));
-	gmenu_slider_steps(&sgBotMenu[BotMenuTargetLevel], 15);
-	gmenu_slider_set(&sgBotMenu[BotMenuTargetLevel], 1, 16, bot::ClampBotRange(*gameplay.botTargetLevel, 1, 16, 16));
+	gmenu_slider_steps(&sgBotMenu[BotMenuTargetLevel], 23);
+	gmenu_slider_set(&sgBotMenu[BotMenuTargetLevel], 1, 24, bot::ClampBotRange(*gameplay.botTargetLevel, 1, 24, 16));
 	gmenu_slider_steps(&sgBotMenu[BotMenuCombatRange], 80);
 	gmenu_slider_set(&sgBotMenu[BotMenuCombatRange], 10, 90, bot::ClampBotRange(*gameplay.botAttackRadius, 10, 90, 40));
 }
@@ -326,9 +326,9 @@ void GamemenuBotTargetLevel(bool bActivate)
 {
 	TMenuItem *item = &sgBotMenu[BotMenuTargetLevel];
 	if (!bActivate)
-		GamemenuBotSliderChanged(item, 1, 16, GetOptions().Gameplay.botTargetLevel, BotTargetLevelEntries);
+		GamemenuBotSliderChanged(item, 1, 24, GetOptions().Gameplay.botTargetLevel, BotTargetLevelEntries);
 	else
-		gmenu_slider_set(item, 1, 16, bot::ClampBotRange(*GetOptions().Gameplay.botTargetLevel, 1, 16, 16));
+		gmenu_slider_set(item, 1, 24, bot::ClampBotRange(*GetOptions().Gameplay.botTargetLevel, 1, 24, 16));
 }
 
 void GamemenuBotCombatRange(bool bActivate)
