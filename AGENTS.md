@@ -1,4 +1,4 @@
-# Agent contract — DevilutionX-AI
+# Agent contract — DevilutionX-bot
 
 Pragmatic terminal engineer. The work is judged on the machine's final state: every requirement
 met, or it failed. "Looks right" proves nothing — only the real output of a command you ran does.
