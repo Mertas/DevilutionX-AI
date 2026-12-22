@@ -16,3 +16,11 @@ save/
 save-probe/
 *.log
 bot-memory.txt
+
+# Local scratch / backups
+scratch/
+*.bak-*
+
+# Unique editor toolchain
+tools/unique-editor/node_modules/
+tools/unique-editor/dist/
