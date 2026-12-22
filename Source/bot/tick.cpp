@@ -1824,12 +1824,43 @@ bool HandleDeath(Player *player)
 /** @brief Run the DEVX_BOT_TEST* / DEVX_BOT_QUICK debug hooks and report whether the tick is over. */
 bool RunTestHooks(Player *player)
 {
-	if (const char *quickLimit = std::getenv("DEVX_BOT_QUICK"); quickLimit != nullptr && ticks >= std::atoi(quickLimit))
+	// Parsed once, not per tick per hook: getenv+atoi on every call was noise, and a
+	// malformed value ("abc" -> atoi 0) fired its hook on the first tick instead of
+	// never (ParseBotTickEnv in bot/settings.h).
+	struct TestHookTicks {
+		int quick;
+		int hurt;
+		int fresh;
+		int death;
+		int gear;
+		int scroll;
+		int town;
+		int stats;
+		int staff;
+		int id;
+		int mana;
+		int gold;
+	};
+	static const TestHookTicks hookTicks {
+		ParseBotTickEnv(std::getenv("DEVX_BOT_QUICK")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTHURT")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTFRESH")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTDEATH")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTGEAR")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTSCROLL")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTTOWN")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTSTATS")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTSTAFF")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTID")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTMANA")),
+		ParseBotTickEnv(std::getenv("DEVX_BOT_TESTGOLD")),
+	};
+	if (hookTicks.quick >= 0 && ticks >= hookTicks.quick)
 			FinishDemo("quick run");
 		// Test hook: drop the hero to a fifth of her health at a given tick, to exercise the
 		// hurt -> town -> Pepin path without waiting for a dungeon to grind her down.
 		static bool testHurtFired = false;
-		if (const char *hurtAt = std::getenv("DEVX_BOT_TESTHURT"); hurtAt != nullptr && !testHurtFired && ticks >= std::atoi(hurtAt)) {
+		if (hookTicks.hurt >= 0 && !testHurtFired && ticks >= hookTicks.hurt) {
 			testHurtFired = true;
 			player->_pHitPoints = std::max(1, player->_pMaxHP / 5);
 			// The engine recomputes _pHitPoints from the base pair every tick, so hurting only
@@ -1839,14 +1870,14 @@ bool RunTestHooks(Player *player)
 		}
 		// Test hook: run the brand-new-game path at a given tick, without needing three deaths.
 		static bool testFreshFired = false;
-		if (const char *freshAt = std::getenv("DEVX_BOT_TESTFRESH"); freshAt != nullptr && !testFreshFired && ticks >= std::atoi(freshAt)) {
+		if (hookTicks.fresh >= 0 && !testFreshFired && ticks >= hookTicks.fresh) {
 			testFreshFired = true;
 			StartFreshGame(*player);
 			return true;
 		}
 		// Test hook: force a death at a given tick to exercise the endless respawn path.
 		static bool testDeathFired = false;
-		if (const char *killAt = std::getenv("DEVX_BOT_TESTDEATH"); killAt != nullptr && !testDeathFired && ticks >= std::atoi(killAt) && player->_pmode != PM_DEATH) {
+		if (hookTicks.death >= 0 && !testDeathFired && ticks >= hookTicks.death && player->_pmode != PM_DEATH) {
 			testDeathFired = true;
 			StartPlayerKill(*player, DeathReason::MonsterOrTrap);
 		}
@@ -1854,7 +1885,7 @@ bool RunTestHooks(Player *player)
 		// of the worn piece" swap (which needs the chest slot occupied) can be exercised without
 		// waiting for a lucky drop.
 		static bool testGearFired = false;
-		if (const char *gearAt = std::getenv("DEVX_BOT_TESTGEAR"); gearAt != nullptr && !testGearFired && ticks >= std::atoi(gearAt)
+		if (hookTicks.gear >= 0 && !testGearFired && ticks >= hookTicks.gear
 		    && !player->InvBody[INVLOC_CHEST].isEmpty()) {
 			Item better = player->InvBody[INVLOC_CHEST];
 			better._iIvalue += 1000;
@@ -1866,7 +1897,7 @@ bool RunTestHooks(Player *player)
 		// Test hook: hand the hero a scroll of town portal, so scroll casting can be exercised
 		// without waiting for one to drop.
 		static bool testScrollFired = false;
-		if (const char *scrollAt = std::getenv("DEVX_BOT_TESTSCROLL"); scrollAt != nullptr && !testScrollFired && ticks >= std::atoi(scrollAt)) {
+		if (hookTicks.scroll >= 0 && !testScrollFired && ticks >= hookTicks.scroll) {
 			Item scroll;
 			scroll._iSeed = AdvanceRndSeed();
 			SetRndSeed(scroll._iSeed);
@@ -1881,7 +1912,7 @@ bool RunTestHooks(Player *player)
 		// Test hook: order a trip to town at a given tick, so the town-portal path is exercised
 		// without waiting for a hero who is hurt with an empty belt.
 		static bool testTownFired = false;
-		if (const char *townAt = std::getenv("DEVX_BOT_TESTTOWN"); townAt != nullptr && !testTownFired && currlevel >= 1 && ticks >= std::atoi(townAt)) {
+		if (hookTicks.town >= 0 && !testTownFired && currlevel >= 1 && ticks >= hookTicks.town) {
 			testTownFired = true;
 			Trace("bot: test town order");
 			GoTown(*player, "test");
@@ -1889,14 +1920,14 @@ bool RunTestHooks(Player *player)
 		// Test hook: grant stat points at a given tick, so the level-up allocation can be
 		// exercised without grinding a level first.
 		static bool testStatsFired = false;
-		if (const char *statsAt = std::getenv("DEVX_BOT_TESTSTATS"); statsAt != nullptr && !testStatsFired && ticks >= std::atoi(statsAt)) {
+		if (hookTicks.stats >= 0 && !testStatsFired && ticks >= hookTicks.stats) {
 			testStatsFired = true;
 			player->_pStatPts += 10;
 			TraceFmt("bot: test stats, %d stat point(s) granted", player->_pStatPts);
 		}
 		// Test hook: a staff in the pack, so the "sell it at Adria" errand can be exercised.
 	static bool testStaffFired = false;
-	if (const char *staffAt = std::getenv("DEVX_BOT_TESTSTAFF"); staffAt != nullptr && !testStaffFired && ticks >= std::atoi(staffAt)) {
+	if (hookTicks.staff >= 0 && !testStaffFired && ticks >= hookTicks.staff) {
 		testStaffFired = true;
 		Item staff;
 		staff._iSeed = AdvanceRndSeed();
@@ -1910,7 +1941,7 @@ bool RunTestHooks(Player *player)
 	// Test hook: an unidentified magic item in the pack and a purse one gold short of Cain's
 	// fee, so the "save for the identification instead of shopping" path can be exercised.
 	static bool testIdFired = false;
-	if (const char *idAt = std::getenv("DEVX_BOT_TESTID"); idAt != nullptr && !testIdFired && ticks >= std::atoi(idAt)) {
+	if (hookTicks.id >= 0 && !testIdFired && ticks >= hookTicks.id) {
 		testIdFired = true;
 		Item unknown;
 		unknown._iSeed = AdvanceRndSeed();
@@ -1927,7 +1958,7 @@ bool RunTestHooks(Player *player)
 	// Test hook: put mana flasks on the belt, so the "sell all mana at Adria" errand can be
 	// exercised without waiting for the hero to pick one up.
 	static bool testManaFired = false;
-	if (const char *manaAt = std::getenv("DEVX_BOT_TESTMANA"); manaAt != nullptr && !testManaFired && ticks >= std::atoi(manaAt)) {
+	if (hookTicks.mana >= 0 && !testManaFired && ticks >= hookTicks.mana) {
 		testManaFired = true;
 		int placed = 0;
 		for (const _item_indexes miscId : { IDI_MANA, IDI_FULLMANA }) {
@@ -1945,7 +1976,7 @@ bool RunTestHooks(Player *player)
 	// Test hook: put gold in the purse, so the stash deposit (gold above the reserve) can be
 		// exercised without a long shopping run.
 		static bool testGoldFired = false;
-		if (const char *goldAt = std::getenv("DEVX_BOT_TESTGOLD"); goldAt != nullptr && !testGoldFired && ticks >= std::atoi(goldAt)) {
+		if (hookTicks.gold >= 0 && !testGoldFired && ticks >= hookTicks.gold) {
 			Item gold {};
 			gold._itype = ItemType::Gold;
 			gold._ivalue = 3000;

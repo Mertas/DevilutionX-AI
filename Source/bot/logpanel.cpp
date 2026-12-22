@@ -173,10 +173,24 @@ void DrawLogPanel(const Surface &out)
 	const int lineHeight = 12;
 	const int textWidth = width - 16;
 	// Wrap the whole buffer once, then show the tail of it: an entry that does not fit on one
-	// line continues on the next one instead of being cut at the edge of the column.
-	std::vector<std::string> lines;
-	for (const std::string &entry : RecentEvents(300))
-		WrapLogLine(entry, textWidth, lines);
+	// line continues on the next one instead of being cut at the edge of the column. The
+	// wrapped lines are cached on (LogVersion, width): re-wrapping up to 300 lines and
+	// measuring every word against the font on every frame was the panel's real cost,
+	// and it only ever changed when a line was actually recorded.
+	struct WrappedCache {
+		size_t version = static_cast<size_t>(-1);
+		int textWidth = -1;
+		std::vector<std::string> lines;
+	};
+	static WrappedCache wrappedCache;
+	if (wrappedCache.version != LogVersion() || wrappedCache.textWidth != textWidth) {
+		wrappedCache.lines.clear();
+		for (const std::string &entry : RecentEvents(300))
+			WrapLogLine(entry, textWidth, wrappedCache.lines);
+		wrappedCache.version = LogVersion();
+		wrappedCache.textWidth = textWidth;
+	}
+	const std::vector<std::string> &lines = wrappedCache.lines;
 	const int listTop = 26;
 	const int listBottom = height - 30;
 	const int visible = std::max(0, (listBottom - listTop) / lineHeight);

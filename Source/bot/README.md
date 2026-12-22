@@ -1,7 +1,7 @@
 # Bot modules
 
 `Source/bot.cpp` started at 7197 lines with everything in it. It is now the entry point:
-**610 lines**, one function (`IsNormalMode`) and the `bot.h` API surface. Everything else lives in
+**25 lines**, one function (`IsNormalMode`) and the `bot.h` API surface. (The rest of the original file was comment husks of the moved code; they were pruned rather than kept as a second, stale copy of the documentation.) Everything else lives in
 the modules below. Every step was committed with `build=0`, so `git log` is also the history of
 the split.
 

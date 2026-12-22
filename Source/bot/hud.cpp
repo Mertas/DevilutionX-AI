@@ -12,6 +12,7 @@
  */
 #include "bot/hud.h"
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -115,22 +116,40 @@ const char *QuestStageText(const Quest &quest)
 }
 
 /** @brief Quests that belong to this level: name plus the stage the engine has it at. */
-std::vector<std::string> QuestLines()
+const std::vector<std::string> &QuestLines()
 {
-	std::vector<std::string> lines;
-	for (int i = 0; i < MAXQUESTS; i++) {
-		const Quest &quest = Quests[i];
-		if (quest._qactive == QUEST_NOTAVAIL)
-			continue;
-		// In town every open quest is news; below it, only this floor's own.
-		if (currlevel != 0 && quest._qlevel != currlevel)
-			continue;
-		std::string line = fmt::format("{} - {}", _(QuestsData[i]._qlstr), QuestStageText(quest));
-		if (quest._qactive == QUEST_ACTIVE && quest._qvar1 != 0)
-			line += fmt::format(" (part {})", quest._qvar1);
-		lines.push_back(std::move(line));
+	// The HUD draws every frame, and this used to format a fresh vector of strings
+	// sixty times a second to say the same thing. The list only depends on the
+	// level and each quest's own level/stage/part, so snapshot those ints and
+	// rebuild only when one of them actually changed.
+	static std::vector<std::string> cached;
+	static std::array<int, MAXQUESTS> cachedActive {};
+	static std::array<int, MAXQUESTS> cachedQuestLevel {};
+	static std::array<int, MAXQUESTS> cachedVar1 {};
+	static int cachedLevel = -1;
+	bool unchanged = cachedLevel == currlevel;
+	for (int i = 0; unchanged && i < MAXQUESTS; i++)
+		unchanged = cachedActive[i] == static_cast<int>(Quests[i]._qactive) && cachedQuestLevel[i] == Quests[i]._qlevel && cachedVar1[i] == Quests[i]._qvar1;
+	if (!unchanged) {
+		cached.clear();
+		for (int i = 0; i < MAXQUESTS; i++) {
+			cachedActive[i] = static_cast<int>(Quests[i]._qactive);
+			cachedQuestLevel[i] = Quests[i]._qlevel;
+			cachedVar1[i] = Quests[i]._qvar1;
+			const Quest &quest = Quests[i];
+			if (quest._qactive == QUEST_NOTAVAIL)
+				continue;
+			// In town every open quest is news; below it, only this floor's own.
+			if (currlevel != 0 && quest._qlevel != currlevel)
+				continue;
+			std::string line = fmt::format("{} - {}", _(QuestsData[i]._qlstr), QuestStageText(quest));
+			if (quest._qactive == QUEST_ACTIVE && quest._qvar1 != 0)
+				line += fmt::format(" (part {})", quest._qvar1);
+			cached.push_back(std::move(line));
+		}
+		cachedLevel = currlevel;
 	}
-	return lines;
+	return cached;
 }
 
 /** @brief Clock for a tick count: the engine runs its logic at twenty ticks a second. */
@@ -154,7 +173,8 @@ struct RunTally {
 	int previousLevel = -1;
 };
 
-RunTally &RunTallyFor(const Player &player)
+/** @brief Fold the current frame's facts into the run tally. Call once per frame, before drawing. */
+RunTally &UpdateRunTally(const Player &player)
 {
 	static RunTally tally;
 	if (tally.lastTick >= 0 && ticks < tally.lastTick)
@@ -193,6 +213,9 @@ void DrawFloorHud(const Surface &out)
 	if (!IsNormalMode() || MyPlayer == nullptr)
 		return;
 	const Player &player = *MyPlayer;
+	// The tally mutates (town trips, xp base): update it once, up front, instead of
+	// hiding the mutation inside a "for" accessor in the middle of the draw calls.
+	const RunTally &tally = UpdateRunTally(player);
 
 	// The order buttons live in the bottom right corner, clear of the block: always drawn, even with no quests.
 	DrawOrderButton(out, false, "next level", manualOrder == ManualOrder::NextLevel);
@@ -203,8 +226,6 @@ void DrawFloorHud(const Surface &out)
 	DrawCounter(out, line++, "loot", LootOnFloorCount(player), UiFlags::ColorWhite);
 	DrawCounter(out, line++, "misc", RemainingObjectWork(), UiFlags::ColorYellow);
 	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
-
-	const RunTally &tally = RunTallyFor(player);
 
 	// Where the level is at: the three passes over the floor, and how long this one has taken.
 	DrawHudText(out, line, "phase", UiFlags::ColorWhitegold, false);
@@ -230,7 +251,7 @@ void DrawFloorHud(const Surface &out)
 	DrawRunBlock(out, line, player, tally);
 	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
 
-	const std::vector<std::string> quests = QuestLines();
+	const std::vector<std::string> &quests = QuestLines();
 	if (quests.empty()) {
 		DrawHudText(out, line, "no quests here", UiFlags::ColorWhitegold, true);
 		return;

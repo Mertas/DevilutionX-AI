@@ -120,7 +120,8 @@ void DevxGiveGearFromEnv(Player &player)
 /** @brief Print what the stash policy makes of every equippable piece in the pack (dev probe). */
 void TraceStashPolicy(const Player &player)
 {
-	if (std::getenv("DEVX_STASH_PROBE") == nullptr)
+	static const bool probe = std::getenv("DEVX_STASH_PROBE") != nullptr;
+	if (!probe)
 		return;
 	for (int i = 0; i < player._pNumInv; i++) {
 		const Item &item = player.InvList[i];

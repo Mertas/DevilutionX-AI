@@ -63,5 +63,18 @@ TEST(BotSettingsTest, SanitizeArmStatRejectsPoisonedMemoryLines)
 	EXPECT_EQ(pulls, 1000000);
 }
 
+TEST(BotSettingsTest, ParseBotTickEnvRejectsMalformedValues)
+{
+	EXPECT_EQ(ParseBotTickEnv("250"), 250);
+	EXPECT_EQ(ParseBotTickEnv(nullptr), -1);
+	EXPECT_EQ(ParseBotTickEnv(""), -1);
+	EXPECT_EQ(ParseBotTickEnv("abc"), -1);
+	EXPECT_EQ(ParseBotTickEnv("0"), -1);
+	EXPECT_EQ(ParseBotTickEnv("-30"), -1);
+	// strtol prefix behaviour is kept for trailing junk, but the result must be positive.
+	EXPECT_EQ(ParseBotTickEnv("12x"), 12);
+	EXPECT_EQ(ParseBotTickEnv("999999999999999999999"), std::numeric_limits<int>::max());
+}
+
 } // namespace
 } // namespace devilution::bot

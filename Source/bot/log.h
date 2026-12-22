@@ -15,6 +15,14 @@ namespace devilution::bot {
 /** @brief Remember one line for the in-game log panel (probe/heartbeat noise is dropped). */
 void RecordEvent(std::string_view line);
 
+/**
+ * @brief Monotonic counter bumped on every kept line.
+ *
+ * Views that render derived data from the log (the panel's wrapped lines) key
+ * their cache on this instead of rebuilding on every frame.
+ */
+size_t LogVersion();
+
 /** @brief The last @p count kept lines, oldest first. */
 std::vector<std::string> RecentEvents(size_t count);
 
