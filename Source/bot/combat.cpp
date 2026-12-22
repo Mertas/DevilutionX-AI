@@ -56,6 +56,49 @@ static bool MageReaches(const Player &player, const Monster &monster, Point self
 static bool MageCanHurt(const Player &player, const Monster &monster);
 static bool IsMageClass(const Player &player);
 
+namespace {
+
+/**
+ * @brief Target memory that must not survive a new game.
+ *
+ * These used to be function statics inside ChooseTarget()/AttackOrApproach(), which made
+ * them unreachable from ResetRunState(): after a restart the new world reused the same
+ * monster indices, so a stale hunt anchor or door commitment was read as a different
+ * monster for the rest of its clock. At file scope ResetCombatMemory() can clear them.
+ */
+int recentAttacker = -1;
+int recentAttackerTick = 0;
+int lastHitterSeen = -1;
+int huntAnchor = -1;
+int huntAnchorUntil = 0;
+int doorCommitTarget = -1;
+Point doorCommitAt {};
+Point doorCommitStand {};
+int doorCommitUntil = 0;
+int standTarget = -1;
+int standLogged = -1;
+Point standSpot {};
+int standUntil = 0;
+
+} // namespace
+
+void ResetCombatMemory()
+{
+	recentAttacker = -1;
+	recentAttackerTick = 0;
+	lastHitterSeen = -1;
+	huntAnchor = -1;
+	huntAnchorUntil = 0;
+	doorCommitTarget = -1;
+	doorCommitAt = {};
+	doorCommitStand = {};
+	doorCommitUntil = 0;
+	standTarget = -1;
+	standLogged = -1;
+	standSpot = {};
+	standUntil = 0;
+}
+
 /** @brief Monsters still alive and hittable on this floor (the farm test). */
 int LiveMonsterCount()
 {
@@ -66,7 +109,7 @@ int LiveMonsterCount()
 			continue;
 		// The hero's own golem is not something to kill: counting it kept the Chamber of Bone from
 		// ever looking cleared ("4 alive, 0 near") and the bot waited out the long timeout there.
-		if ((monster.flags & MFLAG_GOLEM) != 0)
+		if (monster.isPlayerMinion())
 			continue;
 		count++;
 	}
@@ -88,7 +131,7 @@ int LiveLevelMonsterCount()
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
 			continue;
-		if ((monster.flags & MFLAG_GOLEM) != 0)
+		if (monster.isPlayerMinion())
 			continue;
 		const auto occupied = [i](Point at) {
 			if (at.x < 0 || at.x >= MAXDUNX || at.y < 0 || at.y >= MAXDUNY)
@@ -117,7 +160,7 @@ bool LiveLevelUniqueMonsterAlive()
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
 			continue;
-		if ((monster.flags & MFLAG_GOLEM) != 0)
+		if (monster.isPlayerMinion())
 			continue;
 		if (monster.uniqueType == UniqueMonsterType::None)
 			continue;
@@ -141,6 +184,8 @@ int NearbyMonsters(const Player &player, int radius)
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
 			continue;
+		if (monster.isPlayerMinion())
+			continue; // the hero's own golem is not a threat standing next to her
 		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
 		// A monster the pathfinder cannot reach
 		// reason to stay on the floor: the hero already stopped chasing it for a while.
@@ -182,6 +227,8 @@ int ThreatWithin(const Player &player, int radius)
 		// talked), nothing died, and the walk was cancelled every tick.
 		if (CanTalkToMonst(monster))
 			continue;
+		if (monster.isPlayerMinion())
+			continue; // the hero's own golem never breaks a walk
 		const int distance = player.position.tile.WalkingDistance(monster.position.tile);
 		// Sleeping neighbours behind a wall are the exploration code's business, not a
 		// reason to abort a route: only a monster that has the hero as its target, or one
@@ -229,6 +276,8 @@ int ApproachableMonster(const Player &player, int radius)
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
+			continue;
+		if (monster.isPlayerMinion())
 			continue;
 		if (IsMonsterUnhittable(i))
 			continue;
@@ -306,6 +355,8 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 			const Monster &monster = Monsters[i];
 			if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
 				continue;
+			if (monster.isPlayerMinion())
+				continue; // never swing at the hero's own golem standing in reach
 			if (!CanMeleeAttack(*player, monster.position.tile))
 				continue;
 			if (IsForbiddenUnique(monster) && !MayFightForbiddenUnique(*player))
@@ -326,12 +377,9 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// door tile is not walkable), so the hero used to collect loot while arrows came through
 	// the door. The chase walks to the door and opens it - the route treats a shut door as
 	// passable and StepTowards() issues the open.
-	static int recentAttacker = -1;
-	static int recentAttackerTick = 0;
-	static int lastHitterSeen = -1;
 	const auto liveAttacker = [](int index) {
 		return index >= 0 && index < static_cast<int>(MaxMonsters) && activeMonsterFlag[index]
-		    && !IsMonsterDead(Monsters[index]) && !CanTalkToMonst(Monsters[index]);
+		    && !IsMonsterDead(Monsters[index]) && !CanTalkToMonst(Monsters[index]) && !Monsters[index].isPlayerMinion();
 	};
 	if (MyPlayerLastAttacker != lastHitterSeen) {
 		lastHitterSeen = MyPlayerLastAttacker;
@@ -379,7 +427,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	const int stickyReach = errandPending ? 1 : (shootsFromRange ? RangedMaxRange : 2);
 	if (attackedMonster >= 0 && attackedMonster < static_cast<int>(MaxMonsters)) {
 		const Monster &sticky = Monsters[attackedMonster];
-		if (activeMonsterFlag[attackedMonster] && !IsMonsterDead(sticky) && !CanTalkToMonst(sticky)
+		if (activeMonsterFlag[attackedMonster] && !IsMonsterDead(sticky) && !CanTalkToMonst(sticky) && !sticky.isPlayerMinion()
 		    && !IsMonsterUnhittable(attackedMonster) && !IsMonsterIgnored(attackedMonster)
 		    && !(IsForbiddenUnique(sticky) && !MayFightForbiddenUnique(*player))
 		    && self.WalkingDistance(sticky.position.tile) <= stickyReach
@@ -393,7 +441,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// otherwise kept stepping "round" a monster beside it and never attacked anything.
 	const Monster *facingMonster = FindMonsterAtPosition(self + player->_pdir);
 	const int facingIndex = facingMonster != nullptr ? static_cast<int>(facingMonster - Monsters) : -1;
-	if (facingMonster != nullptr && facingIndex >= 0 && activeMonsterFlag[facingIndex] && !IsMonsterDead(*facingMonster) && !CanTalkToMonst(*facingMonster) && CanMeleeAttack(*player, facingMonster->position.tile)
+	if (facingMonster != nullptr && facingIndex >= 0 && activeMonsterFlag[facingIndex] && !IsMonsterDead(*facingMonster) && !CanTalkToMonst(*facingMonster) && !facingMonster->isPlayerMinion() && CanMeleeAttack(*player, facingMonster->position.tile)
 	    && !(IsForbiddenUnique(*facingMonster) && !MayFightForbiddenUnique(*player))
 	    && (!bookOnly || MageCanHurt(*player, *facingMonster))) {
 		target = static_cast<int>(facingMonster - Monsters);
@@ -419,12 +467,10 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 	// the hero walking back and forth between two rooms and hitting nothing. Once a target is
 	// chosen it is kept until it dies, becomes unreachable, or the chase runs out of time.
 	static constexpr int HuntAnchorTicks = 600;
-	static int huntAnchor = -1;
-	static int huntAnchorUntil = 0;
 	if (huntFloor && target < 0 && huntAnchor >= 0) {
 		const Monster &held = Monsters[huntAnchor];
 		const bool heldValid = ticks < huntAnchorUntil && activeMonsterFlag[huntAnchor] && !IsMonsterDead(held)
-		    && !CanTalkToMonst(held) && (held.flags & MFLAG_GOLEM) == 0 && !IsMonsterIgnored(huntAnchor)
+		    && !CanTalkToMonst(held) && !held.isPlayerMinion() && !IsMonsterIgnored(huntAnchor)
 		    && InDungeonBounds(held.position.tile) && !IsTileSolid(held.position.tile)
 		    && WalkReachable(*player, held.position.tile);
 		if (heldValid)
@@ -450,6 +496,8 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
 			continue;
+		if (monster.isPlayerMinion())
+			continue;
 		// Where the monster's body is, not where it is walking to: the hit test reads the
 		// tile the hero faces, so a target scored by `.future` is scored at a place it may
 		// never occupy.
@@ -474,7 +522,7 @@ int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &ta
 		// monster elsewhere only wins when nothing is left in this room.
 		int distance = self.WalkingDistance(position);
 		if (selfRoom >= 0 && RoomAt(position) != selfRoom)
-			distance += huntFloor ? CrossRoomPenalty : SameRoomPenalty;
+			distance += huntFloor ? HuntOtherRoomPenalty : OtherRoomPenalty;
 		// Adjacent behind a wall is not an attackable target: the blow would land on the wall
 		// and the player sees no monster there at all. Only skip the "through the wall" cases;
 		// a real adjacent monster still gets fought.
@@ -1266,6 +1314,8 @@ int ShootableMonster(const Player &player, Point self, int radius, int &distance
 			continue;
 		if (CanTalkToMonst(monster))
 			continue;               // the engine turns a shot at it into a conversation
+		if (monster.isPlayerMinion())
+			continue; // a shot at the hero's own golem is not a shot at the pack
 		if (IsMonsterIgnored(i) || IsMonsterUnhittable(i))
 			continue;
 		const int walk = self.WalkingDistance(monster.position.future);
@@ -1308,7 +1358,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 	// The target can die between ChooseTarget() and this call (a trap, a stray blow, another
 	// monster killing it). Swinging at the corpse is exactly the "attacks never land" loop
 	// the engine log shows, so re-check the slot here as well.
-	if (target >= 0 && (target >= static_cast<int>(MaxMonsters) || !activeMonsterFlag[target] || IsMonsterDead(Monsters[target])))
+	if (target >= 0 && (target >= static_cast<int>(MaxMonsters) || Monsters[target].isPlayerMinion() || !activeMonsterFlag[target] || IsMonsterDead(Monsters[target])))
 		return false;
 	// The action is already ordered: re-ordering it every tick restarted the swing animation
 	// and the hit frame never arrived (7000 orders, no kills). Trust the engine to play the
@@ -1344,10 +1394,6 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// of ticks and neither door opened. The chosen door is kept until it is open, the
 		// target changes, the stand tile is taken or the errand runs out of time.
 		constexpr int DoorCommitTicks = 900;
-		static int doorCommitTarget = -1;
-		static Point doorCommitAt {};
-		static Point doorCommitStand {};
-		static int doorCommitUntil = 0;
 		int commitIndex = -1;
 		bool doorChosen = false;
 		if (doorCommitTarget == target && ticks < doorCommitUntil && GetDoorIndex(doorCommitAt, commitIndex)
@@ -1414,6 +1460,8 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			const Monster &monster = Monsters[i];
 			if (!activeMonsterFlag[i] || IsMonsterDead(monster) || CanTalkToMonst(monster))
 				continue;
+			if (monster.isPlayerMinion())
+				continue;
 			if (self.WalkingDistance(monster.position.tile) > 2)
 				continue;
 			underFire = CanHitFromHere(*player, self, i);
@@ -1472,7 +1520,10 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		// verdict blamed the wrong monster. Aim at the body on the line instead - that is the
 		// shot the engine resolves anyway, so it lands and the kill counts.
 		const int blocker = HasBow(*player) ? FirstMonsterOnArrowLine(self, monsterTile, target) : -1;
-		if (blocker >= 0
+		// The hero's own golem on the line stops the arrow, but shooting it is no shot at the
+		// pack behind it: hold fire and close the distance instead (canShoot below).
+		const bool minionOnLine = blocker >= 0 && Monsters[blocker].isPlayerMinion();
+		if (blocker >= 0 && !minionOnLine
 		    && !(IsForbiddenUnique(Monsters[blocker]) && !MayFightForbiddenUnique(*player))) {
 			target = blocker;
 			monsterTile = Monsters[target].position.future;
@@ -1492,7 +1543,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 		const Point aimTile = shot.aimTile;
 		const int flightTicks = shot.flightTicks;
 		const int shotChance = shot.chance;
-		const bool canShoot = shot.canShoot;
+		const bool canShoot = shot.canShoot && !minionOnLine;
 		// The plan's own verdict on why the bow was not drawn from here: which gate refused
 		// it, at what distance, and with what roll. Without this the closing read as the
 		// distance penalty doing it, when it may be the flight test or the hit roll.
@@ -1823,10 +1874,6 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 			return MageReaches(*player, Monsters[target], spot);
 		};
 		if (bowInHand || caster) {
-			static int standTarget = -1;
-			static int standLogged = -1;
-			static Point standSpot {};
-			static int standUntil = 0;
 			if (standTarget != target || ticks >= standUntil) {
 				const Point previous = standSpot;
 				standTarget = target;
@@ -1902,7 +1949,9 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 					TraceFmt("bot: no firing stand for monster %d, holding the range", target);
 				}
 				// Nowhere to shoot from and the body is off limits for a bow: swallow
-				// the tick rather than walk into the pack.
+				// the tick rather than walk into the pack, and write the body off briefly
+				// so the sweep picks other work instead of re-choosing this target every tick.
+				IgnoreMonster(target, ticks + 300);
 				return false;
 			}
 		}
@@ -2017,6 +2066,8 @@ bool FleeStep(Player &player)
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
 			continue;
+		if (monster.isPlayerMinion())
+			continue;
 		const int distance = from.WalkingDistance(monster.position.tile);
 		if (distance < threatDistance) {
 			threatDistance = distance;
@@ -2067,6 +2118,8 @@ bool StepOffOwnTile(Player *player, Point self)
 	for (int i = 0; i < static_cast<int>(MaxMonsters); i++) {
 		const Monster &monster = Monsters[i];
 		if (!activeMonsterFlag[i] || IsMonsterDead(monster))
+			continue;
+		if (monster.isPlayerMinion())
 			continue;
 		if (monster.position.tile != self)
 			continue;

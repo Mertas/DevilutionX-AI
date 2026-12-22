@@ -49,7 +49,7 @@ void TraceArrowLine(Point from, Point to);
  * Large enough that any monster in the hero's own room wins, small enough that an empty room
  * still lets the bot go after the next one.
  */
-constexpr int SameRoomPenalty = 40;
+constexpr int OtherRoomPenalty = 40;
 
 /**
  * @brief Distance penalty for a monster in another room while the Clear pass hunts the floor.
@@ -57,7 +57,7 @@ constexpr int SameRoomPenalty = 40;
  * Small enough that the rest of the floor is fair game (the hero walks to the next room instead
  * of circling its own), large enough that anything still standing here comes first.
  */
-constexpr int CrossRoomPenalty = 8;
+constexpr int HuntOtherRoomPenalty = 8;
 
 int LiveMonsterCount();
 
@@ -74,6 +74,8 @@ int NearbyMonsters(const Player &player, int radius);
 int ThreatWithin(const Player &player, int radius);
 
 int ChooseTarget(Player *player, Point self, bool escapeRun, bool swept, int &targetDistance);
+/** @brief Forget sticky targets, hunt anchors and door commitments (a new game reuses monster indices). */
+void ResetCombatMemory();
 bool AttackOrApproach(Player *player, Point self, int target, int targetDistance);
 
 /**

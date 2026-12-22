@@ -895,7 +895,7 @@ void ForceDescend(Player &player)
 	// Endless mode: keep going down; past the last level the dungeon starts over.
 	int maxLevel = MaxDungeonLevel;
 	if (const char *maxEnv = std::getenv("DEVX_BOT_MAXLVL"); maxEnv != nullptr) {
-		const int value = std::atoi(maxEnv);
+		const int value = ParseBotEnvInt(maxEnv, -1);
 		if (value >= 1 && value <= MaxDungeonLevel)
 			maxLevel = value;
 	}

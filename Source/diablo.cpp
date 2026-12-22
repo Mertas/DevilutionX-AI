@@ -27,6 +27,7 @@
 #include "bot/hud.h"
 #include "bot/logpanel.h"
 #include "bot/move.h"
+#include "bot/settings.h"
 #include "bot/state.h"
 #include "bot/trace.h"
 
@@ -1607,7 +1608,7 @@ void RunGameLoop(interface_mode uMsg)
 		// every Nth frame while the ticks keep coming; 1 (the default) draws always.
 		static const int presentEvery = [] {
 			const char *env = std::getenv("DEVX_PRESENT_EVERY");
-			int n = env != nullptr ? std::atoi(env) : 1;
+			int n = bot::ParseBotEnvInt(env, 1);
 			if (n < 1)
 				n = 1;
 			if (n > 120)
@@ -1690,7 +1691,7 @@ void RunGameLoop(interface_mode uMsg)
 		// faster than the renderer; 1 (the default) is the stock behaviour.
 		static const int ticksPerFrame = [] {
 			const char *env = std::getenv("DEVX_TICKS_PER_FRAME");
-			int n = env != nullptr ? std::atoi(env) : 1;
+			int n = bot::ParseBotEnvInt(env, 1);
 			if (n < 1)
 				n = 1;
 			if (n > 60)
@@ -3679,7 +3680,7 @@ int DiabloMain(int argc, char **argv)
 		// DEVX_BOT=normal is the full game: the hero is taken from the menu and the bot
 		// keeps its own save file, so no dungeon level is forced here.
 		if (!bot::IsNormalMode()) {
-			int botLevel = atoi(botMode);
+			int botLevel = bot::ParseBotEnvInt(botMode, -1);
 			// Out-of-range values (DEVX_BOT=999) used to truncate into uint8_t below:
 			// the episode level became 999 % 256 instead of a sane dungeon level.
 			if (botLevel < 1 || botLevel > 24)
@@ -3711,8 +3712,8 @@ int DiabloMain(int argc, char **argv)
 		// Take the same slot the menu would have offered, then let DEVX_BOT_HERO override it.
 		gSaveNumber = gbIsHellfire ? *GetOptions().Hellfire.lastSinglePlayerHero : *GetOptions().Diablo.lastSinglePlayerHero;
 		if (const char *heroSlot = std::getenv("DEVX_BOT_HERO")) {
-			const int slot = atoi(heroSlot);
-			if (slot >= 0)
+			const int slot = bot::ParseBotEnvInt(heroSlot, -1);
+			if (slot >= 0 && slot < MAX_CHARACTERS)
 				gSaveNumber = static_cast<uint32_t>(slot);
 		}
 		bot::TraceFmt("diablo: bot normal, hero slot %u", gSaveNumber);
