@@ -104,4 +104,24 @@ TEST(BotSettingsTest, BotMaxLevelFollowsTheGame)
 	EXPECT_EQ(BotMaxLevelFor(false), 16);
 }
 
+TEST(BotSettingsTest, SupervisorEssenceArithmetic)
+{
+	EXPECT_EQ(ClampSupervisorEssence(-5), 0);
+	EXPECT_EQ(ClampSupervisorEssence(0), 0);
+	EXPECT_EQ(ClampSupervisorEssence(12345), 12345);
+	EXPECT_EQ(ClampSupervisorEssence(2000000), 999999);
+	EXPECT_TRUE(SupervisorCanAfford(BotSupervisorEssenceStart, BotSupervisorMagnetCost));
+	EXPECT_FALSE(SupervisorCanAfford(BotSupervisorMagnetCost - 1, BotSupervisorMagnetCost));
+	EXPECT_TRUE(SupervisorCanAfford(BotSupervisorMagnetCost, BotSupervisorMagnetCost));
+	EXPECT_EQ(StreakBonusFor(0), 0);
+	EXPECT_EQ(StreakBonusFor(24), 0);
+	EXPECT_EQ(StreakBonusFor(25), BotSupervisorEssenceStreakBonus);
+	EXPECT_EQ(StreakBonusFor(50), BotSupervisorEssenceStreakBonus);
+	EXPECT_EQ(SupervisorBetPayout(BotSupervisorBetStake), BotSupervisorBetStake * BotSupervisorBetMultiplier);
+	EXPECT_EQ(SupervisorStandingFor(0), 1);
+	EXPECT_EQ(SupervisorStandingFor(2), 1);
+	EXPECT_EQ(SupervisorStandingFor(3), 2);
+	EXPECT_EQ(SupervisorStandingFor(30), 11);
+}
+
 } // namespace devilution::bot

@@ -112,6 +112,71 @@ inline int ParseBotTickEnv(const char *value)
 // -- Live getters (definitions in settings.cpp, reading GetOptions()). --
 
 /** @brief HP percent below which the bot drinks a healing potion in the field (default 60). */
+/** @brief Supervisor economy (see bot/supervisor.h): essence the watching player earns from the
+ * hero's deeds and spends on bargains. The numbers live here with the other tunables so a
+ * hand-edited ini or a unit test can reach them without the game. */
+inline constexpr int BotSupervisorEssenceStart = 1500;
+/** @brief Essence for every monster the hero kills (before the standing multiplier). */
+inline constexpr int BotSupervisorEssencePerKill = 1;
+/** @brief Essence for finishing a floor with nothing alive within reach. */
+inline constexpr int BotSupervisorEssenceCleanFloor = 40;
+/** @brief Essence for opening a fight against a unique monster. */
+inline constexpr int BotSupervisorEssenceUniqueFight = 25;
+/** @brief Essence for banishing a unique monster. */
+inline constexpr int BotSupervisorEssenceUniqueKill = 150;
+/** @brief Essence for slaying a story boss (Skeleton King, Na-Krul, Diablo). */
+inline constexpr int BotSupervisorEssenceBossKill = 500;
+/** @brief Essence bonus every time the kill streak lands on a multiple of 25. */
+inline constexpr int BotSupervisorEssenceStreakBonus = 60;
+/** @brief Essence the supervisor loses when the hero dies. */
+inline constexpr int BotSupervisorEssenceDeathFine = 100;
+/** @brief Magnet bargain: the next kills' loot is vacuumed en route. */
+inline constexpr int BotSupervisorMagnetCost = 60;
+/** @brief Rage bargain: monsters only, loot and errands wait. */
+inline constexpr int BotSupervisorRageCost = 80;
+/** @brief Second wind bargain: the next death raises the hero where he fell. */
+inline constexpr int BotSupervisorSecondWindCost = 100;
+/** @brief The stake automatically bet against a unique when the fight opens. */
+inline constexpr int BotSupervisorBetStake = 200;
+/** @brief What a won bet pays back, stake included. */
+inline constexpr int BotSupervisorBetMultiplier = 3;
+/** @brief How long (ticks) the rage bargain lasts. */
+inline constexpr int BotSupervisorRageTicks = 600;
+/** @brief How many kills the magnet bargain covers. */
+inline constexpr int BotSupervisorMagnetKills = 10;
+/** @brief How long (ticks) the magnet bargain stays available unused. */
+inline constexpr int BotSupervisorMagnetWindowTicks = 3600;
+
+/** @brief Essence bounds: the purse never goes negative and never overflows the hud. */
+inline int ClampSupervisorEssence(int value)
+{
+	return value < 0 ? 0 : (value > 999999 ? 999999 : value);
+}
+
+/** @brief Whether the supervisor can afford a bargain at this price. */
+inline bool SupervisorCanAfford(int purse, int cost)
+{
+	return purse >= cost;
+}
+
+/** @brief Essence bonus when a kill lands the streak on a multiple of 25 (0 otherwise). */
+inline int StreakBonusFor(int streak)
+{
+	return streak > 0 && streak % 25 == 0 ? BotSupervisorEssenceStreakBonus : 0;
+}
+
+/** @brief What a won bet pays out (the stake was already spent when the fight opened). */
+inline int SupervisorBetPayout(int stake)
+{
+	return stake * BotSupervisorBetMultiplier;
+}
+
+/** @brief Standing multiplier: one more step for every three floors descended. */
+inline int SupervisorStandingFor(int descended)
+{
+	return 1 + descended / 3;
+}
+
 int BotHealPercent();
 /** @brief Mana percent below which a dry caster drinks a mana flask (default 25). */
 int BotManaPercent();

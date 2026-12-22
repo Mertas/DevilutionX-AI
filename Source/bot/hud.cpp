@@ -25,7 +25,9 @@
 #include "bot/loot.h"
 #include "bot/move.h"
 #include "bot/objects.h"
+#include "bot/settings.h"
 #include "bot/state.h"
+#include "bot/supervisor.h"
 #include "bot/trace.h"
 #include "diablo.h"
 #include "engine/render/text_render.hpp"
@@ -65,6 +67,22 @@ Rectangle HudButtonRect(int screenWidth, int screenHeight, bool right)
 void DrawOrderButton(const Surface &out, bool right, std::string_view text, bool active)
 {
 	const Rectangle rect = HudButtonRect(out.w(), out.h(), right);
+	DrawPanelButton(out, rect.position, text, active);
+}
+
+/** @brief Bargain buttons: a second row directly above the order buttons, the same span across. */
+Rectangle BargainButtonRect(int screenWidth, int screenHeight, int slot)
+{
+	const Size size = MainPanelButtonSize();
+	const int orderY = screenHeight - HudButtonMargin - size.height;
+	const int y = orderY - HudButtonGap - size.height;
+	const int x = screenWidth - HudButtonMargin - size.width * (3 - slot) - HudButtonGap * (2 - slot);
+	return Rectangle { { x, y }, size };
+}
+
+void DrawBargainButton(const Surface &out, int slot, std::string_view text, bool active)
+{
+	const Rectangle rect = BargainButtonRect(out.w(), out.h(), slot);
 	DrawPanelButton(out, rect.position, text, active);
 }
 
@@ -177,8 +195,10 @@ struct RunTally {
 RunTally &UpdateRunTally(const Player &player)
 {
 	static RunTally tally;
-	if (tally.lastTick >= 0 && ticks < tally.lastTick)
+	if (tally.lastTick >= 0 && ticks < tally.lastTick) {
 		tally = RunTally {}; // the tick counter started over: a new hero
+		ResetSupervisorEconomy(BotSupervisorEssenceStart);
+	}
 	if (tally.xpBase < 0 || static_cast<int>(player._pExperience) < tally.xpBase)
 		tally.xpBase = static_cast<int>(player._pExperience);
 	tally.lastTick = ticks;
@@ -204,6 +224,10 @@ void DrawRunBlock(const Surface &out, int &line, const Player &player, const Run
 	DrawHudText(out, line++, fmt::format("{} (L{})", descents, tally.deepest), UiFlags::ColorWhite, true);
 	DrawHudText(out, line, "stuck", UiFlags::ColorWhitegold, false);
 	DrawHudText(out, line++, fmt::format("{}", noRoutes), UiFlags::ColorWhite, true);
+	DrawHudText(out, line, "essence", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{}", essence), UiFlags::ColorGold, true);
+	DrawHudText(out, line, "streak", UiFlags::ColorWhitegold, false);
+	DrawHudText(out, line++, fmt::format("{}", killStreak), UiFlags::ColorWhite, true);
 }
 
 /** @brief The Chronicle block: a divider plus the last few noteworthy moments, newest last. */
@@ -233,6 +257,10 @@ void DrawFloorHud(const Surface &out)
 	// The order buttons live in the bottom right corner, clear of the block: always drawn, even with no quests.
 	DrawOrderButton(out, false, "next level", manualOrder == ManualOrder::NextLevel);
 	DrawOrderButton(out, true, "to town", manualOrder == ManualOrder::Town);
+	// The bargains row: what the supervisor can buy with the essence the run block above counts.
+	DrawBargainButton(out, 0, fmt::format("magnet {}", BotSupervisorMagnetCost), SupervisorMagnetActive());
+	DrawBargainButton(out, 1, fmt::format("rage {}", BotSupervisorRageCost), SupervisorRageActive());
+	DrawBargainButton(out, 2, fmt::format("wind {}", BotSupervisorSecondWindCost), secondWindArmed);
 
 	int line = 0;
 	DrawCounter(out, line++, "monsters", LiveLevelMonsterCount(), UiFlags::ColorRed);
@@ -262,6 +290,9 @@ void DrawFloorHud(const Surface &out)
 	DrawHudText(out, line++, fmt::format("{} / {}", CountBeltPotions(player), CountPortalScrolls(player)), UiFlags::ColorWhite, true);
 	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
 	DrawRunBlock(out, line, player, tally);
+	if (fightTracked && !SupervisorFightName().empty()) {
+		DrawHudText(out, line++, fmt::format("fight {} - bet {}", SupervisorFightName(), SupervisorBetPayout(fightStake)), UiFlags::ColorGold, true);
+	}
 	DrawHudText(out, line++, std::string(30, '-'), UiFlags::ColorWhitegold, true);
 
 	const std::vector<std::string> &quests = QuestLines();
@@ -308,7 +339,17 @@ bool HandleFloorHudClick(Point mouse)
 		return true;
 	}
 
-	return false;
-}
+	for (int i = 0; i < 3; i++) {
+		const Rectangle rect = BargainButtonRect(gnScreenWidth, gnScreenHeight, i);
+		if (mouse.x < rect.position.x || mouse.x >= rect.position.x + rect.size.width)
+				continue;
+		if (mouse.y < rect.position.y || mouse.y >= rect.position.y + rect.size.height)
+			continue;
+		TrySupervisorBargain(i);
+			return true;
+		}
+
+		return false;
+	}
 
 } // namespace devilution::bot

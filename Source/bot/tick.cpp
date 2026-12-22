@@ -29,6 +29,7 @@
 #include "bot/level.h"
 #include "bot/loot.h"
 #include "bot/monsters.h"
+#include "bot/supervisor.h"
 #include "bot/move.h"
 #include "bot/nav.h"
 #include "bot/objects.h"
@@ -303,6 +304,13 @@ static void UpdateFloorPhase()
 			SetFloorPhase(FloorPhase::Clear, "arena kill list");
 		return;
 	}
+	// A rage bargain holds the pass on Clear: the hero hunts and fights, loot and errands wait
+	// until it runs out. Bought in town it simply does nothing there (currlevel == 0 keeps off).
+	if (currlevel > 0 && SupervisorRageActive()) {
+		if (floorPhase != FloorPhase::Clear)
+			SetFloorPhase(FloorPhase::Clear, "supervisor rage");
+		return;
+	}
 	switch (floorPhase) {
 	case FloorPhase::Clear:
 		// The count is the engine's: LiveLevelMonsterCount() only sees monsters standing on the
@@ -439,6 +447,7 @@ void Tick()
 	// Counted before every guard below, so "no heartbeat at all" means bot::Tick() is not called
 	// (the engine is not in its loop), not that some guard returned early.
 	heartbeat++;
+	UpdateSupervisor();
 	if (heartbeat % 300 == 0 && MyPlayer != nullptr) {
 		TraceFmt("bot: heartbeat tick=%d enabled=%d paused=%d menu=%d pmode=%d dest=%d hp=%d order=%s%s",
 		    ticks, IsEnabled() ? 1 : 0, PauseMode, (!gbIsMultiplayer && gmenu_is_active()) ? 1 : 0,
@@ -1004,6 +1013,8 @@ void Tick()
 		const int guardRadius = wantDescend ? 1 : DefenseRadius;
 		if (runningHome || orderedDown || skipSweepAfterTown || ReachableLiveMonsters() == 0
 		    || ApproachableMonster(*player, guardRadius) < 0) {
+			if (ReachableLiveMonsters() == 0)
+				OnSupervisorCleanFloor();
 			FinishFloor(player, almostDone);
 			return;
 		}
@@ -1557,6 +1568,13 @@ void Tick()
 	// no walk of its own, and taking it here is one less backtrack for the loot pass over
 	// ground already walked. Only when no fight owns the tick (no target, no chase, no
 	// fight mission): a swing is never cancelled for loot.
+	// Magnet bargain: while it lasts the hero vacuums whatever she steps on even mid-chase.
+	// A swing is still never cancelled: no target and no monster in face, as below.
+	if (SupervisorMagnetActive() && target < 0
+	    && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpUnderfoot(*player)) {
+		NoteOrder("pickup");
+		return;
+	}
 	if (floorPhase == FloorPhase::Clear && !chasePending && mission != 1 && target < 0
 	    && ApproachableMonster(*player, LootInterruptRadius()) < 0 && PickUpUnderfoot(*player)) {
 		NoteOrder("pickup");
@@ -1794,10 +1812,27 @@ bool HandleDeath(Player *player)
 	// the hero dies, and the animation mode may already have moved on.
 	if (player->_pmode == PM_DEATH || MyPlayerIsDead) {
 		deaths++;
+		OnSupervisorDeath();
 		if (NormalMode()) {
 			// Normal mode: a death means load the save. DoDeath must never reach
 			// MyPlayerIsDead/gamemenu_on(), so the hero stands up for the one frame it
 			// takes to reload; the real state then comes from the save file.
+			if (secondWindArmed) {
+				// A bought second wind: the hero rises where he fell, at full health, and the
+				// save/new-game machinery below never runs - the supervisor's paid cheat.
+				secondWindArmed = false;
+				SetPlayerHitPoints(*player, player->_pMaxHP);
+				player->_pInvincible = false;
+				CalcPlrInv(*player, false);
+				player->_pmode = PM_STAND;
+				MyPlayerIsDead = false;
+				NewPlrAnim(*player, player_graphic::Stand, player->_pdir);
+				player->Stop();
+				player->destAction = ACTION_NONE;
+				NoteMoment("Second wind! The supervisor pulls the hero back", UiFlags::ColorWhitegold);
+				Trace("bot: second wind spent, hero rises where he fell");
+				return true;
+			}
 			deathStreak++;
 			deathLevel = currlevel;
 			if (deathStreak >= DeathsBeforeNewGame - 1 && currlevel >= 2) {
