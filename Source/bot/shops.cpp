@@ -111,6 +111,12 @@ void FinishShopVisit()
 		break;
 	}
 	SetStatusHold(summary, 240);
+	// The chronicle keeps only the visits that actually produced something.
+	const bool noteworthy = shop.task == ShopTask::Upgrade || shop.task == ShopTask::Identify || shop.task == ShopTask::Repair
+	    || shop.task == ShopTask::Heal || (shop.task == ShopTask::Potions && shop.bought > 0)
+	    || ((shop.task == ShopTask::Sell || shop.task == ShopTask::SellMisc || shop.task == ShopTask::Stash) && shop.sold > 0);
+	if (noteworthy)
+		NoteMoment(summary, UiFlags::ColorUiSilverDark);
 	// Remember that this counter is done, so the bot walks away instead of turning back.
 	shop.goalSet = false;
 	if (shop.task == ShopTask::Sell) {

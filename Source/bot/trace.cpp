@@ -10,6 +10,7 @@
 #include "bot/log.h"
 #include "bot/settings.h"
 #include "bot/state.h"
+#include "levels/gendung.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -39,6 +40,7 @@ void StartRuntimeBot()
 	// last order.
 	SetStatusText("bot: started");
 	Trace("bot: started from the in-game panel");
+	NoteMoment("The bot takes the hero in hand", UiFlags::ColorUiGold);
 }
 
 namespace {
@@ -138,53 +140,64 @@ struct StatusPhrase {
 StatusPhrase PhraseFor(std::string_view kind)
 {
 	if (kind == "attack")
-		return { "attacking", "a monster" };
+		return { "Attacking", "a monster" };
 	if (kind == "chase" || kind == "chase-same" || kind == "chase-raw")
-		return { "chasing", "a monster" };
+		return { "Chasing", "a monster" };
 	if (kind == "pickup")
-		return { "picking up", "loot" };
+		return { "Picking up", "loot" };
 	if (kind == "object")
-		return { "opening", "a container" };
+		return { "Opening", "a container" };
 	if (kind == "door")
-		return { "opening", "a door" };
+		return { "Opening", "a door" };
 	if (kind == "stairs")
-		return wantTown ? StatusPhrase { "walking to", "town" } : StatusPhrase { "walking to", "the stairs down" };
+		return wantTown ? StatusPhrase { "Walking to", "town" } : StatusPhrase { "Walking to", "the stairs down" };
 	if (kind == "quest")
-		return { "walking to", "the quest" };
+		return { "Walking to", "the quest objective" };
 	if (kind == "talk")
-		return { "talking to", "someone" };
+		return { "Talking to", "one of the townsfolk" };
 	if (kind == "portal")
-		return { "walking to", "the portal" };
+		return { "Walking to", "the town portal" };
 	if (kind == "sector")
-		return { "walking to", "an unexplored tile" };
+		return { "Searching", "an unexplored corner of this floor" };
 	if (kind == "wander")
-		return { "walking to", "the next spot on this floor" };
+		return { "Wandering to", "the next unexplored corner" };
 	if (kind == "shoot" || kind == "shoot-step")
-		return { "casting at", "a monster" };
+		return { "Aiming at", "a monster" };
 	if (kind == "kite")
-		return { "falling back to", "open ground" };
+		return { "Falling back to", "open ground" };
 	if (kind == "hold-range")
-		return { "holding ground at", "range" };
+		return { "Keeping its distance from", "the monster" };
 	if (kind == "potion")
-		return { "drinking", "a potion" };
+		return { "Drinking", "a healing potion" };
 	if (kind == "mana-flask")
-		return { "drinking", "a mana potion" };
+		return { "Drinking", "a mana potion" };
 	if (kind == "elixir")
-		return { "drinking", "an elixir" };
+		return { "Drinking", "an elixir" };
 	if (kind == "mana-shield")
-		return { "recasting", "the mana shield" };
+		return { "Recasting", "the mana shield" };
 	if (kind == "heal-scroll")
-		return { "reading", "a healing scroll" };
+		return { "Reading", "a healing scroll" };
 	if (kind == "read")
-		return { "reading", "a book" };
+		return { "Reading", "the book" };
 	if (kind == "flee")
-		return { "retreating from", "a monster" };
+		return { "Retreating from", "a monster" };
 	if (kind == "order")
-		return { "following", "the order" };
+		return { "Following", "orders" };
 	if (kind == "unstick")
-		return { "getting out of", "a corner" };
+		return { "Working free", "from a corner" };
+	if (kind == "barrel")
+		return { "Smashing open", "a barrel" };
+	if (kind == "break-free attack")
+		return { "Fighting free of", "the monster blocking the way" };
 	// Every kind the bot issues has a phrase above; this line only keeps a future one readable.
-	return { "working on", "the current order" };
+	return { "Working on", "the current order" };
+}
+
+/** @brief The chronicle store: the last few noteworthy moments of the run. */
+std::deque<std::pair<std::string, UiFlags>> *ChronicleStore()
+{
+	static std::deque<std::pair<std::string, UiFlags>> lines;
+	return &lines;
 }
 
 char statusLive[160] = "";
@@ -225,23 +238,70 @@ void UpdateStatusText()
 	const bool idle = kind.empty() || kind == "idle";
 	if (idle) {
 		if (statusLive[0] == '\0')
-			std::snprintf(statusLive, sizeof(statusLive), "bot: starting up");
+			std::snprintf(statusLive, sizeof(statusLive), "The descent begins");
 		orderDetail[0] = '\0';
 		return;
 	}
 	const StatusPhrase phrase = PhraseFor(kind);
 	if (orderDetail[0] != '\0') {
-		std::snprintf(statusLive, sizeof(statusLive), "bot: %s %s", phrase.verb, orderDetail);
-	} else if (orderAt.x >= 0) {
-		// An order that carries a tile names it. "walking to (36,53)" can be checked against the
-		// trace; the vague sentence it replaces ("exploring the rest of the floor") could not.
-		std::snprintf(statusLive, sizeof(statusLive), "bot: %s (%d,%d)", phrase.verb, orderAt.x, orderAt.y);
+		std::snprintf(statusLive, sizeof(statusLive), "%s %s", phrase.verb, orderDetail);
 	} else {
-		std::snprintf(statusLive, sizeof(statusLive), "bot: %s %s", phrase.verb, phrase.fallback);
+		std::snprintf(statusLive, sizeof(statusLive), "%s %s", phrase.verb, phrase.fallback);
 	}
 	orderDetail[0] = '\0';
 }
 
 
+
+const std::deque<std::pair<std::string, UiFlags>> &ChronicleLines()
+{
+	return *ChronicleStore();
+}
+
+void NoteMoment(std::string_view text, UiFlags colour)
+{
+	std::string line(text);
+	if (!line.empty() && line[0] >= 'a' && line[0] <= 'z')
+		line[0] = static_cast<char>(line[0] - 'a' + 'A'); // chronicle lines are sentences
+	auto *lines = ChronicleStore();
+	lines->emplace_back(line, colour);
+	while (lines->size() > 8) {
+		lines->pop_front();
+	}
+	RecordEvent(line); // the log panel reads the same story, in the same colours
+}
+
+std::string FloorName(int level)
+{
+	const char *depth = "Cathedral";
+	switch (GetLevelType(level)) {
+	case DTYPE_TOWN:
+		depth = "Tristram";
+		break;
+	case DTYPE_CATACOMBS:
+		depth = "Catacombs";
+		break;
+	case DTYPE_CAVES:
+		depth = "Caves";
+		break;
+	case DTYPE_HELL:
+		depth = "Hell";
+		break;
+	case DTYPE_NEST:
+		depth = "Nest";
+		break;
+	case DTYPE_CRYPT:
+		depth = "Crypt";
+		break;
+	default:
+		depth = "Cathedral";
+		break;
+	}
+	if (level <= 0)
+		return "Tristram";
+	char line[64];
+	std::snprintf(line, sizeof(line), "%s, level %d", depth, level);
+	return line;
+}
 
 } // namespace devilution::bot

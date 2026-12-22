@@ -1485,7 +1485,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				// and already carries the "this door will not open" fallback.
 				int doorIndex = -1;
 				if (GetDoorIndex(door, doorIndex) && OperateDoor(*player, door, doorIndex)) {
-					SetOrderDetail("door");
+					SetOrderDetail("a door");
 					NoteOrder("door", door);
 					lastCombatTick = ticks;
 					TraceFmt("bot: the door at (%d,%d) blocks monster %d, opening it", door.x, door.y, target);
@@ -1493,7 +1493,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				return true;
 			}
 			if (PathTo(*player, doorStand, false)) {
-				SetOrderDetail("door");
+				SetOrderDetail("a door");
 				NoteOrder("door", doorStand);
 				attackedMonster = target;
 				lastCombatTick = ticks;
@@ -1583,7 +1583,7 @@ bool AttackOrApproach(Player *player, Point self, int target, int targetDistance
 				player->destAction = ACTION_NONE;
 				if (StepAway(*player, monsterTile)) {
 					kiteTick = ticks;
-					SetOrderDetail("kite");
+					SetOrderDetail("open ground");
 					NoteOrder("kite", self);
 					TraceFmt("bot: kites out of %d monsters on her, monster %d at %d tiles", NearbyMonsters(*player, 2), target, liveDistance);
 					lastCombatTick = ticks;

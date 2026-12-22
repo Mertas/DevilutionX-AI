@@ -4017,6 +4017,10 @@ void KillMyGolem()
 void M_StartKill(Monster &monster, const Player &player)
 {
 	bot::kills++; // the floor hud counts the run's kills; nothing else in the engine needs it
+	if (monster.isUnique() && !monster.isPlayerMinion()) {
+		const std::string_view name = monster.name();
+		bot::NoteMoment(fmt::format("Banished {}", name), UiFlags::ColorWhitegold);
+	}
 	StartMonsterDeath(monster, player, true);
 }
 

@@ -289,6 +289,10 @@ bool PickUpItemIndex(Player &player, int best)
 		    at.x, at.y, self.x, self.y, FreeInventoryCells(player), CanFitItemInInventory(player, Items[best]) ? 1 : 0);
 		const int type = static_cast<int>(Items[best]._itype);
 		const bool gold = Items[best]._itype == ItemType::Gold;
+		const bool pickedUnique = Items[best]._iMagical == ITEM_QUALITY_UNIQUE;
+		const bool pickedQuest = Items[best]._iClass == ICLASS_QUEST;
+		const StringOrView pickedNameHolder = Items[best].getName(); // owns the name while it is copied below
+		const std::string pickedName(pickedNameHolder.str().data(), pickedNameHolder.str().size());
 		// Everything but a potion or a scroll has to fit the pack grid as one block. With a
 		// fragmented pack AutoGetItem() cannot place a bow or a suit of armour, the hero says
 		// "I can't carry anymore" and the pile lands back on the same tile; asking first keeps
@@ -324,6 +328,11 @@ bool PickUpItemIndex(Player &player, int best)
 		townSoldOut = false;                // new loot, so the smith is worth another visit
 		packFull = false;                   // something fitted, so the pack is not the blocker
 		TraceFmt("bot: picked up item %d (type %d) at (%d, %d)", best, type, at.x, at.y);
+		if (pickedUnique) {
+			NoteMoment(std::string("Claimed the unique ") + pickedName, UiFlags::ColorWhitegold);
+		} else if (pickedQuest) {
+			NoteMoment(std::string("Found the quest piece ") + pickedName, UiFlags::ColorUiGold);
+		}
 		// An elixir of strength is a point of strength the moment it is opened, and a point
 		// wasted the moment it is not: the pack carried it to the stash for a hundred runs
 		// while the hero's attribute sat below the cap. Drink it while standing on the spot.

@@ -777,9 +777,11 @@ void UpdateHeroUpkeep(Player *player, Point self)
 	// Announce a level-up: the points it grants are spent just below, and a trace line that
 	// pairs the two makes the allocation easy to follow.
 	if (player->getCharacterLevel() != lastPlayerLevel) {
-		if (lastPlayerLevel >= 0)
+		if (lastPlayerLevel >= 0) {
 			TraceFmt("bot: hero level %d -> %d (hp %d/%d, %d stat point(s) to spend)",
 			    lastPlayerLevel, player->getCharacterLevel(), player->_pHitPoints, player->_pMaxHP, player->_pStatPts);
+			NoteMoment(std::string("Level ") + std::to_string(player->getCharacterLevel()) + " reached", UiFlags::ColorWhitegold);
+		}
 		lastPlayerLevel = player->getCharacterLevel();
 	}
 	// The farm after two deaths ends as soon as the hero is stronger.

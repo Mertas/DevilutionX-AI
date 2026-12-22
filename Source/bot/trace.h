@@ -6,8 +6,12 @@
  */
 #pragma once
 
+#include <deque>
+#include <string>
 #include <string_view>
+#include <utility>
 
+#include "DiabloUI/ui_flags.hpp"
 #include "engine/point.hpp"
 
 namespace devilution::bot {
@@ -42,6 +46,14 @@ std::string_view CurrentStatusText();
 
 /** @brief Replace the line with a fixed message (manual control, paused). */
 void SetStatusText(std::string_view text);
+
+/** @brief Record one noteworthy moment (kill, level-up, unique banished, floor, town, death) so the
+ *  on-screen chronicle can tell a story; the technical trace file stays a debug log. */
+void NoteMoment(std::string_view text, UiFlags colour);
+/** @brief Friendly names for the current floor ("Cathedral, level 3"); shared by hud and level code. */
+std::string FloorName(int level);
+/** @brief The chronicle lines, newest last; drawn by the hud. */
+const std::deque<std::pair<std::string, UiFlags>> &ChronicleLines();
 
 /** @brief Show @p text for @p holdTicks ticks (a summary; the live action takes over after). */
 void SetStatusHold(std::string_view text, int holdTicks);

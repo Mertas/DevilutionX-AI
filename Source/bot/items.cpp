@@ -282,6 +282,9 @@ bool WearIfBetter(Player &player, int slot)
 	const int newType = static_cast<int>(candidate._itype);
 	const int newValue = candidate._iIvalue;
 	const int oldValue = worn.isEmpty() ? 0 : worn._iIvalue;
+	const StringOrView newNameHolder = candidate.getName(); // owns the name while it is copied below
+	const std::string newName(newNameHolder.str().data(), newNameHolder.str().size());
+	const bool notableGear = candidate._iMagical != ITEM_QUALITY_NORMAL;
 	Item replaced;
 	if (!worn.isEmpty()) {
 		if (CanFitItemInInventory(player, worn)) {
@@ -307,6 +310,8 @@ bool WearIfBetter(Player &player, int slot)
 		TraceFmt("bot: the replaced piece (value %d) goes to the pack for sale", oldValue);
 	}
 	TraceFmt("bot: wearing item (type %d, value %d) instead of the worn piece (value %d)", newType, newValue, oldValue);
+	if (notableGear)
+		NoteMoment(std::string("Equipped ") + newName, UiFlags::ColorUiGold);
 	return true;
 }
 
