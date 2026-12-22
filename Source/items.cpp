@@ -1379,6 +1379,9 @@ _item_indexes GetItemIndexForDroppableItem(bool considerDropRate, tl::function_r
 			continue;
 		if (IsAnyOf(item.iSpell, SpellID::Resurrect, SpellID::HealOther) && !gbIsMultiplayer)
 			continue;
+		// Arena: the hall has no town by design - no scroll of town portal ever rides a drop.
+		if (gbArenaMode && i == IDI_PORTAL)
+			continue;
 		if (!isItemOkay(item))
 			continue;
 		cumulativeWeight += considerDropRate ? item.dropRate : 1;

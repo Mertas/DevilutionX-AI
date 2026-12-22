@@ -18,6 +18,7 @@
 
 #include "automap.h"
 #include "bot/trace.h"
+#include "diablo.h"
 #include "codec.h"
 #include "control.h"
 #include "cursor.h"
@@ -2595,6 +2596,13 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 		SaveGame();
 	}
 
+	// Arena: mode + depth from the stream tail, when the save carries them (an old save
+	// simply stops above). A hero restored this way comes back in the arena at her depth.
+	if (file.IsValid(sizeof(uint8_t) + sizeof(int32_t))) {
+		gbArenaMode = file.NextBool8();
+		ArenaLoadProgressFrom(file.NextBE<int32_t>());
+	}
+
 	gbIsHellfireSaveGame = gbIsHellfire;
 	return {};
 }
@@ -2834,6 +2842,12 @@ void SaveGameData(SaveWriter &saveWriter)
 
 	SaveAdditionalMissiles(saveWriter);
 	SaveLevelSeeds(saveWriter);
+
+	// Arena: the mode flag and the endless depth ride at the very end of the stream. An
+	// old save stops before them and LoadGame reads them only when the bytes are there,
+	// so neither format breaks. Each hero's slot carries her own depth.
+	file.WriteLE<uint8_t>(gbArenaMode ? 1 : 0);
+	file.WriteBE<int32_t>(ArenaRunHall());
 }
 
 bool TempLevelFileExists()

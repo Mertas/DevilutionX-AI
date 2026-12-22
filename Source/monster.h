@@ -41,6 +41,7 @@ enum monster_flag : uint16_t {
 	// clang-format off
 	MFLAG_HIDDEN          = 1 << 0,
 	MFLAG_LOCK_ANIMATION  = 1 << 1,
+	MFLAG_ARENA_WAVE      = 1 << 3,
 	MFLAG_ALLOW_SPECIAL   = 1 << 2,
 	MFLAG_TARGETS_MONSTER = 1 << 4,
 	MFLAG_GOLEM           = 1 << 5,
@@ -491,6 +492,15 @@ extern int MonsterKillCounts[NUM_MTYPES];
 extern bool sgbSaveSoundOn;
 
 tl::expected<void, std::string> PrepareUniqueMonst(Monster &monster, UniqueMonsterType monsterType, size_t miniontype, int bosspacksize, const UniqueMonsterData &uniqueMonsterData);
+
+// Arena: the boss wave. Spawns the hall's boss with its pack ringing the hero (or one
+// enhanced pack leader when the hall's depth has no named boss yet) and marks the returned
+// monsters so their loot is the only loot of the hall. Returns the boss type index
+// (a unique index when a named boss rose, -1 for a generic pack leader, -2 on failure).
+int ArenaSummonBoss();
+
+// Arena: true for a monster of the summoned boss wave (boss or its minions).
+bool MonsterIsArenaBossWave(const Monster &monster);
 void InitLevelMonsters();
 tl::expected<void, std::string> GetLevelMTypes();
 tl::expected<size_t, std::string> AddMonsterType(_monster_id type, placeflag placeflag);

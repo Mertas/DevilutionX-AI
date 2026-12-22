@@ -29,6 +29,7 @@
 #include "levels/trigs.h"
 #include "lighting.h"
 #include "monster.h"
+#include "diablo.h"
 #include "multi.h"
 #include "options.h"
 #include "spells.h"
@@ -3387,9 +3388,15 @@ void ProcessTownPortal(Missile &missile)
 		if (player.plractive && player.isOnActiveLevel() && !player._pLvlChanging && player._pmode == PM_STAND && player.position.tile == missile.position.tile) {
 			ClrPlrPath(player);
 			if (&player == MyPlayer) {
-				// Arena: the portal is the way back to town (potions, selling loot).
-				NetSendCmdParam1(true, CMD_WARP, missile._misource);
-				player._pmode = PM_NEWLVL;
+				if (gbArenaMode && player.position.tile == ArenaPortalTarget()) {
+					// Arena: this is the red portal to the next hall. ArenaTick (which runs
+					// after missile processing) descends the depth counter and starts the
+					// next hall; warping to town here would steal the descent.
+				} else {
+					// Arena: any other portal is the way back to town (potions, selling loot).
+					NetSendCmdParam1(true, CMD_WARP, missile._misource);
+					player._pmode = PM_NEWLVL;
+				}
 			}
 		}
 	}
