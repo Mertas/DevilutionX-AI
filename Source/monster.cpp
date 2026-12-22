@@ -1622,6 +1622,10 @@ void MonsterTalk(Monster &monster)
 {
 	M_StartStand(monster, monster.direction);
 	monster.goal = MonsterGoal::Talking;
+	// Arena: the keeper's lines are shown by TalktoMonster (once per conversation, when
+	// the hero arrives) - the per-tick dispatch would re-show them every frame.
+	if ((monster.flags & MFLAG_ARENA_NPC) != 0)
+		return;
 	if (effect_is_playing(Speeches[monster.talkMsg].sfxnr))
 		return;
 	InitQTextMsg(monster.talkMsg);
@@ -4964,6 +4968,18 @@ void TalktoMonster(Player &player, Monster &monster)
 		}
 	}
 
+	if ((monster.flags & MFLAG_ARENA_NPC) != 0 && MyPlayer == &player) {
+		// Arena: the keeper beside the red portal. Each talk shows the next line of his
+		// arena lore; the trade line arms his counter, which ArenaTick opens once the
+		// text window closes, and the cycle starts over.
+		InitQTextMsg(monster.talkMsg);
+		if (monster.talkMsg == TEXT_ARENA5) {
+			monster.talkMsg = TEXT_ARENA1;
+			ArenaArmNpcShop();
+		} else {
+			monster.talkMsg = static_cast<_speech_id>(static_cast<int>(monster.talkMsg) + 1);
+		}
+	}
 	if (monster.uniqueType == UniqueMonsterType::Garbud && MyPlayer == &player) {
 		if (monster.talkMsg == TEXT_GARBUD1) {
 			Quests[Q_GARBUD]._qactive = QUEST_ACTIVE;

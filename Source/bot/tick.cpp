@@ -656,9 +656,8 @@ void Tick()
 	BreakStuckAnimations(player, self);
 	NormalModeUpkeep(player);
 	if (gbArenaMode && leveltype != DTYPE_TOWN) {
-		// Arena: the stairs down open when the hall is empty, but the walk to them waits for the
-		// loot sweep and for the town trip that loot has earned: cast a scroll of town portal,
-		// sell and restock, step back through it, and only then go down.
+		// Arena: the red portal waits for the loot sweep and for the keeper's counter: sell
+		// the boss hall's junk and restock the flasks at his side, and only then go down.
 		// In town this block must stay out of the way: ArenaPortalTarget is a hall tile, and
 		// ordering a walk to it from Tristram re-routed every shop errand to a spot that does
 		// not exist there - the hero shuttled between the pad and Adria until the clock ran out.
@@ -673,6 +672,11 @@ void Tick()
 		// stuck-loot clauses stay as valves for what the grid cannot see.
 		const bool lootLeftNow = LootLeft(*player);
 		const bool lootDone = !lootLeftNow || FreeInventoryCells(*player) <= 2 || (lootStuckSince >= 0 && ticks - lootStuckSince > LootGiveUpTicks);
+		// The keeper first: a full pack and empty flasks are settled at his counter before
+		// the descent, one round of business per hall. (No town trips in the arena - GoTown
+		// refuses them, so this counter is the only shop the run will ever see.)
+		if (arenaPortal.x >= 0 && lootDone && !IsBusy(*player) && ArenaShopStep(*player))
+			return;
 		if (arenaPortal.x >= 0 && !wantTown && lootDone && !IsBusy(*player) && player->position.tile != arenaPortal && PathTo(*player, arenaPortal, false)) {
 			lastOrderWhy = "arena portal";
 			// Once per portal, not once per tick: the walk re-orders PathTo every frame and the

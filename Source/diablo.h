@@ -106,6 +106,14 @@ int ArenaRunHall();
 // Arena: restore the endless depth from a save (LoadGame tail). Also turns the bot on for
 // an arena run loaded from a save, so the run moves from its first tick.
 void ArenaLoadProgressFrom(int depth);
+
+// Arena: the tile the keeper beside the red portal stands on, or (-1,-1) while no
+// keeper has taken his place in this hall.
+Point ArenaNpcTile();
+
+// Arena: the keeper's trade line was spoken (monster.cpp) - his counter opens as soon
+// as the text window closes (ArenaTick).
+void ArenaArmNpcShop();
 // Arena: true while the staircase down of this hall is placed and the tile belongs to its
 // landing. Stepping there moves the hero on to the next hall, so a pile of loot lying on it
 // can never be picked up - it must not keep the loot pass alive.

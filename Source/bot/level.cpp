@@ -139,15 +139,16 @@ bool FindStair(const Player &player, const int *messages, int count, Point &resu
 void GoTown(Player &player, const char *why)
 {
 	if (gbArenaMode) {
-		// Arena has no stairs up: a trip home is a walk into the portal - either the one a
-		// scroll opens now, or the free one that already stands on the floor once the hall is
-		// swept. Refusing the trip because the pack holds no scroll left the bot standing in
-		// the hall with a full pack and an open portal two tiles away.
-		if (CountPortalScrolls(player) == 0 && TownPortalOnThisFloor().x < 0 && !MageCanCastTownPortal(player)) {
-			Trace("bot: arena - no portal scroll, fighting on");
-			wantTown = false;
-			return;
+		// Arena: there is no town to go to. The keeper beside the red portal is the shop
+		// and the run only ever goes deeper, so a town trip is never ordered here - a full
+		// pack or an empty belt is settled at his counter when the portal opens.
+		wantTown = false;
+		static int lastArenaTownTrace = -100000;
+		if (ticks - lastArenaTownTrace > 600) {
+			lastArenaTownTrace = ticks;
+			Trace("bot: arena - no town trips, the keeper is the shop");
 		}
+		return;
 	}
 	if (currlevel == 0)
 		return;

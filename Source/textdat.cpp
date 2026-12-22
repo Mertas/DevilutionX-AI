@@ -645,6 +645,11 @@ const Speech Speeches[] = {
 	{ N_("In Spiritu Sanctum."), true, SfxID::Warrior54 },
 	{ N_("Praedictum Otium."), true, SfxID::Warrior55 },
 	{ N_("Efficio Obitus Ut Inimicus."), true, SfxID::Warrior56 },
+	{ N_(/* TRANSLATORS: Quest dialog spoken by the Arena Keeper */ "Ah, another climber reaches the red door. Gharbad keeps the counter here, between halls. Gold for your loot, wares for your gold - that is the whole of the law in this place."), true, SfxID::None },
+	{ N_(/* TRANSLATORS: Quest dialog spoken by the Arena Keeper */ "No town waits below, friend. No stairs, no blue portals - only the red door, and it opens for the dead. Kill the boss and his pack, and the door is yours."), true, SfxID::None },
+	{ N_(/* TRANSLATORS: Quest dialog spoken by the Arena Keeper */ "The vermin of the hall carry nothing but flasks - drink deep, you will need them. Real treasure rides with the boss. Everyone knows that. Everyone who lives, anyway."), true, SfxID::None },
+	{ N_(/* TRANSLATORS: Quest dialog spoken by the Arena Keeper */ "The deeper the hall, the darker the prize. Butchers, kings, traitors... and deeper still, the Lord of Terror himself takes the counter. He pays in nightmares."), true, SfxID::None },
+	{ N_(/* TRANSLATORS: Quest dialog spoken by the Arena Keeper */ "Enough talk. Your pack looks heavy and your purse looks light - shall we trade?"), true, SfxID::None },
 	/**
 	{ N_("Please help....! I barely escaped from....... The Butcher...! He killed.... My wife... My children! I beg of you...... In the name of God......... Avenge them........."), true, SfxID::WoundedTownsmanOld },
 	{ N_("*retching* Listen, listen. I don't even like worms. Don't tell me about yer worms! I don't want yer worms! Nope, no thanks! *slight hiccup/gag* No worms for me."), true, SfxID::Farnham5 },

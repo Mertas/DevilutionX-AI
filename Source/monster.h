@@ -41,6 +41,7 @@ enum monster_flag : uint16_t {
 	// clang-format off
 	MFLAG_HIDDEN          = 1 << 0,
 	MFLAG_LOCK_ANIMATION  = 1 << 1,
+	MFLAG_ARENA_NPC       = 1 << 13,
 	MFLAG_ARENA_WAVE      = 1 << 3,
 	MFLAG_ALLOW_SPECIAL   = 1 << 2,
 	MFLAG_TARGETS_MONSTER = 1 << 4,
