@@ -132,6 +132,33 @@ enum ArenaBoost : int {
 	ArenaBoostWeapon,
 	ArenaBoostHpHuge,
 	ArenaBoostAllBig,
+	ArenaBoostHealNow,
+	ArenaBoostManaNow,
+	ArenaBoostPotionDrop,
+	ArenaBoostFlatDam,
+	ArenaBoostResWard,
+	ArenaBoostMidas,
+	ArenaBoostSpellLearn,
+	ArenaBoostRegenHp,
+	ArenaBoostRegenMp,
+	ArenaBoostCrit,
+	ArenaBoostLifesteal,
+	ArenaBoostReduce,
+	ArenaBoostElixirStr,
+	ArenaBoostElixirDex,
+	ArenaBoostElixirMag,
+	ArenaBoostElixirVit,
+	ArenaBoostTrinket,
+	ArenaBoostFlatDamBig,
+	ArenaBoostDmgAmp,
+	ArenaBoostBoomKill,
+	ArenaBoostNova,
+	ArenaBoostPhoenix,
+	ArenaBoostGolemPal,
+	ArenaBoostFreeCast,
+	ArenaBoostWeaponBig,
+	ArenaBoostSecondWind,
+	ArenaBoostAegis,
 	ArenaBoostCount,
 };
 
@@ -144,6 +171,38 @@ std::string ArenaBoonsSummary();
 // is frozen: GameLogic returns early and only the cards are drawn and polled.
 bool ArenaDraftOpen();
 void ArenaDraftDraw(const Surface &out);
+
+/** Arena: everything the taken cards add up to, recomputed from the counts on demand.
+ *  Combos are derived here too (Blood Hunter: crit+lifesteal; Inferno: amp+boom;
+ *  Immortal: phoenix+regen; Archmage: spell picks+free casts). */
+struct ArenaPassives {
+	int flatDam = 0;            ///< added to _pDamageMod (CalcPlrInv hook)
+	int dmgAmpPct = 0;          ///< % on hero-caused damage (ApplyMonsterDamage)
+	int critPct = 0;            ///< % chance of a x3 hit
+	int lifestealPct = 0;       ///< % of damage dealt healed back
+	int reductionPct = 0;       ///< % less damage taken (ApplyPlrDamage)
+	int freeCastPct = 0;        ///< % of spells cast for free
+	int potionDropBonusPct = 0; ///< extra vermin potion-drop chance
+	int boomPct = 0;            ///< % chance a hero kill explodes
+	int novaCards = 0;          ///< cards of the periodic nova aura
+	int regenHpPerSec = 0;      ///< whole life points per second
+	int regenMpPerSec = 0;      ///< whole mana points per second
+	int resistAll = 0;          ///< added to every resistance (capped in the hook)
+	int midasCards = 0;         ///< bonus gold piles from boss-wave kills
+	int cheatCharges = 0;       ///< phoenix feathers still in hand
+	bool bloodHunter = false;   ///< combo: crits lifesteal double
+	bool inferno = false;       ///< combo: explosions bite harder and oftener
+	bool immortalCombo = false; ///< combo: the feather restores 60% instead of 40%
+};
+
+ArenaPassives ArenaGetPassives();
+/// CalcPlrInv hook: fold the stat passives (flat damage, resists) into the recalc.
+void ArenaApplyStatPassives(Player &player);
+/// ApplyPlrDamage hook: spend a phoenix feather to refuse a death.
+bool ArenaConsumeCheatDeath();
+int ArenaCheatUsedOf();
+/// M_StartKill hook: the Walking Bomb goes off.
+void ArenaOnKillExplosion(const Monster &monster, const Player &player);
 // Arena: true while the staircase down of this hall is placed and the tile belongs to its
 // landing. Stepping there moves the hero on to the next hall, so a pile of loot lying on it
 // can never be picked up - it must not keep the loot pass alive.

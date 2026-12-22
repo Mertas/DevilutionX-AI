@@ -42,6 +42,7 @@
 #include "objects.h"
 #include "options.h"
 #include "player.h"
+#include "diablo.h"
 #include "qol/autopickup.h"
 #include "qol/floatingnumbers.h"
 #include "qol/stash.h"
@@ -651,7 +652,7 @@ bool PlrHitMonst(Player &player, Monster &monster, bool adjacentDamage = false)
 			dam = monster.hitPoints; /* ensure monster is killed with one hit */
 		}
 #endif
-		ApplyMonsterDamage(DamageType::Physical, monster, dam);
+		ApplyMonsterDamage(DamageType::Physical, monster, dam, &player);
 	}
 
 	int skdam = 0;
@@ -3676,6 +3677,12 @@ void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP /*
 		}
 	}
 
+	// Arena: Stone Skin - the hero simply takes less of every hit.
+	if (&player == MyPlayer && gbArenaMode && totalDamage > 0) {
+		const int pct = ArenaGetPassives().reductionPct;
+		if (pct > 0)
+			totalDamage = totalDamage * (100 - pct) / 100;
+	}
 	if (totalDamage == 0)
 		return;
 
@@ -3689,6 +3696,12 @@ void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP /*
 	int minHitPoints = minHP << 6;
 	if (player._pHitPoints < minHitPoints) {
 		SetPlayerHitPoints(player, minHitPoints);
+	}
+	// Arena: a phoenix feather in hand refuses the death and stands the hero back up.
+	if (&player == MyPlayer && gbArenaMode && player._pHitPoints <= 0 && minHitPoints == 0 && ArenaConsumeCheatDeath()) {
+		const int restore = player._pMaxHP * (ArenaGetPassives().immortalCombo ? 3 : 2) / 5;
+		SetPlayerHitPoints(player, restore);
+		bot::TraceFmt("arena: death refused at %d hp - the feather burns", restore >> 6);
 	}
 	if (player._pHitPoints >> 6 <= 0) {
 		SyncPlrKill(player, deathReason);

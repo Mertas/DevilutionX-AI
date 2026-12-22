@@ -272,7 +272,7 @@ bool MonsterMHit(const Player &player, int monsterId, int mindam, int maxdam, in
 	}
 
 	if (&player == MyPlayer)
-		ApplyMonsterDamage(damageType, monster, dam);
+		ApplyMonsterDamage(damageType, monster, dam, &player);
 
 	if (monster.hitPoints >> 6 <= 0) {
 		M_StartKill(monster, player);

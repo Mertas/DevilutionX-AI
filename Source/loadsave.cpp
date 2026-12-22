@@ -2606,8 +2606,16 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 	if (auto archive = OpenSaveArchive(gSaveNumber)) {
 		size_t memberLen = 0;
 		if (auto member = ReadArchive(*archive, "arena", &memberLen)) {
-			if (memberLen >= 8 && LoadLE32(member.get()) == LoadLE32("AREB"))
-				ArenaLoadBoosts(member.get() + 8, static_cast<int>((memberLen - 8) / sizeof(int32_t)));
+			if (memberLen >= 8 && LoadLE32(member.get()) == LoadLE32("AREB")) {
+				const int version = static_cast<int>(LoadLE32(member.get() + 4));
+				const int avail = static_cast<int>((memberLen - 8) / sizeof(int32_t));
+				int cheatUsed = 0;
+				if (version >= 2 && avail > ArenaBoostCount) {
+					const auto *p = reinterpret_cast<const unsigned char *>(member.get() + 8 + ArenaBoostCount * sizeof(int32_t));
+					cheatUsed = static_cast<int>((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]);
+				}
+				ArenaLoadBoosts(member.get() + 8, avail, cheatUsed);
+			}
 		}
 	}
 
@@ -2862,9 +2870,10 @@ void SaveGameData(SaveWriter &saveWriter)
 	// character sheet) without ever re-applying them.
 	SaveHelper arenaFile(saveWriter, "arena", 256);
 	arenaFile.WriteLE<uint32_t>(LoadLE32("AREB"));
-	arenaFile.WriteLE<uint32_t>(1); // version
+	arenaFile.WriteLE<uint32_t>(2); // version: 2 adds the burned phoenix feathers
 	for (int i = 0; i < ArenaBoostCount; i++)
 		arenaFile.WriteBE<int32_t>(ArenaBoostCountOf(i));
+	arenaFile.WriteBE<int32_t>(ArenaCheatUsedOf());
 }
 
 bool TempLevelFileExists()

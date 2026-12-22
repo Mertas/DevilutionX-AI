@@ -187,6 +187,9 @@ bool gArenaShopPending = false;
  *  member and survive death). */
 int gArenaBoostCounts[ArenaBoostCount] = {};
 
+/** Arena: phoenix feathers already burned (persisted in the member's version-2 tail). */
+int gArenaCheatUsed = 0;
+
 /** Arena: the depth the last draft was offered at. A mismatch with the run depth (new
  *  game, or a descent through the red portal) opens the next draft. */
 int gArenaDraftedDepth = 0;
@@ -257,6 +260,33 @@ constexpr ArenaBoostInfo ArenaBoostInfos[ArenaBoostCount] = {
 	{ "The Fated Blade", 2 },
 	{ "Titan's Heart", 2 },
 	{ "Ascension", 2 },
+	{ "Second Breakfast", 0 },
+	{ "Long Drink", 0 },
+	{ "Dead Man's Flask", 0 },
+	{ "Sharpening Stone", 0 },
+	{ "Ward Charm", 0 },
+	{ "Midas Glove", 0 },
+	{ "New Trick", 1 },
+	{ "Troll Blood", 1 },
+	{ "Mana Spring", 1 },
+	{ "Lucky Horseshoe", 1 },
+	{ "Vampiric Draught", 1 },
+	{ "Stone Skin", 1 },
+	{ "Elixir of the Mountain", 1 },
+	{ "Elixir of the Wind", 1 },
+	{ "Elixir of the Deep", 1 },
+	{ "Elixir of the Oak", 1 },
+	{ "Trinket Box", 1 },
+	{ "Runed Whetstone", 1 },
+	{ "Slayer's Mark", 2 },
+	{ "Walking Bomb", 2 },
+	{ "Sun Relic", 2 },
+	{ "Phoenix Feather", 2 },
+	{ "Get a Friend", 2 },
+	{ "Mana? Never Met Her", 2 },
+	{ "The Fated Blade, Again", 2 },
+	{ "Second Wind", 2 },
+	{ "Aegis of the Patient", 2 },
 };
 
 /** Arena: the card's promise, in words. */
@@ -276,12 +306,50 @@ std::string ArenaBoostDesc(ArenaBoost boost)
 	case ArenaBoostWeapon: return "A magic weapon of your kind";
 	case ArenaBoostHpHuge: return "+80 max Life";
 	case ArenaBoostAllBig: return "+4 to all attributes";
+	case ArenaBoostHealNow: return "Heal 30% of max Life now";
+	case ArenaBoostManaNow: return "Restore all Mana now";
+	case ArenaBoostPotionDrop: return "+12% potion drops";
+	case ArenaBoostFlatDam: return "+2 damage";
+	case ArenaBoostResWard: return "+3 to all resistances";
+	case ArenaBoostMidas: return "Boss kills drop bonus gold";
+	case ArenaBoostSpellLearn: return "Learn a random spell";
+	case ArenaBoostRegenHp: return "+2 Life/sec regeneration";
+	case ArenaBoostRegenMp: return "+2 Mana/sec regeneration";
+	case ArenaBoostCrit: return "+6% crit chance (x3)";
+	case ArenaBoostLifesteal: return "Heal 4% of damage dealt";
+	case ArenaBoostReduce: return "Take 8% less damage";
+	case ArenaBoostElixirStr: return "+3 Strength";
+	case ArenaBoostElixirDex: return "+3 Dexterity";
+	case ArenaBoostElixirMag: return "+3 Magic";
+	case ArenaBoostElixirVit: return "+3 Vitality";
+	case ArenaBoostTrinket: return "A magic ring or amulet";
+	case ArenaBoostFlatDamBig: return "+4 damage";
+	case ArenaBoostDmgAmp: return "+12% all damage";
+	case ArenaBoostBoomKill: return "20% chance kills explode";
+	case ArenaBoostNova: return "A periodic nova of fire";
+	case ArenaBoostPhoenix: return "Cheat death once (a charge)";
+	case ArenaBoostGolemPal: return "Summon a golem companion";
+	case ArenaBoostFreeCast: return "15% of casts are free";
+	case ArenaBoostWeaponBig: return "Reforge your weapon, greater";
+	case ArenaBoostSecondWind: return "Full Life and Mana now";
+	case ArenaBoostAegis: return "+10 to all resistances";
 	default: return "";
 	}
 }
 
 /** Arena: a card the hero can actually take right now (a spell card needs a learned
  *  spell, a weapon card a weapon in hand). */
+/** Arena: the spells the New Trick card can teach (heroic, arena-appropriate). */
+constexpr SpellID ArenaTeachableSpells[] = {
+	SpellID::Firebolt, SpellID::Lightning, SpellID::Flash, SpellID::FireWall,
+	SpellID::Infravision, SpellID::Phasing, SpellID::ManaShield, SpellID::Fireball,
+	SpellID::Guardian, SpellID::ChainLightning, SpellID::FlameWave, SpellID::Nova,
+	SpellID::Inferno, SpellID::Teleport, SpellID::Apocalypse, SpellID::ChargedBolt,
+	SpellID::HolyBolt, SpellID::Telekinesis, SpellID::BloodStar, SpellID::BoneSpirit,
+	SpellID::Immolation, SpellID::RingOfFire, SpellID::Berserk, SpellID::Reflect,
+	SpellID::StoneCurse, SpellID::DoomSerpents, SpellID::LightningWall, SpellID::Golem,
+};
+
 bool ArenaBoostAvailable(ArenaBoost boost)
 {
 	if (boost == ArenaBoostSpell) {
@@ -291,9 +359,65 @@ bool ArenaBoostAvailable(ArenaBoost boost)
 		}
 		return false;
 	}
-	if (boost == ArenaBoostWeapon)
+	if (boost == ArenaBoostSpellLearn) {
+		for (const SpellID spell : ArenaTeachableSpells) {
+			if (MyPlayer->_pSplLvl[static_cast<int8_t>(spell)] == 0)
+				return true;
+		}
+		return false;
+	}
+	if (boost == ArenaBoostWeapon || boost == ArenaBoostWeaponBig)
 		return MyPlayer->InvBody[INVLOC_HAND_RIGHT].IDidx != IDI_NONE;
+	if (boost == ArenaBoostHealNow)
+		return MyPlayer->_pHitPoints < MyPlayer->_pMaxHP;
+	if (boost == ArenaBoostSecondWind)
+		return MyPlayer->_pHitPoints < MyPlayer->_pMaxHP || MyPlayer->_pMana < MyPlayer->_pMaxMana;
 	return true;
+}
+
+/** Arena: forge one item straight into the pack (or at the hero's feet when the
+ *  pack is full). The engine rolls affixes, prices and uniques for real. */
+void ArenaGrantItem(_item_indexes idx, int ilvl, int uper)
+{
+	Item item;
+	SetupAllItems(*MyPlayer, item, idx, static_cast<uint32_t>(GenerateRnd(1000000000)), ilvl, uper, true, false);
+	if (!AutoPlaceItemInInventory(*MyPlayer, item, false)) {
+		const Point pos = MyPlayer->position.tile;
+		PlaceItemInWorld(std::move(item), WorldTilePosition { static_cast<WorldTileCoord>(pos.x), static_cast<WorldTileCoord>(pos.y) });
+	}
+}
+
+/** Arena: the Fated Blade cards. Forge @p candidates weapons of the hero's current
+ *  kind and keep the best - if it beats the one in hand it swaps in on the spot (the
+ *  old weapon goes to the pack, or to the floor when the pack is full). */
+void ArenaGrantWeapon(int ilvl, int uper, int candidates)
+{
+	Player &player = *MyPlayer;
+	Item &hand = player.InvBody[INVLOC_HAND_RIGHT];
+	const _item_indexes idx = hand.IDidx;
+	Item best;
+	int bestDam = -1;
+	for (int i = 0; i < candidates; i++) {
+		Item cand;
+		SetupAllItems(player, cand, idx, static_cast<uint32_t>(GenerateRnd(1000000000)), ilvl, uper, true, false);
+		const int dam = cand._iMinDam + cand._iMaxDam;
+		if (dam > bestDam) {
+			bestDam = dam;
+			best = cand;
+		}
+	}
+	const int handDam = hand._iMinDam + hand._iMaxDam;
+	if (bestDam > handDam) {
+		Item old = hand;
+		hand = best;
+		CalcPlrInv(player, true);
+		if (!AutoPlaceItemInInventory(player, old, false)) {
+			const Point pos = player.position.tile;
+			PlaceItemInWorld(std::move(old), WorldTilePosition { static_cast<WorldTileCoord>(pos.x), static_cast<WorldTileCoord>(pos.y) });
+		}
+	} else {
+		ArenaGrantItem(idx, ilvl, uper);
+	}
 }
 
 void ArenaApplyBoost(ArenaBoost boost)
@@ -359,13 +483,9 @@ void ArenaApplyBoost(ArenaBoost boost)
 			player._pSplLvl[best] = static_cast<int8_t>(player._pSplLvl[best] + 1);
 		break;
 	}
-	case ArenaBoostWeapon: {
-		const Item &hand = player.InvBody[INVLOC_HAND_RIGHT];
-		const int ilvl = std::max(player.getCharacterLevel() * 2, currlevel + 8);
-		(void)ilvl;
-		CreateMagicWeapon(player.position.tile, hand._itype, static_cast<int>(hand.IDidx), false, false);
+	case ArenaBoostWeapon:
+		ArenaGrantWeapon(std::max(player.getCharacterLevel() * 2, currlevel + 8), 1, 1);
 		break;
-	}
 	case ArenaBoostHpHuge:
 		player._pMaxHPBase += 80 << 6;
 		player._pHPBase += 80 << 6;
@@ -377,9 +497,65 @@ void ArenaApplyBoost(ArenaBoost boost)
 		addMag(4);
 		addVit(4);
 		break;
+	case ArenaBoostHealNow: {
+		const int heal = player._pMaxHP * 3 / 10;
+		player._pHitPoints = std::min(player._pMaxHP, player._pHitPoints + heal);
+		player._pHPBase = std::min(player._pMaxHPBase, player._pHPBase + heal);
+		break;
+	}
+	case ArenaBoostManaNow:
+		player._pMana = player._pMaxMana;
+		player._pManaBase = player._pMaxManaBase;
+		break;
+	case ArenaBoostElixirStr: player._pBaseStr += 3; break;
+	case ArenaBoostElixirDex: player._pBaseDex += 3; break;
+	case ArenaBoostElixirMag: addMag(3); break;
+	case ArenaBoostElixirVit: addVit(3); break;
+	case ArenaBoostSpellLearn: {
+		SpellID known[32];
+		int knownCount = 0;
+		for (const SpellID spell : ArenaTeachableSpells) {
+			if (player._pSplLvl[static_cast<int8_t>(spell)] == 0 && knownCount < 32)
+				known[knownCount++] = spell;
+		}
+		if (knownCount > 0) {
+			const SpellID spell = known[GenerateRnd(knownCount)];
+			player._pSplLvl[static_cast<int8_t>(spell)] = 1;
+			bot::TraceFmt("arena: new trick learned (spell %d)", static_cast<int>(spell));
+		}
+		break;
+	}
+	case ArenaBoostTrinket:
+		ArenaGrantItem(GenerateRnd(2) == 0 ? IDI_INFRARING : IDI_OPTAMULET, player.getCharacterLevel() * 2 + 6, 1);
+		break;
+	case ArenaBoostWeaponBig:
+		ArenaGrantWeapon(player.getCharacterLevel() * 3 + 15, 15, 2);
+		break;
+	case ArenaBoostSecondWind:
+		player._pHitPoints = player._pMaxHP;
+		player._pHPBase = player._pMaxHPBase;
+		player._pMana = player._pMaxMana;
+		player._pManaBase = player._pMaxManaBase;
+		break;
+	case ArenaBoostGolemPal:
+		ArenaSpawnGolemCompanion();
+		break;
 	default: break;
 	}
 	gArenaBoostCounts[boost]++;
+	// Combos complete the moment their second half is taken - name them in the trace.
+	{
+		const auto owned = [&boost](ArenaBoost other) { return gArenaBoostCounts[other]; };
+		const bool bloodHunter = boost == ArenaBoostCrit || boost == ArenaBoostLifesteal;
+		if (bloodHunter && owned(ArenaBoostCrit) >= 1 && owned(ArenaBoostLifesteal) >= 1 && owned(boost) == 1)
+			bot::Trace("arena: COMBO - Blood Hunter (crits feed the vampire double)");
+		if ((boost == ArenaBoostDmgAmp || boost == ArenaBoostBoomKill) && owned(ArenaBoostDmgAmp) >= 1 && owned(ArenaBoostBoomKill) >= 1 && owned(boost) == 1)
+			bot::Trace("arena: COMBO - Inferno (explosions bite harder and oftener)");
+		if ((boost == ArenaBoostPhoenix || boost == ArenaBoostRegenHp) && owned(ArenaBoostPhoenix) >= 1 && owned(ArenaBoostRegenHp) >= 1 && owned(boost) == 1)
+			bot::Trace("arena: COMBO - Immortal (the feather restores 60%)");
+		if ((boost == ArenaBoostFreeCast || boost == ArenaBoostSpell) && owned(ArenaBoostFreeCast) >= 1 && owned(ArenaBoostSpell) >= 2 && owned(boost) == 1)
+			bot::Trace("arena: COMBO - Archmage (free casts come cheaper still)");
+	}
 	CalcPlrInv(player, true);
 	player._pHitPoints = std::min(player._pHitPoints, player._pMaxHP);
 	player._pHPBase = std::min(player._pHPBase, player._pMaxHPBase);
@@ -767,6 +943,46 @@ void ArenaTick()
 	// forget it - the gate below reopens it once the hall is cleared.
 	if (gbArenaPortalUp && !ArenaPortalMissileAlive())
 		gbArenaPortalUp = false;
+	// Arena: the passive upkeep - Troll Blood and Mana Spring trickle, and the Sun
+	// Relic's nova every few seconds. Accumulators are milli-units of a 1/64 point.
+	{
+		static int regenAccHp = 0;
+		static int regenAccMp = 0;
+		static int novaTick = 0;
+		const ArenaPassives passives = ArenaGetPassives();
+		if (passives.regenHpPerSec > 0 && MyPlayer->_pHitPoints > 0 && MyPlayer->_pHitPoints < MyPlayer->_pMaxHP) {
+			regenAccHp += passives.regenHpPerSec * 64 * 50;
+			const int heal = regenAccHp / 1000;
+			regenAccHp -= heal * 1000;
+			if (heal > 0) {
+				MyPlayer->_pHitPoints = std::min(MyPlayer->_pMaxHP, MyPlayer->_pHitPoints + heal);
+				MyPlayer->_pHPBase = std::min(MyPlayer->_pMaxHPBase, MyPlayer->_pHPBase + heal);
+			}
+		}
+		if (passives.regenMpPerSec > 0 && MyPlayer->_pMana > 0 && MyPlayer->_pMana < MyPlayer->_pMaxMana) {
+			regenAccMp += passives.regenMpPerSec * 64 * 50;
+			const int gain = regenAccMp / 1000;
+			regenAccMp -= gain * 1000;
+			if (gain > 0) {
+				MyPlayer->_pMana = std::min(MyPlayer->_pMaxMana, MyPlayer->_pMana + gain);
+				MyPlayer->_pManaBase = std::min(MyPlayer->_pMaxManaBase, MyPlayer->_pManaBase + gain);
+			}
+		}
+		if (passives.novaCards > 0 && MyPlayer->_pHitPoints > 0 && ++novaTick >= 90) {
+			novaTick = 0;
+			const int damage = (10 + MyPlayer->getCharacterLevel() * 2 + passives.novaCards * 8) << 6;
+			const Point at = MyPlayer->position.tile;
+			for (size_t i = 0; i < MaxMonsters; i++) {
+				Monster &monster = Monsters[i];
+				if (monster.isInvalid || monster.hitPoints <= 0)
+					continue;
+				const int dx = std::abs(monster.position.tile.x - at.x);
+				const int dy = std::abs(monster.position.tile.y - at.y);
+				if (std::max(dx, dy) <= 3)
+					ApplyMonsterDamage(DamageType::Fire, monster, damage, MyPlayer);
+			}
+		}
+	}
 	// Arena: the last handful of hall monsters calls the boss. Nine or fewer standing
 	// monsters is the tell (the same count that used to open the stairs): the wave rises
 	// around the hero and its loot becomes the hall's only loot.
@@ -879,7 +1095,7 @@ void ArenaResetBoosts()
 		count = 0;
 }
 
-void ArenaLoadBoosts(const std::byte *data, int count)
+void ArenaLoadBoosts(const std::byte *data, int count, int cheatUsed)
 {
 	// Counts only: the hero's saved base stats already carry the boosts themselves.
 	const auto *bytes = reinterpret_cast<const unsigned char *>(data);
@@ -888,6 +1104,84 @@ void ArenaLoadBoosts(const std::byte *data, int count)
 		const unsigned char *p = bytes + i * 4;
 		gArenaBoostCounts[i] = static_cast<int>((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]);
 	}
+	gArenaCheatUsed = std::max(0, cheatUsed);
+}
+
+int ArenaCheatUsedOf()
+{
+	return gArenaCheatUsed;
+}
+
+ArenaPassives ArenaGetPassives()
+{
+	ArenaPassives passives;
+	const auto &count = [](ArenaBoost boost) { return gArenaBoostCounts[boost]; };
+	passives.flatDam = count(ArenaBoostFlatDam) * 2 + count(ArenaBoostFlatDamBig) * 4;
+	passives.dmgAmpPct = count(ArenaBoostDmgAmp) * 12;
+	passives.critPct = count(ArenaBoostCrit) * 6;
+	passives.lifestealPct = count(ArenaBoostLifesteal) * 4;
+	passives.reductionPct = std::min(60, count(ArenaBoostReduce) * 8);
+	passives.bloodHunter = count(ArenaBoostCrit) >= 1 && count(ArenaBoostLifesteal) >= 1;
+	passives.inferno = count(ArenaBoostDmgAmp) >= 1 && count(ArenaBoostBoomKill) >= 1;
+	passives.immortalCombo = count(ArenaBoostPhoenix) >= 1 && count(ArenaBoostRegenHp) >= 1;
+	const bool archmage = count(ArenaBoostSpell) >= 2 && count(ArenaBoostFreeCast) >= 1;
+	passives.freeCastPct = std::min(80, count(ArenaBoostFreeCast) * 15 + (archmage ? 5 : 0));
+	passives.potionDropBonusPct = std::min(55, count(ArenaBoostPotionDrop) * 12);
+	passives.boomPct = count(ArenaBoostBoomKill) * 18 + (passives.inferno ? 10 : 0);
+	passives.novaCards = count(ArenaBoostNova);
+	passives.regenHpPerSec = count(ArenaBoostRegenHp) * 2;
+	passives.regenMpPerSec = count(ArenaBoostRegenMp) * 2;
+	passives.resistAll = count(ArenaBoostResWard) * 3 + count(ArenaBoostAegis) * 10;
+	passives.midasCards = count(ArenaBoostMidas);
+	passives.cheatCharges = std::max(0, count(ArenaBoostPhoenix) - gArenaCheatUsed);
+	return passives;
+}
+
+void ArenaApplyStatPassives(Player &player)
+{
+	const ArenaPassives passives = ArenaGetPassives();
+	player._pDamageMod += passives.flatDam;
+	const int resist = std::min(passives.resistAll, 75);
+	if (resist > 0) {
+		player._pMagResist = std::min(75, player._pMagResist + resist);
+		player._pFireResist = std::min(75, player._pFireResist + resist);
+		player._pLghtResist = std::min(75, player._pLghtResist + resist);
+	}
+}
+
+bool ArenaConsumeCheatDeath()
+{
+	if (ArenaGetPassives().cheatCharges <= 0)
+		return false;
+	gArenaCheatUsed++;
+	bot::TraceFmt("arena: a phoenix feather burns (%d left)", ArenaGetPassives().cheatCharges);
+	return true;
+}
+
+void ArenaOnKillExplosion(const Monster &monster, const Player &player)
+{
+	if (!gbArenaMode || &player != MyPlayer)
+		return;
+	static int boomDepth = 0;
+	if (boomDepth > 0)
+		return; // an explosion's kills do not chain - one loud bang per corpse
+	const ArenaPassives passives = ArenaGetPassives();
+	if (passives.boomPct <= 0 || GenerateRnd(100) >= passives.boomPct)
+		return;
+	boomDepth++;
+	const int damage = (10 + MyPlayer->getCharacterLevel() * 2 + currlevel * 6) << 6;
+	const Point at = monster.position.tile;
+	for (size_t i = 0; i < MaxMonsters; i++) {
+		Monster &other = Monsters[i];
+		if (other.isInvalid || other.hitPoints <= 0 || &other == &monster)
+			continue;
+		const int dx = std::abs(other.position.tile.x - at.x);
+		const int dy = std::abs(other.position.tile.y - at.y);
+		if (std::max(dx, dy) <= 2)
+			ApplyMonsterDamage(DamageType::Fire, other, damage, MyPlayer);
+	}
+	AddMissile(at, at + Displacement { 1, 0 }, Direction::East, MissileID::Fireball, TARGET_MONSTERS, *MyPlayer, damage >> 6, MyPlayer->getCharacterLevel());
+	boomDepth--;
 }
 
 std::string ArenaBoonsSummary()
@@ -915,6 +1209,31 @@ std::string ArenaBoonsSummary()
 	add("MP", mp);
 	add("SPL", spl);
 	add("WPN", wpn);
+	const ArenaPassives passives = ArenaGetPassives();
+	if (passives.flatDam > 0)
+		out += fmt::format(" DMG+{}", passives.flatDam);
+	if (passives.dmgAmpPct > 0)
+		out += fmt::format(" AMP+{}%", passives.dmgAmpPct);
+	if (passives.critPct > 0)
+		out += fmt::format(" CRT+{}%", passives.critPct);
+	if (passives.lifestealPct > 0)
+		out += fmt::format(" LS+{}%", passives.lifestealPct);
+	if (passives.reductionPct > 0)
+		out += fmt::format(" RED-{}%", passives.reductionPct);
+	if (passives.boomPct > 0)
+		out += fmt::format(" BOM+{}%", passives.boomPct);
+	if (passives.novaCards > 0)
+		out += fmt::format(" NOVA{}", passives.novaCards);
+	if (passives.regenHpPerSec > 0)
+		out += fmt::format(" REG+{}/s", passives.regenHpPerSec);
+	if (passives.freeCastPct > 0)
+		out += fmt::format(" FRE+{}%", passives.freeCastPct);
+	if (passives.cheatCharges > 0)
+		out += fmt::format(" PHX{}", passives.cheatCharges);
+	if (passives.midasCards > 0)
+		out += fmt::format(" MIDS{}", passives.midasCards);
+	if (out.size() > 52)
+		out.resize(52);
 	return out;
 }
 
