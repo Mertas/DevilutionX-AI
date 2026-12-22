@@ -95,8 +95,17 @@ void diablo_focus_unpause();
 bool PressEscKey();
 void DisableInputEventHandler(const SDL_Event &event, uint16_t modState);
 tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir);
-// Arena: the tile of the open portal that leads to the next hall, or (-1,-1) while it is closed.
+// Arena: the tile of the open red portal that leads to the next hall, or (-1,-1) while it is closed.
 Point ArenaPortalTarget();
+
+// Arena: the endless depth this run has reached (1 = the first hall of a fresh run). The
+// descent counts this, not currlevel: the physical hall cycles fifteen floors per
+// difficulty while the run itself goes on for ever. Persisted in the save stream tail.
+int ArenaRunHall();
+
+// Arena: restore the endless depth from a save (LoadGame tail). Also turns the bot on for
+// an arena run loaded from a save, so the run moves from its first tick.
+void ArenaLoadProgressFrom(int depth);
 // Arena: true while the staircase down of this hall is placed and the tile belongs to its
 // landing. Stepping there moves the hero on to the next hall, so a pile of loot lying on it
 // can never be picked up - it must not keep the loot pass alive.
@@ -105,8 +114,8 @@ bool ArenaStairsTile(Point tile);
 bool ArenaFloorCleared();
 // Arena: a hall counts as swept while fewer than this many monsters still stand in it. The
 // last stragglers hug the walls, and chasing them across an empty hall is a loop, not a fight:
-// the staircase and the loot pass open at this count instead of at zero. They are still fought
-// when they come into reach; nothing goes looking for them.
+// the boss wave rises and the loot pass opens at this count instead of at zero. They are still
+// fought when they come into reach; nothing goes looking for them.
 inline constexpr int ArenaLootThreshold = 10;
 bool IsDiabloAlive(bool playSFX);
 void PrintScreen(SDL_Keycode vkey);

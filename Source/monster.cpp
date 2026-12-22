@@ -23,6 +23,7 @@
 #include "bot/state.h"
 #include "bot/supervisor.h"
 #include "bot/trace.h"
+#include "diablo.h"
 #include "control.h"
 #include "crawl.hpp"
 #include "cursor.h"
@@ -254,7 +255,7 @@ Point ArenaReachQueue[MAXDUNX * MAXDUNY];
 constexpr int ArenaSpawnClearance = 0;
 
 /// Side of the square Arena hall in tiles (see GenerateArena() in drlg_l1.cpp).
-constexpr int ArenaHallSize = 72;
+constexpr int ArenaHallSize = 76;
 
 /// Ticks the Arena crowd stands still after a floor loads, so the hero is not
 /// hit before the screen fades in.
@@ -567,6 +568,128 @@ void ClrAllMonsters()
 		monster.enemyPosition = Players[monster.enemy].position.future;
 	}
 }
+
+/** @brief Arena: the closest tile to @p centre (ring by ring, never the hero's own tile)
+ *  where a monster may stand. Falls back to a spot two tiles south of the centre. */
+Point ArenaSpawnSpot(Point centre)
+{
+	for (int radius = 2; radius < 9; radius++) {
+		for (int dy = -radius; dy <= radius; dy++) {
+			for (int dx = -radius; dx <= radius; dx++) {
+				if (dx != -radius && dx != radius && dy != -radius && dy != radius)
+					continue;
+				const Point pos { centre.x + dx, centre.y + dy };
+				if (pos != centre && CanPlaceMonster(pos))
+					return pos;
+			}
+		}
+	}
+	return centre + Displacement { 0, 2 };
+}
+
+/** @brief Arena: spawn one monster of the boss wave and mark it so its loot is the wave's
+ *  loot. @return the monster slot, or nullptr when the hall is full. */
+Monster *ArenaSpawnWaveMonster(_monster_id type)
+{
+	if (ActiveMonsterCount >= MaxMonsters)
+		return nullptr;
+	Monster *monster = AddMonster(ArenaSpawnSpot(ViewPosition), Direction::SouthEast, GetMonsterTypeIndex(type), true);
+	if (monster != nullptr)
+		monster->flags |= MFLAG_ARENA_WAVE;
+	return monster;
+}
+
+} // namespace
+
+int ArenaSummonBoss()
+{
+	const int depth = std::max(1, ArenaRunHall());
+
+	// The boss ladder by endless depth: the first four halls are an enhanced pack with a
+	// named leader (the easy on-ramp), then the engine's uniques take over in turn, and
+	// from depth 16 Diablo himself rises every hall of the cycle. `bossType` is the
+	// generic leader's type, unused when `leader` names a unique.
+	struct ArenaBossStep {
+		int depth;
+		UniqueMonsterType leader;
+		_monster_id bossType;
+		_monster_id pack;
+	};
+	static constexpr ArenaBossStep Ladder[] = {
+		{ 1, UniqueMonsterType::None, MT_YZOMBIE, MT_NZOMBIE },
+		{ 5, UniqueMonsterType::Butcher, MT_CLEAVER, MT_NGOATMC },
+		{ 8, UniqueMonsterType::SkeletonKing, MT_SKING, MT_WSKELAX },
+		{ 12, UniqueMonsterType::Lazarus, MT_FAT, MT_CLEAVER },
+		{ 16, UniqueMonsterType::None, MT_DIABLO, MT_BLOODCLW },
+	};
+	const ArenaBossStep *step = &Ladder[0];
+	for (const ArenaBossStep &candidate : Ladder) {
+		if (depth >= candidate.depth)
+			step = &candidate;
+	}
+
+	Monster *boss = nullptr;
+	int bossType = -2;
+	if (step->leader != UniqueMonsterType::None) {
+		// A named unique through the engine's own path: PrepareUniqueMonst gives it the
+		// pack HP, the difficulty scaling and its talk goal (overridden below -- an arena
+		// boss fights, he does not chat). bosspacksize 0: the wave below is the pack.
+		const auto &uniqueData = UniqueMonstersData[static_cast<size_t>(step->leader)];
+		boss = AddMonster(ArenaSpawnSpot(ViewPosition), Direction::South, GetMonsterTypeIndex(uniqueData.mtype), true);
+		if (boss != nullptr) {
+			if (PrepareUniqueMonst(*boss, step->leader, GetMonsterTypeIndex(step->pack), 0, uniqueData).has_value()) {
+				boss->flags |= MFLAG_ARENA_WAVE;
+				bossType = static_cast<int>(step->leader);
+			} else {
+				// Preparation failed: that slot stays a plain monster of the hall and the
+				// generic leader below takes the boss's place, so the wave still rises.
+				boss = nullptr;
+			}
+		}
+	}
+	if (boss == nullptr) {
+		boss = ArenaSpawnWaveMonster(step->bossType);
+		if (boss != nullptr)
+			bossType = -1;
+	}
+	if (boss == nullptr) {
+		bot::TraceFmt("arena: boss summon failed on depth %d (hall full)", depth);
+		return -2;
+	}
+
+	// The pack: a ring of minions of the same theme, growing with the depth.
+	const int minionCount = std::min(12, 4 + depth / 2);
+	for (int i = 0; i < minionCount; i++) {
+		if (ArenaSpawnWaveMonster(step->pack) == nullptr)
+			break;
+	}
+
+	// Endless depth must hurt more than the fifteenth hall of hell: the boss's hit points
+	// grow with the run (capped at +200% so a very deep run stays killable), on top of the
+	// difficulty scaling currlevel already applies.
+	const int bonusPct = std::min(depth, 20) * 10;
+	boss->maxHitPoints += boss->maxHitPoints * bonusPct / 100;
+	boss->hitPoints = boss->maxHitPoints;
+
+	// Wake the wave: uniques are left Inquiring by PrepareUniqueMonst, and a sleeping
+	// boss is no boss. Every wave monster fights from the first tick.
+	for (size_t i = 0; i < MaxMonsters; i++) {
+		Monster &monster = Monsters[i];
+		if (monster.isInvalid || (monster.flags & MFLAG_ARENA_WAVE) == 0)
+			continue;
+		monster.goal = MonsterGoal::Normal;
+		monster.goalVar1 = 0;
+	}
+	bot::TraceFmt("arena: boss wave on depth %d boss type %d hp %d minions %d", depth, bossType, static_cast<int>(boss->maxHitPoints), minionCount);
+	return bossType;
+}
+
+bool MonsterIsArenaBossWave(const Monster &monster)
+{
+	return gbArenaMode && (monster.flags & MFLAG_ARENA_WAVE) != 0;
+}
+
+namespace {
 
 tl::expected<void, std::string> PlaceUniqueMonsters()
 {
@@ -938,6 +1061,12 @@ void StartEating(Monster &monster)
 
 void DiabloDeath(Monster &diablo, bool sendmsg)
 {
+	// Arena: Diablo can be summoned as a routine boss from depth 16. The campaign script
+	// stops the world here (gbProcessPlayers = false, every other monster dies with him),
+	// which would end a run mid-fight - skip it; the monster death path gives him the
+	// wave's loot like any other boss.
+	if (gbArenaMode)
+		return;
 	PlaySFX(SfxID::DiabloDeath);
 	auto &quest = Quests[Q_DIABLO];
 	quest._qactive = QUEST_DONE;
@@ -3974,7 +4103,21 @@ void MonsterDeath(Monster &monster, Direction md, bool sendmsg)
 	monster.flags &= ~MFLAG_HIDDEN;
 	SetRndSeed(monster.rndItemSeed);
 
-	SpawnLoot(monster, sendmsg);
+	if (gbArenaMode && (monster.flags & MFLAG_ARENA_WAVE) == 0) {
+		// Arena: ordinary hall monsters feed the hero, not her pack - potions only, no
+		// gold, no gear. The boss wave carries the hall's whole loot table (SpawnLoot).
+		if (GenerateRnd(100) < 35) {
+			const Point pos = monster.position.tile;
+			if (pos.x >= 0 && pos.y >= 0 && pos.x < MAXDUNX && pos.y < MAXDUNY && dItem[pos.x][pos.y] == 0) {
+				Item potion;
+				GetItemAttrs(potion, GenerateRnd(2) == 0 ? IDI_HEAL : IDI_MANA, currlevel);
+				SetupItem(potion);
+				PlaceItemInWorld(std::move(potion), WorldTilePosition { static_cast<WorldTileCoord>(pos.x), static_cast<WorldTileCoord>(pos.y) });
+			}
+		}
+	} else {
+		SpawnLoot(monster, sendmsg);
+	}
 
 	if (monster.type().type == MT_DIABLO)
 		DiabloDeath(monster, true);

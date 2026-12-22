@@ -9,6 +9,7 @@
 #include "levels/crypt.h"
 #include "levels/gendung.h"
 #include "multi.h"
+#include "objects.h"
 #include "player.h"
 #include "quests.h"
 #include "utils/bitset2d.hpp"
@@ -1166,12 +1167,15 @@ bool PlaceStairs(lvl_entry entry)
 }
 
 /**
- * @brief Builds the Arena hall: one huge empty room surrounded by walls, no stairs, no objects.
+ * @brief Builds the Arena field: one huge open floor with no walls, lit only by its fires.
  *
- * The room is described as a dungeon mask and turned into tiles by the normal
- * cathedral pipeline (MakeDmt/AddWall/...), so it uses the same wall and floor
- * tiles as every other level. The mask covers the whole map except a one
- * megatile ring, which MakeDmt() turns into the outer wall.
+ * The field is described as a dungeon mask and turned into tiles by the normal
+ * cathedral pipeline (MakeDmt/...), so it uses the same floor tiles as level 1.
+ * The mask covers the whole map except a one megatile ring of solid dirt, and
+ * AddWall() is skipped on purpose: the old hall ringed the floor with cathedral
+ * walls, the new arena is wall-less - the dirt ring and the darkness close the
+ * edges. Candles and torches carry the light (radius 5 and 8 in InitObject), so
+ * the hall is dark between the fires like a real dungeon floor.
  */
 void GenerateArena()
 {
@@ -1184,11 +1188,11 @@ void GenerateArena()
 	// edges. The old hand-made HWall/VWall ring on the last row/column left a
 	// 1-tile walkable ledge outside the wall running along the map border.
 	DungeonMask.reset();
-	MapRoom(Rectangle { { 2, 2 }, { DMAXX - 4, DMAXY - 4 } });
+	MapRoom(Rectangle { { 1, 1 }, { DMAXX - 2, DMAXY - 2 } });
 	MakeDmt();
 
 	FixTilesPatterns();
-	AddWall();
+	// No AddWall(): the arena is an open field, wall patterns would ring it again.
 	FloodTransparencyValues(13);
 
 	FixTransparency();
@@ -1200,8 +1204,38 @@ void GenerateArena()
 
 	memcpy(pdungeon, dungeon, sizeof(pdungeon));
 
-	// Hall centre: the room spans megatiles 2..37, i.e. world tiles 4..75.
+	// Field centre: the floor spans megatiles 1..38, i.e. world tiles 2..77.
 	ViewPosition = { 40, 40 };
+
+	// Arena dressing: a candle ring at the centre, torches on a jittered grid, and
+	// statues, skull piles and crosses scattered over the field. Scenery only -
+	// nothing interactive, so no loot leaks outside the boss wave; the solid pieces
+	// simply block a tile each (the monster scatter flood-fills around them).
+	auto placeDecor = [](_object_id type, Point pos) {
+		if (pos.x < 3 || pos.y < 3 || pos.x >= MAXDUNX - 3 || pos.y >= MAXDUNY - 3)
+			return;
+		if (dObject[pos.x][pos.y] != 0 || pos == ViewPosition)
+			return;
+		AddObject(type, pos);
+	};
+	for (const Point cand : { Point { -5, 0 }, Point { 5, 0 }, Point { 0, -5 }, Point { 0, 5 }, Point { -4, -4 }, Point { 4, -4 }, Point { -4, 4 }, Point { 4, 4 } })
+		placeDecor(OBJ_CANDLE1, ViewPosition + Displacement { cand.x, cand.y });
+	for (int gy = 10; gy <= 70; gy += 15) {
+		for (int gx = 10; gx <= 70; gx += 15) {
+			const Point at { gx + GenerateRnd(7) - 3, gy + GenerateRnd(7) - 3 };
+			placeDecor((gx + gy) % 30 == 0 ? OBJ_TORCHR : OBJ_TORCHL, at);
+		}
+	}
+	for (const Point statue : { Point { 26, 26 }, Point { 54, 26 }, Point { 26, 54 }, Point { 54, 54 } })
+		placeDecor(OBJ_ANGEL, statue);
+	placeDecor(OBJ_DECAP, { 40, 16 });
+	placeDecor(OBJ_DECAP, { 16, 40 });
+	placeDecor(OBJ_DECAP, { 64, 40 });
+	placeDecor(OBJ_DECAP, { 40, 64 });
+	for (int i = 0; i < 16; i++)
+		placeDecor(OBJ_SKPILE, { 6 + GenerateRnd(68), 6 + GenerateRnd(68) });
+	for (int i = 0; i < 6; i++)
+		placeDecor(OBJ_CRUX1, { 6 + GenerateRnd(68), 6 + GenerateRnd(68) });
 }
 
 bool PlaceArenaStairsDownImpl(WorldTilePosition nearGrid, WorldTilePosition &placed)
