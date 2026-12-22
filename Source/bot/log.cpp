@@ -16,6 +16,7 @@ constexpr size_t LogCapacity = 300;
 std::array<std::string, LogCapacity> logLines;
 size_t logHead = 0;     // next slot to write
 size_t logCount = 0;
+size_t logVersion = 0;  // bumped per kept line (see LogVersion)
 } // namespace
 
 void RecordEvent(std::string_view line)
@@ -30,6 +31,12 @@ void RecordEvent(std::string_view line)
 	logHead = (logHead + 1) % LogCapacity;
 	if (logCount < LogCapacity)
 		logCount++;
+	logVersion++;
+}
+
+size_t LogVersion()
+{
+	return logVersion;
 }
 
 std::vector<std::string> RecentEvents(size_t count)

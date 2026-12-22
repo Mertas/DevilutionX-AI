@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <span>
 
 namespace devilution::bot {
@@ -68,6 +70,24 @@ inline bool SanitizeArmStat(double value, int pulls, double &cleanValue, int &cl
 	cleanPulls = std::clamp(pulls, 0, 1000000);
 	cleanValue = std::isfinite(value) ? std::clamp(value, -1.0e9, 1.0e9) : 0.0;
 	return std::isfinite(value) && pulls >= 0;
+}
+
+/**
+ * @brief Parse a "fire at tick N" dev-hook environment value (DEVX_BOT_TEST*).
+ *
+ * Unset, empty, malformed or non-positive values never fire (-1). The hooks
+ * used to atoi() the environment on every tick, so a typo like "abc" became
+ * 0 and fired on the very first tick. Absurd magnitudes clamp to INT_MAX
+ * (effectively never) instead of atoi()'s undefined overflow.
+ */
+inline int ParseBotTickEnv(const char *value)
+{
+	if (value == nullptr || value[0] == '\0')
+		return -1;
+	const long tick = std::strtol(value, nullptr, 10);
+	if (tick <= 0)
+		return -1;
+	return static_cast<int>(std::min(tick, static_cast<long>(std::numeric_limits<int>::max())));
 }
 
 // -- Live getters (definitions in settings.cpp, reading GetOptions()). --

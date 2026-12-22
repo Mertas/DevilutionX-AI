@@ -25,7 +25,12 @@ Your first attempt is a hypothesis; the build log and the diag line are the evid
 
 ## 2. Build — the only correct command
 
-`cmake` is **not** on PATH. Always:
+`cmake` is **not** on PATH **on this workstation**. Always (here):
+
+On any other machine (Linux/macOS, a fresh clone) plain
+`cmake -S. -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build -j` works
+when cmake is on PATH — the block below is this workstation's workaround, not a
+requirement of the project.
 
 ```bash
 cd /f/My/devx-build/build
