@@ -4144,7 +4144,7 @@ void MonsterDeath(Monster &monster, Direction md, bool sendmsg)
 			if (pos.x >= 0 && pos.y >= 0 && pos.x < MAXDUNX && pos.y < MAXDUNY && dItem[pos.x][pos.y] == 0) {
 				Item gold;
 				GetItemAttrs(gold, IDI_GOLD, currlevel);
-				gold._ivalue = (20 + currlevel * 10 + MyPlayer->getCharacterLevel() * 5) * ArenaGetPassives().midasCards;
+				gold._ivalue = (20 + std::max(static_cast<int>(currlevel), ArenaRunHall()) * 10 + MyPlayer->getCharacterLevel() * 5) * ArenaGetPassives().midasCards;
 				SetupItem(gold);
 				PlaceItemInWorld(std::move(gold), WorldTilePosition { static_cast<WorldTileCoord>(pos.x), static_cast<WorldTileCoord>(pos.y) });
 			}

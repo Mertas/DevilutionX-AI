@@ -2603,6 +2603,8 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 		ArenaLoadProgressFrom(file.NextBE<int32_t>());
 	}
 	// Arena: the boons member, when the save carries one (a pre-boon save has none).
+	// Start from zero either way - never a previous hero's counts.
+	ArenaResetBoosts();
 	if (auto archive = OpenSaveArchive(gSaveNumber)) {
 		size_t memberLen = 0;
 		if (auto member = ReadArchive(*archive, "arena", &memberLen)) {
@@ -2618,6 +2620,10 @@ tl::expected<void, std::string> LoadGame(bool firstflag)
 			}
 		}
 	}
+	// The hall rebuild above already recalced the hero while the counts were still
+	// zeroed or stale; fold the loaded passives in now that they are known.
+	if (MyPlayer != nullptr)
+		CalcPlrInv(*MyPlayer, true);
 
 	gbIsHellfireSaveGame = gbIsHellfire;
 	return {};
