@@ -353,8 +353,8 @@ constexpr SpellID ArenaTeachableSpells[] = {
 bool ArenaBoostAvailable(ArenaBoost boost)
 {
 	if (boost == ArenaBoostSpell) {
-		for (const int8_t lvl : MyPlayer->_pSplLvl) {
-			if (lvl > 0)
+		for (const uint8_t lvl : MyPlayer->_pSplLvl) {
+			if (lvl > 0 && lvl < 255)
 				return true;
 		}
 		return false;
@@ -496,13 +496,13 @@ void ArenaApplyBoost(ArenaBoost boost)
 		int best = -1;
 		int bestLvl = 0;
 		for (size_t i = 0; i < std::size(player._pSplLvl); i++) {
-			if (player._pSplLvl[i] > bestLvl) {
+			if (player._pSplLvl[i] > bestLvl && player._pSplLvl[i] < 255) {
 				bestLvl = player._pSplLvl[i];
 				best = static_cast<int>(i);
 			}
 		}
 		if (best >= 0)
-			player._pSplLvl[best] = static_cast<int8_t>(player._pSplLvl[best] + 1);
+			player._pSplLvl[best]++;
 		break;
 	}
 	case ArenaBoostWeapon:
