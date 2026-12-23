@@ -3698,7 +3698,7 @@ void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP /*
 		SetPlayerHitPoints(player, minHitPoints);
 	}
 	// Arena: a phoenix feather in hand refuses the death and stands the hero back up.
-	if (&player == MyPlayer && gbArenaMode && player._pHitPoints <= 0 && minHitPoints == 0 && ArenaConsumeCheatDeath()) {
+	if (&player == MyPlayer && gbArenaMode && (player._pHitPoints >> 6) <= 0 && minHitPoints == 0 && ArenaConsumeCheatDeath()) {
 		const int restore = player._pMaxHP * (ArenaGetPassives().immortalCombo ? 3 : 2) / 5;
 		SetPlayerHitPoints(player, restore);
 		bot::TraceFmt("arena: death refused at %d hp - the feather burns", restore >> 6);
